@@ -223,57 +223,71 @@ export default function HarvestDetailModal({
               </div>
 
               {/* Financial Box */}
-              <div className="p-5 bg-gradient-to-br from-slate-900 to-slate-800 text-white rounded-3xl shadow-xl space-y-4">
-                <div className="flex items-center justify-between pb-3 border-b border-slate-700/80">
-                  <div className="flex items-center gap-2">
-                    <DollarSign className="w-5 h-5 text-emerald-400" />
-                    <h4 className="text-sm font-black text-white">Kết Quả Tài Chính Vụ Nuôi</h4>
+              <div className="rounded-3xl border border-slate-200 bg-white shadow-sm overflow-hidden">
+                <div className="px-5 py-4 bg-slate-50/90 border-b border-slate-200/80 flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-8 h-8 rounded-xl bg-emerald-100 text-emerald-700 border border-emerald-200 flex items-center justify-center">
+                      <DollarSign className="w-4 h-4" />
+                    </div>
+                    <h4 className="text-sm font-black text-slate-800">Kết Quả Tài Chính Vụ Nuôi</h4>
                   </div>
-                  <span className="text-xs text-slate-400">
-                    Giá bán: <strong className="text-emerald-400">{formatVND(actualPrice)} đ/kg</strong>
+                  <span className="text-xs text-slate-500 font-medium">
+                    Giá bán: <strong className="text-emerald-700">{formatVND(actualPrice)} đ/kg</strong>
                   </span>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                  <div className="p-3.5 rounded-2xl bg-white/5 border border-white/10">
-                    <span className="text-xs text-slate-400 block">Doanh Thu Thu Hoạch</span>
-                    <span className="text-xl font-black text-emerald-400 mt-1 block">
+                <div className="p-5 grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <div className="p-4 rounded-2xl bg-blue-50/70 border border-blue-200/80">
+                    <span className="text-xs font-bold text-blue-900 uppercase tracking-wide block">
+                      Doanh Thu Thu Hoạch
+                    </span>
+                    <span className="text-2xl font-black text-blue-700 mt-1.5 block">
                       {formatVND(actualRevenue)} đ
                     </span>
-                    <span className="text-[10.5px] text-slate-400 mt-1 block">
+                    <span className="text-[11px] font-medium text-blue-800/80 mt-1 block">
                       {actualKg.toLocaleString()} kg × {formatVND(actualPrice)} đ
                     </span>
                   </div>
 
-                  <div className="p-3.5 rounded-2xl bg-white/5 border border-white/10">
-                    <span className="text-xs text-slate-400 block">Tổng Chi Phí Vật Tư</span>
-                    <span className="text-xl font-black text-amber-400 mt-1 block">
+                  <div className="p-4 rounded-2xl bg-amber-50/70 border border-amber-200/80">
+                    <span className="text-xs font-bold text-amber-900 uppercase tracking-wide block">
+                      Tổng Chi Phí Vụ
+                    </span>
+                    <span className="text-2xl font-black text-amber-700 mt-1.5 block">
                       {formatVND(actualCost)} đ
                     </span>
-                    <span className="text-[10.5px] text-slate-400 mt-1 block">
-                      Thức ăn + Thuốc + Hóa chất
+                    <span className="text-[11px] font-medium text-amber-900/75 mt-1 block">
+                      Vật tư + Giống + Nhân công + Khác
                     </span>
                   </div>
 
                   <div
-                    className={`p-3.5 rounded-2xl border ${
+                    className={`p-4 rounded-2xl border ${
                       actualProfit >= 0
-                        ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
-                        : 'bg-rose-500/15 border-rose-500/40 text-rose-300'
+                        ? 'bg-emerald-50 border-emerald-200'
+                        : 'bg-rose-50 border-rose-200'
                     }`}
                   >
-                    <span className="text-xs block text-slate-300">
-                      {actualProfit >= 0 ? 'Tổng Tiền Lời (+)' : 'Tổng Tiền Lỗ (-)'}
+                    <span
+                      className={`text-xs font-bold uppercase tracking-wide block ${
+                        actualProfit >= 0 ? 'text-emerald-900' : 'text-rose-900'
+                      }`}
+                    >
+                      {actualProfit >= 0 ? 'Lợi Nhuận Ròng (Lời)' : 'Lợi Nhuận Ròng (Lỗ)'}
                     </span>
                     <span
-                      className={`text-xl font-black mt-1 block ${
-                        actualProfit >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                      className={`text-2xl font-black mt-1.5 block ${
+                        actualProfit >= 0 ? 'text-emerald-700' : 'text-rose-700'
                       }`}
                     >
                       {actualProfit >= 0 ? `+${formatVND(actualProfit)}` : formatVND(actualProfit)} đ
                     </span>
-                    <span className="text-[10.5px] mt-1 block">
-                      {actualProfit >= 0 ? '🎉 Vụ nuôi đạt lợi nhuận dương' : '⚠️ Vụ nuôi bị thâm hụt tài chính'}
+                    <span
+                      className={`text-[11px] font-semibold mt-1 block ${
+                        actualProfit >= 0 ? 'text-emerald-800/80' : 'text-rose-800/80'
+                      }`}
+                    >
+                      {actualProfit >= 0 ? 'Vụ nuôi đạt lợi nhuận dương' : 'Vụ nuôi bị thâm hụt tài chính'}
                     </span>
                   </div>
                 </div>

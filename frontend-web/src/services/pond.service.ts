@@ -117,6 +117,20 @@ export const pondService = {
     return resData;
   },
 
+  createBulk: async (data: {
+    farmId: string;
+    ponds: Array<{ name: string; areaSize: number; depth: number }>;
+  }) => {
+    const response = await apiFetch(`${apiUrl}/api/ponds/bulk`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+    const resData = await response.json();
+    if (!response.ok) throw new Error(resData.message || 'Failed to create ponds');
+    invalidatePondOverviewCache();
+    return resData;
+  },
+
   update: async (id: string, data: object) => {
     const response = await apiFetch(`${apiUrl}/api/ponds/${id}`, {
       method: 'PUT',

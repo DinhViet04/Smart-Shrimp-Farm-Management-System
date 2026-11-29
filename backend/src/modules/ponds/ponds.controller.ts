@@ -11,6 +11,7 @@ import {
 } from '@nestjs/common';
 import { PondsService } from './ponds.service.js';
 import { CreatePondDto } from './dto/create-pond.dto.js';
+import { CreateBulkPondsDto } from './dto/create-bulk-ponds.dto.js';
 import { UpdatePondDto } from './dto/update-pond.dto.js';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard.js';
 import { RolesGuard } from '../auth/guards/roles.guard.js';
@@ -25,6 +26,12 @@ export class PondsController {
   @Roles('FARM_MANAGER')
   create(@Request() req: any, @Body() createPondDto: CreatePondDto) {
     return this.pondsService.create(req.user, createPondDto);
+  }
+
+  @Post('bulk')
+  @Roles('FARM_MANAGER')
+  createBulk(@Request() req: any, @Body() createBulkPondsDto: CreateBulkPondsDto) {
+    return this.pondsService.createBulk(req.user, createBulkPondsDto);
   }
 
   @Get()

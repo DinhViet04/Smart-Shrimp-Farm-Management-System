@@ -876,7 +876,7 @@ export default function WaterQualityHistory({
               <div className="p-4 bg-indigo-50/50 border border-indigo-100 rounded-2xl space-y-3">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2 text-xs font-bold text-indigo-950">
-                    <Sparkles className="w-4 h-4 text-indigo-600 animate-pulse" /> Đánh Giá Chuyên Sâu & Khuyến Nghị AI (5T Care)
+                    <Sparkles className="w-4 h-4 text-indigo-600 animate-pulse" /> Đánh Giá Chuyên Sâu & Khuyến Nghị AI
                   </div>
                   <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-indigo-100 text-indigo-700">
                     {selectedRecord.overallStatus === 'Optimal' ? 'Sinh trưởng tối ưu' : selectedRecord.overallStatus === 'Warning' ? 'Cần theo dõi sát' : 'Cần xử lý khẩn cấp'}
@@ -884,13 +884,13 @@ export default function WaterQualityHistory({
                 </div>
                 <p className="text-xs text-slate-700 leading-relaxed font-medium">
                   {selectedRecord.overallStatus === 'Optimal'
-                    ? 'Chất lượng nước ao nuôi đang ở trạng thái tối ưu theo tiêu chuẩn 5T Care. Tôm phát triển ổn định, hấp thụ thức ăn tốt và môi trường không có khí độc đe dọa.'
+                    ? 'Chất lượng nước ao nuôi đang ở trạng thái tối ưu theo tiêu chuẩn kỹ thuật. Tôm phát triển ổn định, hấp thụ thức ăn tốt và môi trường không có khí độc đe dọa.'
                     : selectedRecord.overallStatus === 'Warning'
                     ? 'Phát hiện một số chỉ số môi trường tiệm cận ngưỡng cảnh báo. Cần tăng cường quạt nước, theo dõi sát lượng ăn và sẵn sàng bổ sung khoáng/men vi sinh.'
                     : 'Cảnh báo khẩn cấp: Chỉ số nước vượt ngưỡng an toàn! Cần can thiệp ngay lập tức để tránh gây stress hoặc sốc môi trường cho tôm.'}
                 </p>
                 <div className="pt-2 border-t border-indigo-100/60 text-xs text-indigo-900 font-medium">
-                  💡 <strong>Khuyến nghị 5T Care:</strong> {selectedRecord.overallStatus === 'Optimal' ? 'Duy trì chế độ chạy quạt và cho ăn theo kế hoạch.' : 'Giảm 20% lượng thức ăn, bật tăng cường quạt nước và kiểm tra lại sau 4 giờ.'}
+                  💡 <strong>Khuyến nghị:</strong> {selectedRecord.overallStatus === 'Optimal' ? 'Duy trì chế độ chạy quạt và cho ăn theo kế hoạch.' : 'Giảm 20% lượng thức ăn, bật tăng cường quạt nước và kiểm tra lại sau 4 giờ.'}
                 </div>
               </div>
 

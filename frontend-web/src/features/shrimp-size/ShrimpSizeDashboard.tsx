@@ -135,7 +135,7 @@ export default function ShrimpSizeDashboard({
           activeTab="Theo dõi kích cỡ"
           onTabChange={onNavigateTab}
           title="Theo Dõi Kích Cỡ & Trọng Lượng Tôm"
-          subtitle="Đánh giá tốc độ tăng trọng hàng ngày (ADG), trọng lượng trung bình (ABW) và phân hạng kích cỡ theo chuẩn 5T"
+          subtitle="Đánh giá tốc độ tăng trọng hàng ngày (ADG), trọng lượng trung bình (ABW) và phân hạng kích cỡ tôm"
         />
         <LoadingMotion
           mode="page"
@@ -155,7 +155,7 @@ export default function ShrimpSizeDashboard({
         activeTab="Theo dõi kích cỡ"
         onTabChange={onNavigateTab}
         title="Theo Dõi Kích Cỡ & Trọng Lượng Tôm"
-        subtitle="Đánh giá tốc độ tăng trọng hàng ngày (ADG), trọng lượng trung bình (ABW) và phân hạng kích cỡ theo chuẩn 5T"
+        subtitle="Đánh giá tốc độ tăng trọng hàng ngày (ADG), trọng lượng trung bình (ABW) và phân hạng kích cỡ tôm"
       />
 
       {error && (
@@ -207,12 +207,12 @@ export default function ShrimpSizeDashboard({
 
         <div className="bg-gradient-to-br from-emerald-50/70 to-teal-50/40 p-5 rounded-3xl border border-emerald-100 flex items-center justify-between">
           <div>
-            <p className="text-xs font-bold text-emerald-600/80 uppercase tracking-wider">Chu kỳ kiểm tra 5T Care</p>
+            <p className="text-xs font-bold text-emerald-600/80 uppercase tracking-wider">Chu kỳ kiểm tra</p>
             <p className="text-2xl font-black text-emerald-950 mt-1">5 ngày / lần</p>
             <p className="text-xs text-emerald-700/70 mt-0.5">Bắt mẫu 5 mẻ chài chuẩn kỹ thuật</p>
           </div>
           <div className="w-12 h-12 rounded-2xl bg-emerald-600 text-white flex items-center justify-center shadow-sm">
-            <span className="font-black text-sm">5T</span>
+            <span className="font-black text-sm">5N</span>
           </div>
         </div>
       </div>

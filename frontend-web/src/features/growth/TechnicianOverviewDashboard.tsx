@@ -705,7 +705,7 @@ export default function TechnicianOverviewDashboard({
           <p className="text-[11px] font-semibold text-emerald-600 mt-2 flex items-center gap-1">
             {latestPoint && latestPoint.sr > 0 ? (
               <>
-                <ShieldCheck className="w-3.5 h-3.5" /> {latestPoint.sr >= 75 ? 'Đạt chuẩn 5T (≥ 75%)' : 'Dưới chuẩn 5T (< 75%)'}
+                <ShieldCheck className="w-3.5 h-3.5" /> {latestPoint.sr >= 75 ? 'Đạt chuẩn (≥ 75%)' : 'Dưới chuẩn (< 75%)'}
               </>
             ) : (
               <span className="text-slate-400">Chưa có mẫu đo</span>

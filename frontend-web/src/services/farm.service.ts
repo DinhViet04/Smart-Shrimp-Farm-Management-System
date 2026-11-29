@@ -130,7 +130,12 @@ export const farmService = {
     farmId: string,
     email: string,
     role: 'FARMER' | 'TECHNICIAN',
-  ): Promise<{ status: 'invited'; message: string; email: string }> => {
+  ): Promise<{
+    status: 'invited' | 'assigned';
+    emailSent?: boolean;
+    message: string;
+    email: string;
+  }> => {
     const response = await apiFetch(`${apiUrl}/api/farms/${farmId}/invite-by-email`, {
       method: 'POST',
       body: JSON.stringify({ email, role }),
@@ -155,8 +160,11 @@ export const verifyInviteToken = async (token: string) => {
   return resData as {
     valid: boolean;
     reason?: string;
+    /** 'workspace' = lời mời làm đồng quản lý; 'farm' = lời mời nhân sự trang trại */
+    kind?: 'farm' | 'workspace';
     email?: string;
     farmId?: string;
+    workspaceId?: string;
     farmName?: string;
     managerName?: string;
     role?: string;

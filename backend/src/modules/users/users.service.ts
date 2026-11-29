@@ -114,6 +114,9 @@ export class UsersService {
             : [Role.FARMER, Role.TECHNICIAN],
         },
         isActive: true,
+        // Bỏ tài khoản đang chờ xoá / đã xoá
+        deletionScheduledAt: null,
+        deletedAt: null,
       },
       select: {
         id: true,
@@ -138,6 +141,8 @@ export class UsersService {
       where: {
         email: { equals: trimmedEmail, mode: 'insensitive' },
         isActive: true,
+        deletionScheduledAt: null,
+        deletedAt: null,
       },
       select: {
         id: true,
@@ -200,6 +205,8 @@ export class UsersService {
         updatedAt: true,
         password: true,
         googleId: true,
+        deletionScheduledAt: true,
+        deletedAt: true,
       },
     });
 
@@ -245,13 +252,25 @@ export class UsersService {
           throw new BadRequestException(
             'Hãy chuyển quyền sở hữu trang trại trước khi đổi vai trò quản lý',
           );
-        const ownedWorkspaces = await tx.workspaceMember.count({
-          where: { userId: id, role: 'OWNER', isActive: true },
+        // Không để tổ chức mất đồng quản lý cuối cùng
+        const memberships = await tx.workspaceMember.findMany({
+          where: { userId: id, isActive: true },
+          select: { workspaceId: true, workspace: { select: { name: true } } },
         });
-        if (ownedWorkspaces > 0)
-          throw new BadRequestException(
-            'Hãy chuyển quyền sở hữu workspace trước khi đổi vai trò quản lý',
-          );
+        for (const m of memberships) {
+          const others = await tx.workspaceMember.count({
+            where: {
+              workspaceId: m.workspaceId,
+              isActive: true,
+              userId: { not: id },
+              user: { role: Role.FARM_MANAGER, isActive: true },
+            },
+          });
+          if (others === 0)
+            throw new BadRequestException(
+              `Người này là đồng quản lý duy nhất của "${m.workspace.name}". Hãy thêm đồng quản lý khác trước khi đổi vai trò.`,
+            );
+        }
       }
       if (
         target.role === Role.ADMIN &&
@@ -287,6 +306,21 @@ export class UsersService {
         await tx.farmStaff.updateMany({
           where: { userId: id },
           data: { isActive: false },
+        });
+      }
+
+      // Nhân sự (Nông dân / Kỹ thuật viên) được nâng lên Quản lý hoặc Admin: rời mọi tổ
+      // chức họ từng làm nhân sự. Nếu giữ lại, họ sẽ tự động thành ĐỒNG QUẢN LÝ của tổ
+      // chức đó mà không ai mời.
+      const wasStaff =
+        target.role === Role.FARMER || target.role === Role.TECHNICIAN;
+      if (wasStaff && role !== Role.FARMER && role !== Role.TECHNICIAN) {
+        await tx.workspaceMember.updateMany({
+          where: { userId: id, isActive: true },
+          data: { isActive: false },
+        });
+        await tx.chatGroupMember.deleteMany({
+          where: { userId: id, group: { farmId: { not: null } } },
         });
       }
 

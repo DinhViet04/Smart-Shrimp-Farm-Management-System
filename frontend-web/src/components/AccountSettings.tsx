@@ -12,11 +12,13 @@ import {
   Users,
   Info,
   LifeBuoy,
+  Trash2,
 } from "lucide-react";
 import { apiFetch, logoutSession } from "../utils/api";
-import { io } from "socket.io-client";
+import DeleteAccountPanel from "./DeleteAccountPanel";
+import { createNotificationSocket } from "../services/realtime";
 
-type TabKey = "profile" | "security" | "workspace" | "support";
+type TabKey = "profile" | "security" | "workspace" | "support" | "delete";
 
 type ProfileForm = {
   fullName: string;
@@ -56,7 +58,7 @@ const getRoleBadgeInfo = (role?: string) => {
     case "TECHNICIAN":
       return {
         name: "Kỹ thuật viên (TECHNICIAN)",
-        desc: "Giám sát chỉ số nước, cảnh báo môi trường, sức khỏe tôm & mẫu 5T",
+        desc: "Giám sát chỉ số nước, cảnh báo môi trường, sức khỏe tôm & mẫu kích cỡ",
         badgeBg: "bg-cyan-50 border-cyan-200 text-cyan-800",
         icon: <FlaskConical className="w-5 h-5 text-cyan-600" />,
       };
@@ -71,7 +73,7 @@ const getRoleBadgeInfo = (role?: string) => {
     default:
       return {
         name: "Quản lý trang trại (FARM MANAGER)",
-        desc: "Quản lý ao nuôi, nhân sự, chi phí, kho bãi & quy trình 5T Care",
+        desc: "Quản lý ao nuôi, nhân sự, chi phí, kho bãi & quy trình nuôi",
         badgeBg: "bg-blue-50 border-blue-200 text-blue-800",
         icon: <Building2 className="w-5 h-5 text-blue-600" />,
       };
@@ -397,6 +399,11 @@ export default function AccountSettings() {
                       icon: <LifeBuoy className="h-4 w-4" />,
                     },
                   ]),
+              {
+                key: "delete",
+                label: "Xoá tài khoản",
+                icon: <Trash2 className="h-4 w-4" />,
+              },
             ].map((item) => (
               <button
                 key={item.key}
@@ -595,6 +602,8 @@ export default function AccountSettings() {
             <WorkspaceMemberSettings />
           ) : activeTab === "support" ? (
             <SupportRequestPanel />
+          ) : activeTab === "delete" ? (
+            <DeleteAccountPanel />
           ) : (
             <form className="space-y-6" onSubmit={handlePasswordSubmit}>
               {!hasPassword && (
@@ -760,86 +769,139 @@ export default function AccountSettings() {
   );
 }
 
+type MemberWorkspace = { id: string; name: string };
+
+type AddRole = "TECHNICIAN" | "FARMER" | "FARM_MANAGER";
+
+type WorkspaceMemberRow = {
+  id: string;
+  /** OWNER = người tạo tổ chức; các đồng quản lý khác là MEMBER */
+  role: "OWNER" | "ADMIN" | "MEMBER";
+  isActive: boolean;
+  user: {
+    id: string;
+    fullName: string;
+    email: string;
+    role: string;
+    isActive: boolean;
+  };
+};
+
+/** Nhóm hiển thị trong danh sách thành viên tổ chức (theo thứ tự) */
+const MEMBER_GROUPS: Array<{
+  key: string;
+  label: string;
+  hint: string;
+  badge: string;
+  match: (member: WorkspaceMemberRow) => boolean;
+}> = [
+  {
+    key: "manager",
+    label: "Đồng quản lý",
+    hint: "Cùng quản lý mọi trang trại; chỉ người tạo vô hiệu hoá được đồng quản lý",
+    badge: "bg-blue-100 text-blue-700",
+    match: (m) => m.isActive && m.user.role === "FARM_MANAGER",
+  },
+  {
+    key: "technician",
+    label: "Kỹ thuật viên",
+    hint: "Làm việc tại trang trại được phân công",
+    badge: "bg-cyan-100 text-cyan-700",
+    match: (m) => m.isActive && m.user.role === "TECHNICIAN",
+  },
+  {
+    key: "farmer",
+    label: "Nông dân",
+    hint: "Làm việc tại trang trại được phân công",
+    badge: "bg-emerald-100 text-emerald-700",
+    match: (m) =>
+      m.isActive && !["FARM_MANAGER", "TECHNICIAN"].includes(m.user.role),
+  },
+  {
+    key: "inactive",
+    label: "Đã vô hiệu hoá",
+    hint: "Không còn truy cập trang trại của tổ chức",
+    badge: "bg-slate-200 text-slate-600",
+    match: (m) => !m.isActive,
+  },
+];
+
+const SYSTEM_ROLE_LABEL: Record<string, string> = {
+  FARM_MANAGER: "Quản lý trang trại",
+  TECHNICIAN: "Kỹ thuật viên",
+  FARMER: "Nông dân",
+};
+
+function readCurrentUser(): { id?: string; role?: string } {
+  try {
+    return JSON.parse(localStorage.getItem("user") || "{}");
+  } catch {
+    return {};
+  }
+}
+
 function WorkspaceMemberSettings() {
-  const [workspaces, setWorkspaces] = useState<
-    Array<{ id: string; name: string }>
-  >([]);
+  const [currentUser] = useState(readCurrentUser);
+  const canManage =
+    currentUser.role === "FARM_MANAGER" || currentUser.role === "ADMIN";
+  const [workspaces, setWorkspaces] = useState<MemberWorkspace[]>([]);
+  const [loaded, setLoaded] = useState(false);
   const [workspaceId, setWorkspaceId] = useState("");
-  const [members, setMembers] = useState<
-    Array<{
-      id: string;
-      role: "OWNER" | "ADMIN" | "MEMBER";
-      isActive: boolean;
-      user: {
-        id: string;
-        fullName: string;
-        email: string;
-        role: string;
-        isActive: boolean;
-      };
-    }>
-  >([]);
-  const [candidates, setCandidates] = useState<
-    Array<{ id: string; fullName: string; email: string }>
-  >([]);
-  const [candidateId, setCandidateId] = useState("");
-  const [workspaceRole, setWorkspaceRole] = useState<"ADMIN" | "MEMBER">(
-    "MEMBER",
-  );
+  const [members, setMembers] = useState<WorkspaceMemberRow[]>([]);
+  const [email, setEmail] = useState("");
+  const [addRole, setAddRole] = useState<AddRole>("TECHNICIAN");
+  const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<FeedbackState>(null);
   const [revision, setRevision] = useState(0);
-  const [pendingOwner, setPendingOwner] = useState<
-    (typeof members)[number] | null
-  >(null);
-  const [transferring, setTransferring] = useState(false);
+
+  const activeCount = members.filter((member) => member.isActive).length;
 
   useEffect(() => {
+    if (!canManage) {
+      setLoaded(true);
+      return;
+    }
     let cancelled = false;
-    void Promise.all([
-      apiFetch("/api/workspaces"),
-      apiFetch("/api/users/candidates?includeManagers=true"),
-    ])
-      .then(async ([workspaceResponse, candidateResponse]) => {
-        if (!workspaceResponse.ok || !candidateResponse.ok)
-          throw new Error("Không thể tải workspace");
-        return Promise.all([
-          workspaceResponse.json() as Promise<
-            Array<{ id: string; name: string }>
-          >,
-          candidateResponse.json() as Promise<
-            Array<{ id: string; fullName: string; email: string }>
-          >,
-        ]);
+    void apiFetch("/api/workspaces")
+      .then(async (response) => {
+        if (!response.ok) throw new Error("Không thể tải tổ chức");
+        return response.json() as Promise<MemberWorkspace[]>;
       })
-      .then(([workspaceData, candidateData]) => {
-        if (!cancelled) {
-          setWorkspaces(workspaceData);
-          setCandidates(candidateData);
-          setWorkspaceId((current) => current || workspaceData[0]?.id || "");
-        }
+      .then((data) => {
+        if (cancelled) return;
+        setWorkspaces(data);
+        setWorkspaceId(
+          (value) =>
+            data.find((workspace) => workspace.id === value)?.id ||
+            data[0]?.id ||
+            "",
+        );
       })
       .catch((error: unknown) => {
         if (!cancelled)
           setMessage({
             type: "error",
             message:
-              error instanceof Error
-                ? error.message
-                : "Không thể tải workspace",
+              error instanceof Error ? error.message : "Không thể tải tổ chức",
           });
+      })
+      .finally(() => {
+        if (!cancelled) setLoaded(true);
       });
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [canManage]);
 
   useEffect(() => {
     if (!workspaceId) return;
     let cancelled = false;
     void apiFetch(`/api/workspaces/${workspaceId}/members`)
       .then(async (response) => {
-        if (!response.ok) throw new Error("Không thể tải thành viên workspace");
-        return response.json() as Promise<typeof members>;
+        const body = await response.json();
+        if (!response.ok)
+          throw new Error(body.message || "Không thể tải thành viên tổ chức");
+        return body as WorkspaceMemberRow[];
       })
       .then((value) => {
         if (!cancelled) setMembers(value);
@@ -859,22 +921,23 @@ function WorkspaceMemberSettings() {
     };
   }, [workspaceId, revision]);
 
-  const addMember = async () => {
+  const addCoManager = async () => {
     try {
+      setBusy(true);
       const response = await apiFetch(
         `/api/workspaces/${workspaceId}/members`,
         {
           method: "POST",
-          body: JSON.stringify({ userId: candidateId, role: workspaceRole }),
+          body: JSON.stringify({ email: email.trim(), role: addRole }),
         },
       );
-      const body = await response.json();
+      const body = await response.json().catch(() => ({}));
       if (!response.ok)
         throw new Error(body.message || "Không thể thêm thành viên");
-      setCandidateId("");
+      setEmail("");
       setMessage({
         type: "success",
-        message: "Đã cập nhật thành viên workspace.",
+        message: body.message || "Đã thêm thành viên.",
       });
       setRevision((value) => value + 1);
     } catch (error) {
@@ -883,24 +946,29 @@ function WorkspaceMemberSettings() {
         message:
           error instanceof Error ? error.message : "Không thể thêm thành viên",
       });
+    } finally {
+      setBusy(false);
     }
   };
 
-  const toggleMember = async (memberId: string, isActive: boolean) => {
+  const toggleMember = async (member: WorkspaceMemberRow) => {
     try {
+      setBusy(true);
       const response = await apiFetch(
-        `/api/workspaces/${workspaceId}/members/${memberId}`,
+        `/api/workspaces/${workspaceId}/members/${member.id}`,
         {
           method: "PATCH",
-          body: JSON.stringify({ isActive: !isActive }),
+          body: JSON.stringify({ isActive: !member.isActive }),
         },
       );
-      const body = await response.json();
+      const body = await response.json().catch(() => ({}));
       if (!response.ok)
         throw new Error(body.message || "Không thể cập nhật thành viên");
       setMessage({
         type: "success",
-        message: "Đã cập nhật trạng thái thành viên.",
+        message: member.isActive
+          ? `Đã vô hiệu hoá ${member.user.fullName}. Họ không còn truy cập các trang trại của tổ chức.`
+          : `Đã kích hoạt lại ${member.user.fullName}.`,
       });
       setRevision((value) => value + 1);
     } catch (error) {
@@ -911,38 +979,85 @@ function WorkspaceMemberSettings() {
             ? error.message
             : "Không thể cập nhật thành viên",
       });
+    } finally {
+      setBusy(false);
     }
   };
 
-  const transferOwnership = async () => {
-    if (!pendingOwner) return;
-    try {
-      setTransferring(true);
-      const response = await apiFetch(`/api/workspaces/${workspaceId}/owner`, {
-        method: "PATCH",
-        body: JSON.stringify({ newOwnerId: pendingOwner.user.id }),
-      });
-      const body = await response.json();
-      if (!response.ok)
-        throw new Error(body.message || "Không thể chuyển chủ sở hữu");
-      setPendingOwner(null);
-      setMessage({
-        type: "success",
-        message: `Đã chuyển quyền sở hữu cho ${pendingOwner.user.fullName}.`,
-      });
-      setRevision((value) => value + 1);
-    } catch (error) {
-      setMessage({
-        type: "error",
-        message:
-          error instanceof Error
-            ? error.message
-            : "Không thể chuyển chủ sở hữu",
-      });
-    } finally {
-      setTransferring(false);
-    }
+  const isSystemAdmin = currentUser.role === "ADMIN";
+  // Người tạo tổ chức (hoặc Admin hệ thống) mới vô hiệu hoá được đồng quản lý
+  const iAmFounder =
+    isSystemAdmin ||
+    members.some(
+      (m) => m.user.id === currentUser.id && m.role === "OWNER" && m.isActive,
+    );
+
+  const renderMemberRow = (member: WorkspaceMemberRow) => {
+    const isSelf = member.user.id === currentUser.id;
+    const isFounder = member.role === "OWNER";
+    const isCoManager = member.user.role === "FARM_MANAGER";
+    // Người tạo: chỉ Admin hệ thống vô hiệu hoá được. Đồng quản lý: chỉ người tạo
+    // vô hiệu hoá / kích hoạt lại. Nhân sự: mọi đồng quản lý.
+    const canToggle =
+      !isSelf &&
+      (isFounder
+        ? isSystemAdmin || !member.isActive
+        : !isCoManager || iAmFounder);
+    return (
+      <div
+        key={member.id}
+        className={`flex flex-wrap items-center justify-between gap-3 py-4 ${member.isActive ? "" : "opacity-60"}`}
+      >
+        <div>
+          <p className="text-sm font-bold">
+            {member.user.fullName}
+            {isFounder && (
+              <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-700">
+                Người tạo
+              </span>
+            )}
+            {isSelf && (
+              <span className="ml-2 text-xs font-medium text-slate-400">
+                (bạn)
+              </span>
+            )}
+          </p>
+          <p className="text-xs text-slate-500">
+            {member.user.email}
+            {!member.isActive &&
+              ` · ${SYSTEM_ROLE_LABEL[member.user.role] ?? member.user.role}`}
+          </p>
+        </div>
+        {canToggle && (
+          <button
+            disabled={busy}
+            onClick={() => void toggleMember(member)}
+            className="rounded-xl border px-3 py-2 text-xs font-bold disabled:opacity-40"
+          >
+            {member.isActive ? "Vô hiệu hóa" : "Kích hoạt"}
+          </button>
+        )}
+      </div>
+    );
   };
+
+  if (loaded && (!canManage || !workspaces.length)) {
+    return (
+      <div className="rounded-2xl border border-slate-200 bg-slate-50 p-6 text-sm leading-6 text-slate-600">
+        {canManage ? (
+          <>
+            Bạn chưa thuộc tổ chức nào. Hãy nhờ một đồng quản lý thêm email của
+            bạn, hoặc liên hệ Quản trị viên để tạo tổ chức mới.
+          </>
+        ) : (
+          <>
+            Chỉ <strong>đồng quản lý</strong> (tài khoản Quản lý trang trại) mới
+            quản lý được thành viên tổ chức.
+          </>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-5">
@@ -951,11 +1066,11 @@ function WorkspaceMemberSettings() {
           Tổ chức của bạn
         </span>
         <h3 className="mt-1 text-lg font-bold text-slate-900">
-          Quản lý thành viên
+          Đồng quản lý &amp; thành viên
         </h3>
         <p className="mt-1 text-sm leading-6 text-slate-600">
-          Thêm người vào tổ chức trước, sau đó phân công họ vào từng trang trại
-          trong mục Quản lý Trang Trại.
+          Đồng quản lý cùng quản lý tất cả trang trại trong tổ chức. Thêm Kỹ
+          thuật viên, Nông dân hoặc đồng quản lý bằng Gmail ngay tại đây.
         </p>
       </div>
       {message && (
@@ -965,133 +1080,120 @@ function WorkspaceMemberSettings() {
           {message.message}
         </div>
       )}
-      <label className="block text-sm font-semibold">
-        Tổ chức đang quản lý
-        <select
-          value={workspaceId}
-          onChange={(event) => setWorkspaceId(event.target.value)}
-          className="mt-2 w-full rounded-2xl border border-slate-200 p-3"
-        >
-          {workspaces.map((workspace) => (
-            <option key={workspace.id} value={workspace.id}>
-              {workspace.name}
-            </option>
-          ))}
-        </select>
-      </label>
-      <div className="grid gap-2 rounded-2xl border bg-slate-50 p-4 md:grid-cols-[1fr_auto_auto]">
-        <select
-          value={candidateId}
-          onChange={(event) => setCandidateId(event.target.value)}
+      {workspaces.length > 1 && (
+        <label className="block text-sm font-semibold">
+          Tổ chức
+          <select
+            value={workspaceId}
+            onChange={(event) => {
+              setMessage(null);
+              setWorkspaceId(event.target.value);
+            }}
+            className="mt-2 w-full rounded-2xl border border-slate-200 p-3"
+          >
+            {workspaces.map((workspace) => (
+              <option key={workspace.id} value={workspace.id}>
+                {workspace.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          void addCoManager();
+        }}
+        className="grid gap-2 rounded-2xl border bg-slate-50 p-4 md:grid-cols-[1fr_auto_auto]"
+      >
+        <input
+          type="email"
+          value={email}
+          onChange={(event) => setEmail(event.target.value)}
+          placeholder="Gmail của người cần thêm"
           className="min-w-0 rounded-xl border p-2.5"
-        >
-          <option value="">Chọn tài khoản cần thêm</option>
-          {candidates.map((candidate) => (
-            <option key={candidate.id} value={candidate.id}>
-              {candidate.fullName} · {candidate.email}
-            </option>
-          ))}
-        </select>
+        />
         <select
-          value={workspaceRole}
-          onChange={(event) =>
-            setWorkspaceRole(event.target.value as "ADMIN" | "MEMBER")
-          }
+          value={addRole}
+          onChange={(event) => setAddRole(event.target.value as AddRole)}
           className="rounded-xl border p-2.5"
         >
-          <option value="MEMBER">Thành viên</option>
-          <option value="ADMIN">Quản trị tổ chức</option>
+          <option value="TECHNICIAN">Kỹ thuật viên</option>
+          <option value="FARMER">Nông dân</option>
+          {iAmFounder && <option value="FARM_MANAGER">Đồng quản lý</option>}
         </select>
         <button
-          disabled={!candidateId || !workspaceId}
-          onClick={() => void addMember()}
+          type="submit"
+          disabled={busy || !email.trim() || !workspaceId}
           className="rounded-xl bg-blue-600 px-4 py-2.5 font-semibold text-white disabled:opacity-50"
         >
           Thêm thành viên
         </button>
-        <p className="text-xs text-slate-500 md:col-span-3">
-          <strong>Quản trị tổ chức</strong> có thể quản lý thành viên.{" "}
-          <strong>Thành viên</strong> chỉ truy cập trang trại khi được phân
-          công.
-        </p>
-      </div>
-      <div>
-        <h4 className="mb-3 text-sm font-bold">
-          Danh sách thành viên ({members.length})
+        <ul className="list-disc space-y-0.5 pl-5 text-xs text-slate-500 md:col-span-3">
+          <li>
+            Email đã có tài khoản <strong>đúng vai trò</strong>: được thêm vào
+            tổ chức ngay.
+          </li>
+          <li>
+            Email <strong>chưa có tài khoản</strong>: hệ thống gửi lời mời qua
+            Gmail; người nhận đăng nhập Google bằng email đó là vào tổ chức với
+            đúng vai trò đã chọn.
+          </li>
+          <li>
+            Kỹ thuật viên / Nông dân cần được{" "}
+            <strong>phân công vào trang trại</strong> (mục Quản lý Trang Trại)
+            để bắt đầu làm việc.
+          </li>
+          <li>
+            {iAmFounder ? (
+              <>
+                Chỉ <strong>người tạo tổ chức</strong> (là bạn) mới thêm được
+                đồng quản lý; Nông dân / Kỹ thuật viên không thể làm đồng quản
+                lý.
+              </>
+            ) : (
+              <>
+                Chỉ <strong>người tạo tổ chức</strong> mới thêm được đồng quản
+                lý.
+              </>
+            )}
+          </li>
+        </ul>
+      </form>
+      <div className="space-y-4">
+        <h4 className="text-sm font-bold">
+          Danh sách thành viên ({activeCount} đang hoạt động)
         </h4>
-        <div className="divide-y rounded-2xl border px-4">
-          {members.map((member) => (
-            <div
-              key={member.id}
-              className="flex items-center justify-between gap-3 py-4"
-            >
-              <div>
-                <p className="text-sm font-bold">{member.user.fullName}</p>
-                <p className="text-xs text-slate-500">
-                  {member.user.email} ·{" "}
-                  {member.role === "OWNER"
-                    ? "Chủ sở hữu"
-                    : member.role === "ADMIN"
-                      ? "Quản trị tổ chức"
-                      : "Thành viên"}
-                </p>
-              </div>
-              <div className="flex gap-2">
-                {member.role !== "OWNER" &&
-                  member.isActive &&
-                  member.user.isActive &&
-                  member.user.role === "FARM_MANAGER" && (
-                    <button
-                      onClick={() => setPendingOwner(member)}
-                      className="rounded-xl bg-blue-50 px-3 py-2 text-xs font-bold text-blue-700"
-                    >
-                      Chuyển thành chủ
-                    </button>
-                  )}
-                <button
-                  disabled={member.role === "OWNER"}
-                  onClick={() => void toggleMember(member.id, member.isActive)}
-                  className="rounded-xl border px-3 py-2 text-xs font-bold disabled:opacity-40"
+        {MEMBER_GROUPS.map((group) => {
+          const rows = members.filter(group.match);
+          if (!rows.length) return null;
+          return (
+            <section key={group.key}>
+              <div className="mb-2 flex items-center gap-2">
+                <span
+                  className={`rounded-full px-2.5 py-1 text-xs font-bold ${group.badge}`}
                 >
-                  {member.isActive ? "Vô hiệu hóa" : "Kích hoạt"}
-                </button>
+                  {group.label}
+                </span>
+                <span className="text-xs font-semibold text-slate-400">
+                  {rows.length}
+                </span>
+                <span className="hidden text-xs text-slate-400 sm:inline">
+                  · {group.hint}
+                </span>
               </div>
-            </div>
-          ))}
-          {!members.length && (
-            <p className="py-8 text-center text-sm text-slate-500">
-              Chưa có thành viên.
-            </p>
-          )}
-        </div>
+              <div className="divide-y rounded-2xl border px-4">
+                {rows.map(renderMemberRow)}
+              </div>
+            </section>
+          );
+        })}
+        {!members.length && (
+          <p className="rounded-2xl border py-8 text-center text-sm text-slate-500">
+            Chưa có thành viên.
+          </p>
+        )}
       </div>
-      {pendingOwner && (
-        <div className="fixed inset-0 z-[230] flex items-center justify-center bg-slate-950/60 p-4">
-          <section className="w-full max-w-md rounded-3xl bg-white p-6 shadow-2xl">
-            <h3 className="text-lg font-bold">Bàn giao quyền sở hữu?</h3>
-            <p className="mt-2 text-sm leading-6 text-slate-600">
-              <strong>{pendingOwner.user.fullName}</strong> sẽ trở thành Chủ tổ
-              chức. Tài khoản của bạn được chuyển thành Quản trị tổ chức.
-            </p>
-            <div className="mt-6 flex justify-end gap-3">
-              <button
-                disabled={transferring}
-                onClick={() => setPendingOwner(null)}
-                className="rounded-xl border px-5 py-2.5 font-semibold"
-              >
-                Hủy
-              </button>
-              <button
-                disabled={transferring}
-                onClick={() => void transferOwnership()}
-                className="rounded-xl bg-blue-600 px-5 py-2.5 font-bold text-white disabled:opacity-50"
-              >
-                {transferring ? "Đang chuyển..." : "Xác nhận bàn giao"}
-              </button>
-            </div>
-          </section>
-        </div>
-      )}
     </div>
   );
 }
@@ -1173,9 +1275,7 @@ function SupportRequestPanel() {
   useEffect(() => {
     const token = localStorage.getItem("accessToken");
     if (!token) return;
-    const apiUrl = import.meta.env.VITE_API_URL || "http://localhost:3000";
-    const socket = io(`${apiUrl}/notifications`, {
-      auth: { token },
+    const socket = createNotificationSocket({
       transports: ["websocket", "polling"],
       reconnectionAttempts: 10,
     });

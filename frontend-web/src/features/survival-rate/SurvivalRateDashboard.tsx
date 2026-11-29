@@ -491,7 +491,7 @@ export default function SurvivalRateDashboard({
                       : 'bg-red-50 text-red-700 border-red-200'
                   }`}
                 >
-                  {stats.status === 'OPTIMAL' ? '🟢 Đạt chuẩn 5T' : stats.status === 'WARNING' ? '🟡 Cần lưu ý' : '🔴 Báo động'}
+                  {stats.status === 'OPTIMAL' ? '🟢 Đạt chuẩn' : stats.status === 'WARNING' ? '🟡 Cần lưu ý' : '🔴 Báo động'}
                 </span>
               </div>
 
@@ -603,7 +603,7 @@ export default function SurvivalRateDashboard({
                 </h4>
                 <p className="text-sm text-slate-600 leading-relaxed">
                   {stats.survivalRate >= (stats.targetSurvivalRate || 85)
-                    ? `Vụ nuôi tại ao ${stats.pondName} đạt tỷ lệ sống ${stats.survivalRate}%, vượt mức mục tiêu ${stats.targetSurvivalRate}%. Quản lý thức ăn và môi trường nước theo chuẩn 5T đang phát huy tối đa hiệu quả.`
+                    ? `Vụ nuôi tại ao ${stats.pondName} đạt tỷ lệ sống ${stats.survivalRate}%, vượt mức mục tiêu ${stats.targetSurvivalRate}%. Quản lý thức ăn và môi trường nước hiện tại đang phát huy tối đa hiệu quả.`
                     : stats.survivalRate >= 70
                     ? `Tỷ lệ sống đạt ${stats.survivalRate}%, thấp hơn mục tiêu đề ra (${stats.targetSurvivalRate}%). Cần kiểm tra kỹ các chỉ số khí độc NH3, NO2 và chất lượng cữ ăn hàng ngày.`
                     : `Cảnh báo tỷ lệ sống ở mức báo động (${stats.survivalRate}%). Cần rà soát ngay tình trạng dịch bệnh hoặc số lượng tôm hao hụt qua nhật ký.`}

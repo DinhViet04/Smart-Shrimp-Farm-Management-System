@@ -5,6 +5,9 @@ import { Mail, Lock, ArrowRight, Activity, LineChart, Eye, EyeOff, UserCheck, Sh
 import { verifyInviteToken, acceptInviteToken } from '../services/farm.service';
 import { getErrorMessage } from '../utils/errors';
 import type { StoredUser } from '../types/user';
+import RestoreAccountModal from '../components/RestoreAccountModal';
+import { isPendingDeletion, type PendingDeletionInfo } from '../utils/accountDeletion';
+import GoogleRoleSelectModal, { type GoogleRoleSelection, type SignupRole } from '../components/GoogleRoleSelectModal';
 
 /* ─── Floating bubble particle ─── */
 function Bubble({ style }: { style: React.CSSProperties }) {
@@ -40,6 +43,7 @@ export default function LoginPage() {
 
   const [inviteInfo, setInviteInfo] = useState<{
     valid: boolean;
+    kind?: 'farm' | 'workspace';
     farmName?: string;
     managerName?: string;
     role?: string;
@@ -55,6 +59,10 @@ export default function LoginPage() {
   const [isLoading, setIsLoading] = useState(false);
   const [focusedField, setFocusedField] = useState<'email' | 'password' | null>(null);
   const googleBtnRef = useRef<HTMLDivElement>(null);
+  const [pendingDeletion, setPendingDeletion] = useState<PendingDeletionInfo | null>(null);
+  const [googleSelection, setGoogleSelection] = useState<GoogleRoleSelection | null>(null);
+  const [googleCompleting, setGoogleCompleting] = useState(false);
+  const [googleError, setGoogleError] = useState('');
 
   useEffect(() => {
     if (!inviteTokenFromUrl) return;
@@ -81,6 +89,60 @@ export default function LoginPage() {
     }
   });
 
+  const isWorkspaceInvite = inviteInfo.kind === 'workspace';
+  const isCoManagerInvite = isWorkspaceInvite && inviteInfo.role === 'FARM_MANAGER';
+  const inviteRoleLabel = isCoManagerInvite
+    ? 'Đồng quản lý'
+    : inviteInfo.role === 'TECHNICIAN'
+      ? 'Kỹ Thuật Viên'
+      : 'Nông Dân';
+
+  const finishGoogleLogin = (data: { accessToken: string; refreshToken?: string; user: StoredUser; joinedFarm?: { name: string } | null }) => {
+    if (data.refreshToken) {
+      localStorage.setItem('refreshToken', data.refreshToken);
+    }
+    localStorage.setItem('accessToken', data.accessToken);
+    localStorage.setItem('user', JSON.stringify(data.user));
+    let redirectPath = '/dashboard';
+    if (data.user.role === 'ADMIN') redirectPath = '/admin/dashboard';
+    else if (data.user.role === 'FARMER') redirectPath = '/farmer/dashboard';
+    else if (data.user.role === 'TECHNICIAN') redirectPath = '/technician/dashboard';
+    navigate(redirectPath, {
+      state: data.joinedFarm ? { welcomeFarm: data.joinedFarm.name } : undefined,
+    });
+  };
+
+  // Bước 2 đăng nhập Google lần đầu: tạo tài khoản theo vai trò đã chọn
+  const handleGoogleRoleConfirm = async (role: SignupRole) => {
+    if (!googleSelection) return;
+    setGoogleError('');
+    setGoogleCompleting(true);
+    try {
+      const apiUrl = import.meta.env.VITE_API_URL || 'http://localhost:3000';
+      const res = await fetch(`${apiUrl}/api/auth/google/complete`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          signupToken: googleSelection.signupToken,
+          role,
+          ...(inviteTokenFromUrl ? { inviteToken: inviteTokenFromUrl } : {}),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setGoogleError(Array.isArray(data.message) ? data.message[0] : (data.message || 'Không thể tạo tài khoản'));
+        return;
+      }
+      setGoogleSelection(null);
+      finishGoogleLogin(data);
+    } catch {
+      setGoogleError('Không thể kết nối đến máy chủ.');
+    } finally {
+      setGoogleCompleting(false);
+    }
+  };
+
   const handleGoogleLogin = async (response: GoogleCredentialResponse) => {
     setServerError('');
     setIsLoading(true);
@@ -97,20 +159,17 @@ export default function LoginPage() {
       });
       const data = await res.json();
       if (!res.ok) {
-        setServerError(Array.isArray(data.message) ? data.message[0] : (data.message || 'Đăng nhập Google thất bại'));
-      } else {
-        if (data.refreshToken) {
-          localStorage.setItem('refreshToken', data.refreshToken);
+        if (isPendingDeletion(data)) {
+          setPendingDeletion(data);
+          return;
         }
-        localStorage.setItem('accessToken', data.accessToken);
-        localStorage.setItem('user', JSON.stringify(data.user));
-        let redirectPath = '/dashboard';
-        if (data.user.role === 'ADMIN') redirectPath = '/admin/dashboard';
-        else if (data.user.role === 'FARMER') redirectPath = '/farmer/dashboard';
-        else if (data.user.role === 'TECHNICIAN') redirectPath = '/technician/dashboard';
-        navigate(redirectPath, {
-          state: data.joinedFarm ? { welcomeFarm: data.joinedFarm.name } : undefined,
-        });
+        setServerError(Array.isArray(data.message) ? data.message[0] : (data.message || 'Đăng nhập Google thất bại'));
+      } else if (data.requiresRoleSelection) {
+        // Email Google mới → cho người dùng chọn vai trò trước khi tạo tài khoản
+        setGoogleError('');
+        setGoogleSelection(data as GoogleRoleSelection);
+      } else {
+        finishGoogleLogin(data);
       }
     } catch {
       setServerError('Không thể kết nối đến máy chủ.');
@@ -204,20 +263,13 @@ export default function LoginPage() {
       });
       const data = await response.json();
       if (!response.ok) {
+        if (isPendingDeletion(data)) {
+          setPendingDeletion(data);
+          return;
+        }
         setServerError(Array.isArray(data.message) ? data.message[0] : (data.message || 'Sai email hoặc mật khẩu'));
       } else {
-        if (data.refreshToken) {
-          localStorage.setItem('refreshToken', data.refreshToken);
-        }
-        localStorage.setItem('accessToken', data.accessToken);
-        localStorage.setItem('user', JSON.stringify(data.user));
-        let redirectPath = '/dashboard';
-        if (data.user.role === 'ADMIN') redirectPath = '/admin/dashboard';
-        else if (data.user.role === 'FARMER') redirectPath = '/farmer/dashboard';
-        else if (data.user.role === 'TECHNICIAN') redirectPath = '/technician/dashboard';
-        navigate(redirectPath, {
-          state: data.joinedFarm ? { welcomeFarm: data.joinedFarm.name } : undefined,
-        });
+        finishGoogleLogin(data);
       }
     } catch {
       setServerError('Không thể kết nối đến máy chủ.');
@@ -415,14 +467,24 @@ export default function LoginPage() {
                   <div className="space-y-1">
                     <div className="flex items-center gap-2 text-blue-900 font-bold text-sm">
                       <UserCheck className="w-4 h-4 text-blue-600 flex-shrink-0" />
-                      Lời mời tham gia trang trại
+                      {isCoManagerInvite
+                        ? 'Lời mời làm đồng quản lý'
+                        : isWorkspaceInvite
+                          ? 'Lời mời tham gia tổ chức'
+                          : 'Lời mời tham gia trang trại'}
                     </div>
                     <p className="text-xs text-blue-800 leading-relaxed pl-6">
-                      Bạn được mời gia nhập <strong>{inviteInfo.farmName}</strong> với vai trò{' '}
+                      Bạn được mời gia nhập{isWorkspaceInvite ? ' tổ chức' : ''} <strong>{inviteInfo.farmName}</strong> với vai trò{' '}
                       <span className="inline-block px-2 py-0.5 rounded-md font-bold text-[11px] bg-blue-200 text-blue-900">
-                        {inviteInfo.role === 'TECHNICIAN' ? 'Kỹ Thuật Viên' : 'Nông Dân'}
+                        {inviteRoleLabel}
                       </span>.
                     </p>
+                    {isWorkspaceInvite && !loggedInUser && (
+                      <p className="text-xs text-blue-800 leading-relaxed pl-6">
+                        Bấm <strong>Đăng nhập bằng Google</strong> với đúng email{' '}
+                        <strong>{inviteInfo.email}</strong> để vào tổ chức ngay.
+                      </p>
+                    )}
                   </div>
                 ) : (
                   <p className="text-xs text-rose-600 font-semibold">{inviteInfo.reason || 'Liên kết mời không hợp lệ hoặc đã hết hạn.'}</p>
@@ -437,14 +499,18 @@ export default function LoginPage() {
               <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-slate-800 space-y-2">
                 <div className="flex items-center gap-2 text-emerald-800 font-bold text-sm">
                   <UserCheck className="w-4 h-4 text-emerald-600" />
-                  Xác nhận tham gia trang trại
+                  {isCoManagerInvite
+                    ? 'Xác nhận làm đồng quản lý'
+                    : isWorkspaceInvite
+                      ? 'Xác nhận tham gia tổ chức'
+                      : 'Xác nhận tham gia trang trại'}
                 </div>
                 <p className="text-xs text-slate-600">
                   Bạn đang đăng nhập với tài khoản: <strong className="text-slate-900">{loggedInUser.fullName || loggedInUser.email}</strong>
                 </p>
                 <div className="pt-2 text-xs border-t border-emerald-100 space-y-1 text-slate-700">
                   <div className="flex justify-between">
-                    <span className="text-slate-500">Trang trại:</span>
+                    <span className="text-slate-500">{isWorkspaceInvite ? 'Tổ chức:' : 'Trang trại:'}</span>
                     <strong className="text-emerald-900">{inviteInfo.farmName}</strong>
                   </div>
                   <div className="flex justify-between">
@@ -454,7 +520,7 @@ export default function LoginPage() {
                   <div className="flex justify-between">
                     <span className="text-slate-500">Vai trò:</span>
                     <span className="font-bold px-2 py-0.5 rounded text-[11px] bg-emerald-200 text-emerald-900">
-                      {inviteInfo.role === 'TECHNICIAN' ? 'Kỹ Thuật Viên' : 'Nông Dân'}
+                      {inviteRoleLabel}
                     </span>
                   </div>
                 </div>
@@ -638,6 +704,24 @@ export default function LoginPage() {
           )}
         </div>
       </motion.div>
+      <RestoreAccountModal
+        pending={pendingDeletion}
+        onRestored={(data) => {
+          setPendingDeletion(null);
+          finishGoogleLogin(data);
+        }}
+        onCancel={() => setPendingDeletion(null)}
+      />
+      <GoogleRoleSelectModal
+        selection={googleSelection}
+        loading={googleCompleting}
+        error={googleError}
+        onConfirm={(role) => void handleGoogleRoleConfirm(role)}
+        onCancel={() => {
+          setGoogleSelection(null);
+          setGoogleError('');
+        }}
+      />
     </div>
   );
 }

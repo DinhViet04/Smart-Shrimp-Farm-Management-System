@@ -12,12 +12,15 @@ import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import { getAllowedOrigins } from '../../config/environment.js';
 
-const allowedOrigins = getAllowedOrigins(process.env);
+// Tính lúc có request đầu tiên (không phải lúc import file): decorator chạy TRƯỚC khi
+// ConfigModule nạp .env, nên tính sớm sẽ ra danh sách rỗng khi chạy bằng file .env.
+let allowedOrigins: string[] | null = null;
 
 @WebSocketGateway({
   cors: {
     origin: (origin, callback) => {
       if (!origin) return callback(null, true);
+      allowedOrigins ??= getAllowedOrigins(process.env);
       const isAllowed =
         allowedOrigins.includes(origin) ||
         (process.env.NODE_ENV !== 'production' &&
@@ -193,6 +196,12 @@ export class NotificationsGateway
         this.userSockets.delete(userId);
       }
     }
+  }
+
+  /** Ngắt mọi kết nối realtime của một người dùng (đăng xuất mọi thiết bị, xoá tài khoản). */
+  disconnectUser(userId: string) {
+    if (!this.server || !userId) return;
+    this.server.in(`user_${userId}`).disconnectSockets(true);
   }
 
   /**

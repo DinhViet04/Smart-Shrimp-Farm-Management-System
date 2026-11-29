@@ -82,7 +82,7 @@ export default function HomePage() {
       setScrolled(window.scrollY > 50);
       setScrollY(window.scrollY);
 
-      const sections = ['quy-trình-5t', 'bản-đồ', 'tính-năng', 'trợ-lý-ai'];
+      const sections = ['quy-trình-nuôi', 'bản-đồ', 'tính-năng', 'trợ-lý-ai'];
       let current = '';
       for (const section of sections) {
         const el = document.getElementById(section);
@@ -127,7 +127,7 @@ export default function HomePage() {
 
             {/* Links */}
             <div className="hidden md:flex space-x-7 lg:space-x-9 items-center">
-              {['Quy trình 5T', 'Bản đồ', 'Tính năng', 'Trợ lý AI'].map((item, idx) => {
+              {['Quy trình nuôi', 'Bản đồ', 'Tính năng', 'Trợ lý AI'].map((item, idx) => {
                 const sectionId = item.toLowerCase().replace(/ /g, '-');
                 const isActive = activeSection === sectionId;
 
@@ -200,15 +200,15 @@ export default function HomePage() {
         </div>
       </section>
 
-      {/* --- 3. QUY TRÌNH 5T --- */}
-      <section id="quy-trình-5t" className="py-24 bg-slate-50 relative">
+      {/* --- 3. QUY TRÌNH NUÔI --- */}
+      <section id="quy-trình-nuôi" className="py-24 bg-slate-50 relative">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <motion.div
             initial="hidden" whileInView="visible" viewport={{ once: false, amount: 0.2 }} variants={fadeInUp}
             className="text-center max-w-3xl mx-auto mb-20"
           >
             <h2 className="text-blue-600 font-bold tracking-widest uppercase text-xs mb-3">Vòng lặp chăm sóc 5 ngày</h2>
-            <h3 className="text-3xl md:text-4xl font-extrabold text-slate-900 mb-6">Cốt Lõi Quy Trình 5T Care</h3>
+            <h3 className="text-3xl md:text-4xl font-extrabold text-slate-900 mb-6">Cốt Lõi Quy Trình Nuôi</h3>
             <p className="text-slate-600 text-lg leading-relaxed">
               Giải pháp số hóa bám sát thực tiễn nuôi tôm. Nhập liệu nhanh chóng, tự động đối chiếu Bảng Mục Tiêu Chuẩn để đưa ra khuyến nghị chính xác nhất.
             </p>
@@ -256,7 +256,7 @@ export default function HomePage() {
                 </div>
                 <h4 className="text-xl font-bold text-slate-900 mb-3 text-center md:text-left">Hệ Thống Phân Tích</h4>
                 <p className="text-slate-500 text-sm leading-relaxed text-center md:text-left">
-                  Tự động tính toán Size, FCR thực tế. Đối chiếu chuẩn 5T để xuất Bảng Khuyến Nghị Cho Ăn cho 5 ngày tiếp theo, hiệu chỉnh theo nhiệt độ.
+                  Tự động tính toán Size, FCR thực tế. Đối chiếu bảng mục tiêu tăng trưởng để xuất Bảng Khuyến Nghị Cho Ăn cho 5 ngày tiếp theo, hiệu chỉnh theo nhiệt độ.
                 </p>
               </motion.div>
             </motion.div>
@@ -479,7 +479,7 @@ export default function HomePage() {
               initial="hidden" whileInView="visible" viewport={{ once: false, amount: 0.2 }} variants={fadeInLeft}
               className="relative rounded-[2.5rem] overflow-hidden shadow-2xl border border-slate-100 aspect-square md:aspect-auto md:h-[600px] group"
             >
-              <img src="/chat.png" alt="Farmer checking AI app" className="absolute inset-0 w-full h-full object-cover group-hover:scale-105 transition-transform duration-1000 ease-out" />
+              <img src="/chat.webp" alt="Farmer checking AI app" className="absolute inset-0 w-full h-full object-cover group-hover:scale-105 transition-transform duration-1000 ease-out" />
               <div className="absolute inset-0 bg-gradient-to-t from-slate-900/90 via-slate-900/40 to-transparent"></div>
 
               <div className="absolute bottom-8 left-8 right-8 text-white">
@@ -502,14 +502,14 @@ export default function HomePage() {
               </div>
               <h2 className="text-4xl md:text-5xl font-extrabold text-slate-900 mb-6 leading-tight">
                 Trợ Lý Thông Minh <br />
-                <span className="text-transparent bg-clip-text bg-gradient-to-r from-blue-600 to-cyan-500">Kho Tri Thức 5T</span>
+                <span className="text-transparent bg-clip-text bg-gradient-to-r from-blue-600 to-cyan-500">Kho Tri Thức Nuôi Tôm</span>
               </h2>
               <p className="text-lg text-slate-600 mb-8 leading-relaxed">
-                Được tích hợp công nghệ AI (RAG) dựa trên toàn bộ 10 chương cẩm nang Quy trình 5T. Bất cứ khi nào gặp sự cố về nước, bệnh trên tôm hay thắc mắc lượng thức ăn, hệ thống sẽ phân tích dữ liệu ao hiện tại và đưa ra câu trả lời chính xác, trích dẫn rõ nguồn.
+                Được tích hợp công nghệ AI (RAG) dựa trên cẩm nang kỹ thuật nuôi tôm. Bất cứ khi nào gặp sự cố về nước, bệnh trên tôm hay thắc mắc lượng thức ăn, hệ thống sẽ phân tích dữ liệu ao hiện tại và đưa ra câu trả lời chính xác, trích dẫn rõ nguồn.
               </p>
 
               <div className="space-y-4 mb-10">
-                {['Phân tích FCR và gợi ý cắt giảm thức ăn', 'Nhận diện nguyên nhân giảm pH đột ngột', 'Đưa ra lịch trình xử lý nước chuẩn 5T'].map((text, i) => (
+                {['Phân tích FCR và gợi ý cắt giảm thức ăn', 'Nhận diện nguyên nhân giảm pH đột ngột', 'Đưa ra lịch trình xử lý nước phù hợp'].map((text, i) => (
                   <div key={i} className="flex items-center gap-3">
                     <CheckCircle2 className="w-5 h-5 text-emerald-500 flex-shrink-0" />
                     <span className="text-slate-700 font-medium">{text}</span>

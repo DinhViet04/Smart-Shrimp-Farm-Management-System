@@ -12,7 +12,7 @@ class KnowledgeChunkItem(BaseModel):
 
 class KnowledgeDocumentCreate(BaseModel):
     title: str
-    category: str = "GENERAL" # WATER_QUALITY | FEEDING | SHRIMP_DISEASE | 5T_PROCESS | GENERAL
+    category: str = "GENERAL" # WATER_QUALITY | FEEDING | SHRIMP_DISEASE | GENERAL
     content: str
     fileName: Optional[str] = None
     fileType: Optional[str] = "text"

@@ -21,7 +21,10 @@ export class EmailService {
   }
 
   private get fromAddress() {
-    return this.configService.get<string>('SMTP_FROM') ?? 'noreply@ssfm.app';
+    return (
+      this.configService.get<string>('SMTP_FROM') ??
+      'SSFM <systemssfm@gmail.com>'
+    );
   }
 
   /**
@@ -35,7 +38,7 @@ export class EmailService {
     managerName: string;
     role: string;
     inviteLink: string;
-  }) {
+  }): Promise<boolean> {
     const { toEmail, toName, farmName, managerName, role, inviteLink } = params;
     const roleLabel =
       role === 'FARMER' ? 'Nông Dân (Farmer)' : 'Kỹ Thuật Viên (Technician)';
@@ -124,8 +127,10 @@ export class EmailService {
         html,
       });
       this.logger.log(`Invitation email (existing user) sent to ${toEmail}`);
+      return true;
     } catch (err) {
       this.logger.error(`Failed to send invitation email to ${toEmail}`, err);
+      return false;
     }
   }
 
@@ -140,7 +145,7 @@ export class EmailService {
     role: string;
     inviteLink: string;
     expiresInDays?: number;
-  }) {
+  }): Promise<boolean> {
     const {
       toEmail,
       farmName,
@@ -241,8 +246,150 @@ export class EmailService {
         html,
       });
       this.logger.log(`Invitation email (new user) sent to ${toEmail}`);
+      return true;
     } catch (err) {
       this.logger.error(`Failed to send invite email to ${toEmail}`, err);
+      return false;
+    }
+  }
+
+  /** Layout chung cho email hệ thống ngắn. */
+  private simpleLayout(title: string, bodyHtml: string) {
+    return `
+<!DOCTYPE html>
+<html lang="vi">
+<head><meta charset="UTF-8" /><title>${title}</title></head>
+<body style="margin:0;padding:0;background:#f0f9ff;font-family:'Segoe UI',Arial,sans-serif;">
+  <table width="100%" cellpadding="0" cellspacing="0" style="background:#f0f9ff;padding:32px 16px;">
+    <tr><td align="center">
+      <table width="560" cellpadding="0" cellspacing="0" style="background:#ffffff;border-radius:20px;overflow:hidden;box-shadow:0 4px 24px rgba(0,0,0,0.08);">
+        <tr>
+          <td style="background:linear-gradient(135deg,#0ea5e9 0%,#0284c7 100%);padding:28px 40px;text-align:center;">
+            <div style="font-size:28px;margin-bottom:6px;">🦐</div>
+            <h1 style="margin:0;color:#ffffff;font-size:20px;font-weight:700;">Smart Shrimp Farm</h1>
+          </td>
+        </tr>
+        <tr><td style="padding:32px 40px;color:#334155;font-size:14px;line-height:1.7;">${bodyHtml}</td></tr>
+        <tr>
+          <td style="background:#f8fafc;padding:18px 40px;border-top:1px solid #e2e8f0;text-align:center;">
+            <p style="margin:0;color:#94a3b8;font-size:11px;">© 2026 Smart Shrimp Farm Management System · Email này được gửi tự động.</p>
+          </td>
+        </tr>
+      </table>
+    </td></tr>
+  </table>
+</body>
+</html>`;
+  }
+
+  /** Mời một email chưa có tài khoản vào tổ chức (đồng quản lý / Kỹ thuật viên / Nông dân). */
+  async sendWorkspaceInvitation(params: {
+    toEmail: string;
+    workspaceName: string;
+    inviterName: string;
+    role: 'FARM_MANAGER' | 'TECHNICIAN' | 'FARMER';
+    inviteLink: string;
+  }) {
+    const { toEmail, workspaceName, inviterName, role, inviteLink } = params;
+    const roleLabel =
+      role === 'FARM_MANAGER'
+        ? 'đồng quản lý'
+        : role === 'TECHNICIAN'
+          ? 'Kỹ thuật viên'
+          : 'Nông dân';
+    const roleNote =
+      role === 'FARM_MANAGER'
+        ? 'Đồng quản lý được quản lý mọi trang trại trong tổ chức: ao nuôi, vụ nuôi, môi trường nước, kho, sự cố và nhân sự.'
+        : 'Sau khi vào tổ chức, quản lý sẽ phân công bạn vào trang trại để bắt đầu ghi nhận công việc hằng ngày.';
+    const html = this.simpleLayout(
+      'Lời mời tham gia tổ chức',
+      `<h2 style="margin:0 0 12px;color:#0f172a;font-size:18px;">Bạn được mời tham gia SSFM</h2>
+       <p style="margin:0 0 16px;"><strong>${inviterName}</strong> mời bạn vào tổ chức <strong>"${workspaceName}"</strong> với vai trò <strong>${roleLabel}</strong>.</p>
+       <div style="background:#eff6ff;border-left:4px solid #3b82f6;border-radius:10px;padding:14px 18px;margin-bottom:20px;">${roleNote}</div>
+       <p style="margin:0 0 20px;">Nhấn nút bên dưới và <strong>đăng nhập bằng Google với đúng email ${toEmail}</strong>. Tài khoản sẽ được tạo và bạn vào tổ chức ngay.</p>
+       <p style="text-align:center;margin:0 0 20px;">
+         <a href="${inviteLink}" style="display:inline-block;background:#2563eb;color:#ffffff;font-size:15px;font-weight:600;padding:14px 32px;text-decoration:none;border-radius:10px;">Nhận lời mời</a>
+       </p>
+       <p style="margin:0;color:#64748b;font-size:12px;">Lời mời có hiệu lực trong 7 ngày. Không nhấn được nút? Mở link: <span style="color:#2563eb;">${inviteLink}</span></p>`,
+    );
+    try {
+      await this.createTransporter().sendMail({
+        from: this.fromAddress,
+        to: toEmail,
+        subject: `🦐 [SSFM] Lời mời tham gia "${workspaceName}" (${roleLabel})`,
+        html,
+      });
+      this.logger.log(`Workspace invitation sent to ${toEmail}`);
+      return true;
+    } catch (err) {
+      this.logger.error(
+        `Failed to send workspace invitation to ${toEmail}`,
+        err,
+      );
+      return false;
+    }
+  }
+
+  /** Xác nhận đã nhận yêu cầu xoá tài khoản (kèm hạn chót để khôi phục). */
+  async sendAccountDeletionScheduled(params: {
+    toEmail: string;
+    toName: string;
+    scheduledAt: Date;
+    graceDays: number;
+  }) {
+    const { toEmail, toName, scheduledAt, graceDays } = params;
+    const deadline = scheduledAt.toLocaleDateString('vi-VN', {
+      timeZone: 'Asia/Ho_Chi_Minh',
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+    });
+    const html = this.simpleLayout(
+      'Yêu cầu xoá tài khoản',
+      `<h2 style="margin:0 0 12px;color:#0f172a;font-size:18px;">Xin chào, ${toName}</h2>
+       <p style="margin:0 0 16px;">Chúng tôi đã nhận được yêu cầu <strong>xoá tài khoản</strong> SSFM của bạn.</p>
+       <div style="background:#fef2f2;border-left:4px solid #ef4444;border-radius:10px;padding:14px 18px;margin-bottom:16px;">
+         Tài khoản sẽ bị xoá vĩnh viễn vào ngày <strong>${deadline}</strong> (sau ${graceDays} ngày).
+       </div>
+       <p style="margin:0 0 8px;"><strong>Muốn giữ lại tài khoản?</strong> Chỉ cần đăng nhập lại trước ngày trên và chọn <em>Khôi phục tài khoản</em>.</p>
+       <p style="margin:0;color:#64748b;font-size:12px;">Nếu bạn không thực hiện yêu cầu này, hãy đăng nhập và khôi phục tài khoản ngay, sau đó đổi mật khẩu.</p>`,
+    );
+    try {
+      await this.createTransporter().sendMail({
+        from: this.fromAddress,
+        to: toEmail,
+        subject: '🦐 [SSFM] Xác nhận yêu cầu xoá tài khoản',
+        html,
+      });
+    } catch (err) {
+      this.logger.error(
+        `Failed to send deletion scheduled email to ${toEmail}`,
+        err,
+      );
+    }
+  }
+
+  /** Thông báo tài khoản đã bị xoá vĩnh viễn (gửi trước khi ẩn danh hoá email). */
+  async sendAccountDeleted(params: { toEmail: string; toName: string }) {
+    const { toEmail, toName } = params;
+    const html = this.simpleLayout(
+      'Tài khoản đã được xoá',
+      `<h2 style="margin:0 0 12px;color:#0f172a;font-size:18px;">Xin chào, ${toName}</h2>
+       <p style="margin:0 0 12px;">Tài khoản SSFM của bạn đã được <strong>xoá vĩnh viễn</strong> theo yêu cầu. Thông tin cá nhân đã được gỡ khỏi hệ thống.</p>
+       <p style="margin:0;color:#64748b;font-size:12px;">Bạn có thể đăng ký tài khoản mới bằng email này bất cứ lúc nào. Cảm ơn bạn đã sử dụng SSFM.</p>`,
+    );
+    try {
+      await this.createTransporter().sendMail({
+        from: this.fromAddress,
+        to: toEmail,
+        subject: '🦐 [SSFM] Tài khoản của bạn đã được xoá',
+        html,
+      });
+    } catch (err) {
+      this.logger.error(
+        `Failed to send account deleted email to ${toEmail}`,
+        err,
+      );
     }
   }
 }

@@ -1,12 +1,7 @@
-import { IsBoolean, IsEnum, IsOptional } from 'class-validator';
-import { WorkspaceRole } from '@prisma/client';
+import { IsBoolean } from 'class-validator';
 
+/** Mọi đồng quản lý ngang quyền nên chỉ còn bật / tắt hoạt động của thành viên. */
 export class UpdateWorkspaceMemberDto {
-  @IsOptional()
-  @IsEnum(WorkspaceRole)
-  role?: WorkspaceRole;
-
-  @IsOptional()
   @IsBoolean()
-  isActive?: boolean;
+  isActive: boolean;
 }

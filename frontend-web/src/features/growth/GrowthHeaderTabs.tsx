@@ -62,7 +62,7 @@ export default function GrowthHeaderTabs({
       id: 'Theo dõi kích cỡ',
       label: 'Kích cỡ & Trọng lượng',
       icon: <Scale className="w-4 h-4" />,
-      shortDesc: 'ABW, ADG & Chuẩn 5T',
+      shortDesc: 'ABW, ADG & Tỷ lệ sống',
     },
     {
       id: 'Sinh khối ao',

@@ -20,6 +20,8 @@ import { LoginDto } from './dto/login.dto.js';
 import { ForgotPasswordDto } from './dto/forgot-password.dto.js';
 import { ResetPasswordDto } from './dto/reset-password.dto.js';
 import { GoogleLoginDto } from './dto/google-login.dto.js';
+import { CompleteGoogleSignupDto } from './dto/complete-google-signup.dto.js';
+import { RestoreAccountDto } from './dto/restore-account.dto.js';
 import { JwtAuthGuard } from './guards/jwt-auth.guard.js';
 import { CurrentUser } from './decorators/current-user.decorator.js';
 import { UsersService } from '../users/users.service.js';
@@ -64,8 +66,44 @@ export class AuthController {
     @Body() dto: GoogleLoginDto,
     @Res({ passthrough: true }) response: Response,
   ) {
+    const result = await this.authService.loginWithGoogle(
+      dto.credential,
+      dto.inviteToken,
+    );
+    // Email mới: chưa có phiên đăng nhập, frontend hiển thị bước chọn vai trò
+    if ('requiresRoleSelection' in result) {
+      response.setHeader('Cache-Control', 'no-store');
+      return result;
+    }
+    return this.attachRefreshCookie(result, response);
+  }
+
+  @Post('google/complete')
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  async completeGoogleSignup(
+    @Body() dto: CompleteGoogleSignupDto,
+    @Res({ passthrough: true }) response: Response,
+  ) {
     return this.attachRefreshCookie(
-      await this.authService.loginWithGoogle(dto.credential, dto.inviteToken),
+      await this.authService.completeGoogleSignup(
+        dto.signupToken,
+        dto.role,
+        dto.inviteToken,
+      ),
+      response,
+    );
+  }
+
+  @Post('restore-account')
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  async restoreAccount(
+    @Body() dto: RestoreAccountDto,
+    @Res({ passthrough: true }) response: Response,
+  ) {
+    return this.attachRefreshCookie(
+      await this.authService.restoreAccount(dto.restoreToken),
       response,
     );
   }

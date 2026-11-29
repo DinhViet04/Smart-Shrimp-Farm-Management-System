@@ -1794,7 +1794,7 @@ export class CropsService {
 
   /**
    * Tính toán chuỗi tăng trưởng 90 ngày chuẩn hóa (0 - 100) phục vụ Dashboard Kỹ thuật viên (Technician Overview)
-   * Tối ưu hóa truy vấn O(1) và kết hợp thông minh giữa dữ liệu thực tế + đường chuẩn 5T
+   * Tối ưu hóa truy vấn O(1) và kết hợp thông minh giữa dữ liệu thực tế + đường chuẩn tăng trưởng
    */
   async getGrowthTrajectory90d(
     user: AuthUser,

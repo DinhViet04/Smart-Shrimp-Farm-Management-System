@@ -75,7 +75,9 @@ export class IncidentsService {
     else if (query.activeOnly) where.status = { in: ['OPEN', 'TREATING'] };
     if (user.role === 'FARMER') {
       // Nông dân: sự cố do mình báo cáo HOẶC được Quản lý giao cho mình xử lý
-      where.AND = [{ OR: [{ reporterId: user.userId }, { assignedToId: user.userId }] }];
+      where.AND = [
+        { OR: [{ reporterId: user.userId }, { assignedToId: user.userId }] },
+      ];
     } else if (query.reportedByMe) {
       where.reporterId = user.userId;
     }
@@ -185,9 +187,12 @@ export class IncidentsService {
       }
 
       if (!targetCropId) {
-        const accessibleFarmIds = await this.farmAccess.getAccessibleFarmIds(user);
+        const accessibleFarmIds =
+          await this.farmAccess.getAccessibleFarmIds(user);
         const anyCrop = await this.prisma.crop.findFirst({
-          where: accessibleFarmIds ? { pond: { farmId: { in: accessibleFarmIds } } } : {},
+          where: accessibleFarmIds
+            ? { pond: { farmId: { in: accessibleFarmIds } } }
+            : {},
           orderBy: [{ status: 'asc' }, { startDate: 'desc' }],
         });
         if (anyCrop) targetCropId = anyCrop.id;
@@ -195,18 +200,26 @@ export class IncidentsService {
     }
 
     if (!targetCropId) {
-      throw new BadRequestException('Không tìm thấy ao nuôi hoặc vụ nuôi tham chiếu cho trang trại');
+      throw new BadRequestException(
+        'Không tìm thấy ao nuôi hoặc vụ nuôi tham chiếu cho trang trại',
+      );
     }
 
     const crop = await this.getCropWithFarm(targetCropId);
     await this.farmAccess.assertCanAccessFarm(user, crop.pond.farmId);
     if (crop.status !== 'ACTIVE') {
-      throw new BadRequestException('Chỉ được ghi nhận sự cố cho vụ nuôi đang hoạt động');
+      throw new BadRequestException(
+        'Chỉ được ghi nhận sự cố cho vụ nuôi đang hoạt động',
+      );
     }
 
     // Định dạng tiêu đề & mô tả nếu có danh mục / mức độ / vị trí cụ thể
     let finalTitle = dto.title.trim();
-    if (dto.category && !finalTitle.toUpperCase().startsWith('[') && !finalTitle.includes(dto.category)) {
+    if (
+      dto.category &&
+      !finalTitle.toUpperCase().startsWith('[') &&
+      !finalTitle.includes(dto.category)
+    ) {
       finalTitle = `[${dto.category}] ${finalTitle}`;
     }
 
@@ -222,7 +235,8 @@ export class IncidentsService {
     // FARMER chỉ báo cáo sự cố lên Quản lý.
     // TECHNICIAN báo cáo thì tự động được giao xử lý sự cố đó (trạng thái vẫn OPEN cho tới khi bắt đầu xử lý).
     // FARM_MANAGER có thể tự tiếp nhận và xử lý ngay khi tạo sự cố nếu muốn.
-    const canSelfAssign = user.role === 'FARM_MANAGER' && Boolean(dto.selfAssign);
+    const canSelfAssign =
+      user.role === 'FARM_MANAGER' && Boolean(dto.selfAssign);
     const isTechnicianReport = user.role === 'TECHNICIAN';
 
     const incident = await this.prisma.$transaction(async (tx) => {
@@ -232,7 +246,9 @@ export class IncidentsService {
           title: finalTitle,
           description: finalDescription,
           reporterId: user.userId,
-          ...(canSelfAssign || isTechnicianReport ? { assignedToId: user.userId } : {}),
+          ...(canSelfAssign || isTechnicianReport
+            ? { assignedToId: user.userId }
+            : {}),
           ...(canSelfAssign ? { status: 'TREATING' } : {}),
         },
       });
@@ -252,57 +268,15 @@ export class IncidentsService {
       return created;
     });
 
-    // Gửi thông báo thời gian thực tới Farm Manager / Owner
-    try {
-      const farmId = crop.pond.farmId;
-      const farm = await this.prisma.farm?.findUnique?.({
-        where: { id: farmId },
-        select: { ownerId: true, name: true },
-      });
-
-      const managerStaff =
-        (await this.prisma.farmStaff?.findMany?.({
-          where: {
-            farmId,
-            role: 'FARM_MANAGER',
-            isActive: true,
-          },
-          select: { userId: true },
-        })) || [];
-
-      const managerIds = new Set<string>();
-      if (farm?.ownerId && farm.ownerId !== user.userId) {
-        managerIds.add(farm.ownerId);
-      }
-      for (const m of managerStaff) {
-        if (m.userId !== user.userId) {
-          managerIds.add(m.userId);
-        }
-      }
-
-      if (managerIds.size > 0 && this.notificationsService?.notifyIncidentReported) {
-        const reporter = await this.prisma.user?.findUnique?.({
-          where: { id: user.userId },
-          select: { fullName: true },
-        });
-
-        await this.notificationsService.notifyIncidentReported({
-          farmId,
-          farmName: farm?.name || 'Trang trại',
-          pondId: crop.pond.id,
-          pondName: crop.pond.name,
-          incidentId: incident.id,
-          title: incident.title,
-          reporterName: reporter?.fullName || 'Nhân viên trang trại',
-          reporterRole: user.role,
-          category: dto.category,
-          severity: dto.severity,
-          recipientUserIds: Array.from(managerIds),
-        });
-      }
-    } catch (notifErr) {
-      console.warn('Failed to send incident notification to managers:', notifErr);
-    }
+    // Gửi thông báo tới Farm Manager / Owner ở chế độ nền: API trả về ngay,
+    // lỗi gửi thông báo không làm hỏng việc tạo sự cố.
+    void this.notifyManagersOfNewIncident(user, crop, incident, dto).catch(
+      (notifErr) =>
+        console.warn(
+          'Failed to send incident notification to managers:',
+          notifErr,
+        ),
+    );
 
     return incident;
   }
@@ -359,28 +333,101 @@ export class IncidentsService {
       return updated;
     });
 
-    try {
-      if (this.notificationsService?.notifyIncidentAssigned) {
-        const manager = await this.prisma.user?.findUnique?.({
-          where: { id: user.userId },
-          select: { fullName: true },
-        });
-        await this.notificationsService.notifyIncidentAssigned({
-          farmId,
-          farmName: incident.crop.pond.farm?.name || 'Trang trại',
-          pondId: incident.crop.pond.id,
-          pondName: incident.crop.pond.name,
-          incidentId: incident.id,
-          title: incident.title,
-          assigneeId: dto.assignedToId,
-          managerName: manager?.fullName || 'Quản lý trang trại',
-        });
-      }
-    } catch (notifErr) {
-      console.warn('Failed to send assignment notification to technician:', notifErr);
-    }
+    void this.notifyAssignee(user, incident, dto.assignedToId).catch(
+      (notifErr) =>
+        console.warn(
+          'Failed to send assignment notification to technician:',
+          notifErr,
+        ),
+    );
 
     return result;
+  }
+
+  /** Chạy nền sau khi tạo sự cố: báo cho Owner + mọi Manager của trang trại. */
+  private async notifyManagersOfNewIncident(
+    user: AuthUser,
+    crop: { pond: { id: string; name: string; farmId: string } },
+    incident: { id: string; title: string },
+    dto: { category?: string; severity?: string },
+  ) {
+    if (!this.notificationsService?.notifyIncidentReported) return;
+    const farmId = crop.pond.farmId;
+
+    // Các truy vấn độc lập → chạy song song
+    const [farm, managerStaff, workspaceManagerIds, reporter] =
+      await Promise.all([
+        this.prisma.farm?.findUnique?.({
+          where: { id: farmId },
+          select: { ownerId: true, name: true },
+        }),
+        this.prisma.farmStaff?.findMany?.({
+          where: { farmId, role: 'FARM_MANAGER', isActive: true },
+          select: { userId: true },
+        }) ?? [],
+        // Mọi Manager cùng workspace (cùng quản lý trang trại)
+        this.farmAccess?.getFarmManagerIds?.(farmId)?.catch(() => []) ?? [],
+        this.prisma.user?.findUnique?.({
+          where: { id: user.userId },
+          select: { fullName: true },
+        }),
+      ]);
+
+    const managerIds = new Set<string>([
+      ...(farm?.ownerId ? [farm.ownerId] : []),
+      ...(workspaceManagerIds ?? []),
+      ...(managerStaff ?? []).map((m) => m.userId),
+    ]);
+    managerIds.delete(user.userId);
+    if (managerIds.size === 0) return;
+
+    await this.notificationsService.notifyIncidentReported({
+      farmId,
+      farmName: farm?.name || 'Trang trại',
+      pondId: crop.pond.id,
+      pondName: crop.pond.name,
+      incidentId: incident.id,
+      title: incident.title,
+      reporterName: reporter?.fullName || 'Nhân viên trang trại',
+      reporterRole: user.role,
+      category: dto.category,
+      severity: dto.severity,
+      recipientUserIds: Array.from(managerIds),
+    });
+  }
+
+  /** Chạy nền sau khi phân công: báo cho người được giao xử lý. */
+  private async notifyAssignee(
+    user: AuthUser,
+    incident: {
+      id: string;
+      title: string;
+      crop: {
+        pond: {
+          id: string;
+          name: string;
+          farmId: string;
+          farm?: { name?: string | null } | null;
+        };
+      };
+    },
+    assignedToId: string,
+  ) {
+    if (!this.notificationsService?.notifyIncidentAssigned) return;
+    const manager = await this.prisma.user?.findUnique?.({
+      where: { id: user.userId },
+      select: { fullName: true },
+    });
+    await this.notificationsService.notifyIncidentAssigned({
+      farmId: incident.crop.pond.farmId,
+      farmName: incident.crop.pond.farm?.name || 'Trang trại',
+      pondId: incident.crop.pond.id,
+      pondName: incident.crop.pond.name,
+      incidentId: incident.id,
+      title: incident.title,
+      assigneeId: assignedToId,
+      managerName: manager?.fullName || 'Quản lý trang trại',
+    });
   }
 
   async startTreatment(user: AuthUser, id: string) {
@@ -461,9 +508,14 @@ export class IncidentsService {
     // Sự cố "Môi trường & Nước ao" CHƯA giao cho ai: Kỹ thuật viên của trang trại xử lý 1 lần là xong
     // (nhận luôn làm người xử lý). Đã giao cho người khác thì vẫn chỉ người đó / Quản lý được đóng.
     const takeOverWater =
-      user.role === 'TECHNICIAN' && !incident.assignedToId && IncidentsService.isWaterIncident(incident);
+      user.role === 'TECHNICIAN' &&
+      !incident.assignedToId &&
+      IncidentsService.isWaterIncident(incident);
     if (takeOverWater) {
-      await this.farmAccess.assertCanAccessFarm(user, incident.crop.pond.farmId);
+      await this.farmAccess.assertCanAccessFarm(
+        user,
+        incident.crop.pond.farmId,
+      );
     } else {
       await this.assertCanTreat(user, incident);
     }
@@ -529,7 +581,10 @@ export class IncidentsService {
   }
 
   /** Sự cố thuộc loại Môi trường nước (nhãn phân loại trong tiêu đề hoặc mô tả) */
-  static isWaterIncident(incident: { title?: string | null; description?: string | null }) {
+  static isWaterIncident(incident: {
+    title?: string | null;
+    description?: string | null;
+  }) {
     const category =
       incident.title?.match(/^\[(.*?)\]/)?.[1] ||
       incident.description?.match(/\[Phân loại:\s*(.*?)\]/i)?.[1] ||

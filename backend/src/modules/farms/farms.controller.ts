@@ -85,7 +85,7 @@ export class FarmsController {
   }
 
   @Patch(':id/owner')
-  @Roles('ADMIN')
+  @Roles('ADMIN', 'FARM_MANAGER')
   transferOwnership(
     @Param('id') id: string,
     @Body() dto: TransferFarmOwnershipDto,
@@ -95,6 +95,7 @@ export class FarmsController {
       id,
       dto.newOwnerId,
       this.getUserId(req),
+      req.user.role,
     );
   }
 

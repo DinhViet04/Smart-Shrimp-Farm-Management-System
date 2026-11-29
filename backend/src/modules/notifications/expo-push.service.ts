@@ -13,6 +13,7 @@ export interface PushNotificationPayload {
 }
 
 const EXPO_PUSH_URL = 'https://exp.host/--/api/v2/push/send';
+const EXPO_BATCH_SIZE = 100;
 const EXPO_TOKEN_REGEX = /^(ExponentPushToken|ExpoPushToken)\[[^\]]+\]$/;
 
 @Injectable()
@@ -62,90 +63,119 @@ export class ExpoPushService {
   }
 
   async sendToUser(userId: string, notification: PushNotificationPayload) {
-    if (!userId || !this.prisma?.devicePushToken) return;
+    if (!userId) return;
+    await this.sendToUsers([{ userId, notification }]);
+  }
+
+  /**
+   * Gửi push cho nhiều người nhận: lấy token của tất cả bằng 1 truy vấn và gửi theo lô
+   * (Expo nhận tối đa 100 message mỗi request).
+   */
+  async sendToUsers(
+    items: Array<{ userId: string; notification: PushNotificationPayload }>,
+  ) {
+    const valid = (items || []).filter((i) => i?.userId);
+    if (valid.length === 0 || !this.prisma?.devicePushToken) return;
 
     try {
+      const userIds = Array.from(new Set(valid.map((i) => i.userId)));
       const devices = await this.prisma.devicePushToken.findMany({
-        where: { userId },
-        select: { token: true },
+        where: { userId: { in: userIds } },
+        select: { token: true, userId: true },
       });
 
-      const tokens = devices
-        .map((d) => d.token)
-        .filter((t) => this.isValidExpoPushToken(t));
-
-      if (tokens.length === 0) return;
-
-      const isDanger = notification.level === 'DANGER';
-      const messages = tokens.map((to) => ({
-        to,
-        sound: 'default',
-        title: notification.title || 'SSFM Thông báo',
-        body: notification.message || '',
-        priority: isDanger ? 'high' : 'default',
-        channelId: isDanger ? 'alerts-danger' : 'alerts-default',
-        data: {
-          notificationId: notification.id ?? null,
-          level: notification.level ?? 'INFO',
-          farmId: notification.farmId ?? null,
-          pondId: notification.pondId ?? null,
-          incidentId: notification.incidentId ?? null,
-          category: notification.category ?? 'ALERT',
-        },
-      }));
-
-      const headers: Record<string, string> = {
-        Accept: 'application/json',
-        'Accept-Encoding': 'gzip, deflate',
-        'Content-Type': 'application/json',
-      };
-      if (process.env.EXPO_ACCESS_TOKEN) {
-        headers.Authorization = `Bearer ${process.env.EXPO_ACCESS_TOKEN}`;
+      const tokensByUser = new Map<string, string[]>();
+      for (const d of devices) {
+        if (!this.isValidExpoPushToken(d.token)) continue;
+        const list = tokensByUser.get(d.userId) ?? [];
+        list.push(d.token);
+        tokensByUser.set(d.userId, list);
       }
+      if (tokensByUser.size === 0) return;
 
-      const response = await fetch(EXPO_PUSH_URL, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify(messages),
-      });
-
-      if (!response.ok) {
-        this.logger.warn(
-          `Expo Push API returned HTTP ${response.status} for user ${userId}`,
-        );
-        return;
-      }
-
-      const result = (await response.json()) as {
-        data?: Array<{
-          status?: string;
-          details?: { error?: string };
-        }>;
-      };
-
-      const tickets = Array.isArray(result?.data) ? result.data : [];
-      const invalidTokens: string[] = [];
-      tickets.forEach((ticket, idx) => {
-        if (
-          ticket?.status === 'error' &&
-          ticket?.details?.error === 'DeviceNotRegistered' &&
-          tokens[idx]
-        ) {
-          invalidTokens.push(tokens[idx]);
+      const messages: Array<{ to: string } & Record<string, unknown>> = [];
+      for (const { userId, notification } of valid) {
+        for (const to of tokensByUser.get(userId) ?? []) {
+          messages.push(this.buildMessage(to, notification));
         }
-      });
+      }
 
-      if (invalidTokens.length > 0) {
-        await this.prisma.devicePushToken.deleteMany({
-          where: { token: { in: invalidTokens } },
-        });
+      for (let i = 0; i < messages.length; i += EXPO_BATCH_SIZE) {
+        await this.postBatch(messages.slice(i, i + EXPO_BATCH_SIZE));
       }
     } catch (error) {
       this.logger.warn(
-        `Failed to send Expo push notification to user ${userId}: ${
+        `Failed to send Expo push notifications: ${
           error instanceof Error ? error.message : String(error)
         }`,
       );
+    }
+  }
+
+  private buildMessage(to: string, notification: PushNotificationPayload) {
+    const isDanger = notification.level === 'DANGER';
+    return {
+      to,
+      sound: 'default',
+      title: notification.title || 'SSFM Thông báo',
+      body: notification.message || '',
+      priority: isDanger ? 'high' : 'default',
+      channelId: isDanger ? 'alerts-danger' : 'alerts-default',
+      data: {
+        notificationId: notification.id ?? null,
+        level: notification.level ?? 'INFO',
+        farmId: notification.farmId ?? null,
+        pondId: notification.pondId ?? null,
+        incidentId: notification.incidentId ?? null,
+        category: notification.category ?? 'ALERT',
+      },
+    };
+  }
+
+  private async postBatch(messages: Array<{ to: string }>) {
+    const headers: Record<string, string> = {
+      Accept: 'application/json',
+      'Accept-Encoding': 'gzip, deflate',
+      'Content-Type': 'application/json',
+    };
+    if (process.env.EXPO_ACCESS_TOKEN) {
+      headers.Authorization = `Bearer ${process.env.EXPO_ACCESS_TOKEN}`;
+    }
+
+    const response = await fetch(EXPO_PUSH_URL, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(messages),
+    });
+
+    if (!response.ok) {
+      this.logger.warn(`Expo Push API returned HTTP ${response.status}`);
+      return;
+    }
+
+    const result = (await response.json()) as {
+      data?: Array<{
+        status?: string;
+        details?: { error?: string };
+      }>;
+    };
+
+    const tickets = Array.isArray(result?.data) ? result.data : [];
+    const invalidTokens: string[] = [];
+    tickets.forEach((ticket, idx) => {
+      if (
+        ticket?.status === 'error' &&
+        ticket?.details?.error === 'DeviceNotRegistered' &&
+        messages[idx]?.to
+      ) {
+        invalidTokens.push(messages[idx].to);
+      }
+    });
+
+    if (invalidTokens.length > 0) {
+      await this.prisma.devicePushToken.deleteMany({
+        where: { token: { in: invalidTokens } },
+      });
     }
   }
 }

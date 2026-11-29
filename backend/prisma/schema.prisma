@@ -130,7 +130,12 @@ model User {
   chatGroupMemberships ChatGroupMember[]
   chatMessages         ChatMessage[]
   devicePushTokens     DevicePushToken[]
+  /// Xoá tài khoản: người dùng gửi yêu cầu → chờ 30 ngày → ẩn danh hoá (deletedAt).
+  deletionRequestedAt  DateTime?
+  deletionScheduledAt  DateTime?
+  deletedAt            DateTime?
 
+  @@index([deletionScheduledAt])
   @@map("users")
   waterTreatments  WaterTreatment[] @relation("WaterTreatmentsBy")
 }

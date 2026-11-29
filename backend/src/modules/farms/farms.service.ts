@@ -3,6 +3,7 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  ServiceUnavailableException,
   Optional,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
@@ -55,20 +56,21 @@ export class FarmsService {
 
     const numericArea = Number(data.area);
     if (Number.isNaN(numericArea) || numericArea <= 0) {
-      throw new BadRequestException(
-        'Diện tích trang trại phải lớn hơn 0 m²',
-      );
+      throw new BadRequestException('Diện tích trang trại phải lớn hơn 0 m²');
     }
 
+    // Mọi đồng quản lý (Quản lý trang trại đang hoạt động trong tổ chức) đều được tạo
+    // trang trại. Người tạo được ghi vào ownerId (chỉ để tham chiếu, không phải "chủ").
     const membership = await this.prisma.workspaceMember.findFirst({
       where: {
         ...(data.workspaceId ? { workspaceId: data.workspaceId } : {}),
         userId: data.ownerId,
         isActive: true,
-        role: { in: [WorkspaceRole.OWNER, WorkspaceRole.ADMIN] },
+        user: { role: Role.FARM_MANAGER, isActive: true },
         workspace: { status: 'ACTIVE' },
       },
       select: { workspaceId: true },
+      orderBy: { joinedAt: 'asc' },
     });
     if (!membership)
       throw new ForbiddenException(
@@ -114,7 +116,10 @@ export class FarmsService {
         where: { id: farm.ownerId },
         select: { role: true },
       });
-      if (owner?.role === 'FARM_MANAGER' && this.notificationsService?.createFarmCreatedNotification) {
+      if (
+        owner?.role === 'FARM_MANAGER' &&
+        this.notificationsService?.createFarmCreatedNotification
+      ) {
         await this.notificationsService.createFarmCreatedNotification(
           farm.ownerId,
           farm.id,
@@ -137,7 +142,7 @@ export class FarmsService {
       role === 'ADMIN'
         ? {}
         : role === 'FARM_MANAGER' && userId
-          ? { ownerId: userId }
+          ? {} // Manager: mọi trang trại trong workspace của mình (lọc ở workspaceWhere)
           : userId
             ? { staff: { some: { userId, isActive: true } } }
             : { id: { in: [] } };
@@ -192,7 +197,10 @@ export class FarmsService {
           distinct: ['pondId'],
         })
       : [];
-    const sortedPonds = sortPondsActiveFirst(ponds, new Set(activeCrops.map((c) => c.pondId)));
+    const sortedPonds = sortPondsActiveFirst(
+      ponds,
+      new Set(activeCrops.map((c) => c.pondId)),
+    );
 
     const pondsByFarm = new Map<string, typeof ponds>();
     for (const pond of sortedPonds) {
@@ -210,9 +218,9 @@ export class FarmsService {
   }
 
   async findAllByManager(userId: string, workspaceId?: string) {
+    // Các Manager cùng workspace quản lý chung trang trại
     return this.prisma.farm.findMany({
       where: {
-        ownerId: userId,
         deletedAt: null,
         ...(workspaceId ? { workspaceId } : {}),
         workspace: {
@@ -230,14 +238,22 @@ export class FarmsService {
       include: {
         owner: true,
         ponds: {
-          include: { crops: { where: { status: 'ACTIVE' }, select: { id: true }, take: 1 } },
+          include: {
+            crops: {
+              where: { status: 'ACTIVE' },
+              select: { id: true },
+              take: 1,
+            },
+          },
         },
       },
     });
 
     if (!farm) throw new NotFoundException('Khong tim thay nong trai');
     // Ao đang nuôi lên trước, ao trống xuống sau
-    const activeIds = new Set(farm.ponds.filter((p) => p.crops.length > 0).map((p) => p.id));
+    const activeIds = new Set(
+      farm.ponds.filter((p) => p.crops.length > 0).map((p) => p.id),
+    );
     farm.ponds = sortPondsActiveFirst(farm.ponds, activeIds);
 
     if (userId && role) {
@@ -270,9 +286,7 @@ export class FarmsService {
     if (data.name !== undefined) {
       const trimmedName = data.name.trim();
       if (trimmedName.length < 2) {
-        throw new BadRequestException(
-          'Tên trang trại phải có ít nhất 2 ký tự',
-        );
+        throw new BadRequestException('Tên trang trại phải có ít nhất 2 ký tự');
       }
       data.name = trimmedName;
       const exists = await this.prisma.farm.findFirst({
@@ -319,7 +333,7 @@ export class FarmsService {
   async remove(id: string, userId?: string, role?: string) {
     const farm = await this.findOne(id, userId, role);
     if (userId && role) {
-      await this.farmAccess.assertCanManageFarm({ userId, role }, id);
+      await this.farmAccess.assertCanDeleteFarm({ userId, role }, id);
     } else if (farm.ownerId !== userId) {
       throw new ForbiddenException('Ban khong co quyen xoa trang trai nay');
     }
@@ -329,7 +343,16 @@ export class FarmsService {
     });
   }
 
-  async transferOwnership(farmId: string, newOwnerId: string, adminId: string) {
+  /**
+   * Chuyển quyền sở hữu trang trại. ADMIN chuyển được mọi trang trại; Quản lý chỉ chuyển
+   * được trang trại của chính mình (vd: trước khi xoá tài khoản).
+   */
+  async transferOwnership(
+    farmId: string,
+    newOwnerId: string,
+    actorId: string,
+    actorRole: string = Role.ADMIN,
+  ) {
     const updated = await this.prisma.$transaction(async (tx) => {
       const farm = await tx.farm.findFirst({
         where: { id: farmId, deletedAt: null },
@@ -342,15 +365,32 @@ export class FarmsService {
         },
       });
       if (!farm) throw new NotFoundException('Không tìm thấy trang trại');
+      if (actorRole !== Role.ADMIN && farm.ownerId !== actorId)
+        throw new ForbiddenException(
+          'Chỉ chủ sở hữu hoặc Quản trị viên được chuyển quyền trang trại',
+        );
       if (farm.ownerId === newOwnerId)
         throw new BadRequestException(
           'Người dùng đã là quản lý trang trại này',
         );
       const owner = await tx.user.findUnique({
         where: { id: newOwnerId },
-        select: { id: true, fullName: true, role: true, isActive: true },
+        select: {
+          id: true,
+          fullName: true,
+          role: true,
+          isActive: true,
+          deletionScheduledAt: true,
+          deletedAt: true,
+        },
       });
-      if (!owner || owner.role !== Role.FARM_MANAGER || !owner.isActive)
+      if (
+        !owner ||
+        owner.role !== Role.FARM_MANAGER ||
+        !owner.isActive ||
+        owner.deletionScheduledAt ||
+        owner.deletedAt
+      )
         throw new BadRequestException(
           'Quản lý mới phải là Farm Manager đang hoạt động',
         );
@@ -374,7 +414,7 @@ export class FarmsService {
       });
       await tx.adminAuditLog.create({
         data: {
-          actorId: adminId,
+          actorId,
           action: 'FARM_OWNERSHIP_TRANSFERRED',
           targetType: 'FARM',
           targetId: farmId,
@@ -490,6 +530,7 @@ export class FarmsService {
   ): Promise<{
     status: 'invited' | 'assigned';
     addedToChatGroup?: boolean;
+    emailSent: boolean;
     message: string;
     email: string;
   }> {
@@ -640,8 +681,8 @@ export class FarmsService {
 
       const inviteLink = `${frontendUrl}/login?inviteToken=${inviteToken}`;
 
-      // Gửi email thông báo (fire & forget)
-      void this.emailService.sendFarmInvitationExistingUser({
+      // Nhân sự đã được thêm; email chỉ để thông báo nên lỗi gửi không rollback.
+      const emailSent = await this.emailService.sendFarmInvitationExistingUser({
         toEmail: existingUser.email,
         toName: existingUser.fullName,
         farmName: farm.name,
@@ -653,8 +694,11 @@ export class FarmsService {
       return {
         status: 'assigned',
         addedToChatGroup: true,
+        emailSent,
         email: existingUser.email,
-        message: `Đã thêm ${existingUser.fullName || existingUser.email} vào trang trại "${farm.name}" và tự động thêm vào nhóm chat.`,
+        message: emailSent
+          ? `Đã thêm ${existingUser.fullName || existingUser.email} vào trang trại "${farm.name}", thêm vào nhóm chat và gửi email thông báo.`
+          : `Đã thêm ${existingUser.fullName || existingUser.email} vào trang trại "${farm.name}" nhưng KHÔNG gửi được email thông báo (kiểm tra cấu hình SMTP).`,
       };
     }
 
@@ -665,8 +709,8 @@ export class FarmsService {
 
     const inviteLink = `${frontendUrl}/register?inviteToken=${inviteToken}`;
 
-    // Gửi email mời (fire & forget)
-    void this.emailService.sendFarmInvitationNewUser({
+    // Người chưa có tài khoản chỉ vào được trang trại qua link này → bắt buộc gửi được.
+    const emailSent = await this.emailService.sendFarmInvitationNewUser({
       toEmail: normalizedEmail,
       farmName: farm.name,
       managerName,
@@ -674,10 +718,16 @@ export class FarmsService {
       inviteLink,
       expiresInDays: 7,
     });
+    if (!emailSent) {
+      throw new ServiceUnavailableException(
+        `Không gửi được email mời tới ${normalizedEmail}. Vui lòng kiểm tra cấu hình SMTP của máy chủ rồi thử lại.`,
+      );
+    }
 
     return {
       status: 'invited',
       addedToChatGroup: false,
+      emailSent,
       email: normalizedEmail,
       message: `Đã gửi email mời tới ${normalizedEmail}. Khi đăng ký thành công, hệ thống sẽ tự động thêm vào trang trại và nhóm chat.`,
     };

@@ -602,7 +602,7 @@ export default function CropCycleDetailModal({
                                 }
                               }}
                               className="flex-1 py-1.5 px-3 bg-white hover:bg-blue-50 text-blue-700 border border-blue-200 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer shadow-2xs"
-                              title="Xem báo cáo chi tiết vận hành 5T, tăng trưởng và thức ăn của ao này"
+                              title="Xem báo cáo chi tiết vận hành, tăng trưởng và thức ăn của ao này"
                             >
                               <FileText className="w-3.5 h-3.5" /> Báo cáo chi tiết ao
                             </button>
@@ -857,7 +857,7 @@ export default function CropCycleDetailModal({
                   <p className="text-xs text-slate-700 leading-relaxed">
                     {cycle.rootCrop.harvestLessonsLearned ||
                       cycle.rootCrop.harvestNextRecommendation ||
-                      'Cần tiếp tục duy trì quản lý môi trường nước 5T, kiểm soát chặt chẽ lượng thức ăn trong 20 ngày đầu ương dưỡng để hạn chế thất thoát giống.'}
+                      'Cần tiếp tục duy trì quản lý môi trường nước, kiểm soát chặt chẽ lượng thức ăn trong 20 ngày đầu ương dưỡng để hạn chế thất thoát giống.'}
                   </p>
                 </div>
               </div>

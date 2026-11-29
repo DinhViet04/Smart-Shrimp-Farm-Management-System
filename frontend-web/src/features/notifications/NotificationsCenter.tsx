@@ -23,7 +23,8 @@ import {
   Filter,
   Check,
 } from 'lucide-react';
-import { io, Socket } from 'socket.io-client';
+import type { Socket } from 'socket.io-client';
+import { createNotificationSocket } from '../../services/realtime';
 import toast from 'react-hot-toast';
 import { notificationService } from '../../services/notification.service';
 import LoadingMotion from '../../components/LoadingMotion';
@@ -140,9 +141,7 @@ export default function NotificationsCenter({
     const token = localStorage.getItem('accessToken');
     if (!token) return;
 
-    const apiUrl = import.meta.env.VITE_API_URL || 'http://localhost:3000';
-    const socket = io(`${apiUrl}/notifications`, {
-      auth: { token },
+    const socket = createNotificationSocket({
       transports: ['websocket', 'polling'],
       reconnectionAttempts: 10,
     });

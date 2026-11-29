@@ -15,7 +15,7 @@ import { AddWorkspaceMemberDto } from './dto/add-workspace-member.dto.js';
 import { CreateWorkspaceDto } from './dto/create-workspace.dto.js';
 import { UpdateWorkspaceMemberDto } from './dto/update-workspace-member.dto.js';
 import { UpdateWorkspaceStatusDto } from './dto/update-workspace-status.dto.js';
-import { TransferWorkspaceOwnershipDto } from './dto/transfer-workspace-ownership.dto.js';
+import { TransferFounderDto } from './dto/transfer-founder.dto.js';
 import { WorkspacesService } from './workspaces.service.js';
 
 @Controller('workspaces')
@@ -42,7 +42,7 @@ export class WorkspacesController {
   }
 
   @Get(':id/members')
-  @Roles('ADMIN', 'FARM_MANAGER', 'TECHNICIAN', 'FARMER')
+  @Roles('ADMIN', 'FARM_MANAGER')
   getMembers(
     @Param('id') workspaceId: string,
     @CurrentUser('userId') userId: string,
@@ -52,7 +52,7 @@ export class WorkspacesController {
   }
 
   @Post(':id/members')
-  @Roles('ADMIN', 'FARM_MANAGER', 'TECHNICIAN', 'FARMER')
+  @Roles('ADMIN', 'FARM_MANAGER')
   addMember(
     @Param('id') workspaceId: string,
     @CurrentUser('userId') userId: string,
@@ -63,7 +63,7 @@ export class WorkspacesController {
   }
 
   @Patch(':id/members/:memberId')
-  @Roles('ADMIN', 'FARM_MANAGER', 'TECHNICIAN', 'FARMER')
+  @Roles('ADMIN', 'FARM_MANAGER')
   updateMember(
     @Param('id') workspaceId: string,
     @Param('memberId') memberId: string,
@@ -94,17 +94,17 @@ export class WorkspacesController {
     );
   }
 
-  @Patch(':id/owner')
-  @Roles('ADMIN', 'FARM_MANAGER', 'TECHNICIAN', 'FARMER')
-  transferOwnership(
+  @Patch(':id/founder')
+  @Roles('ADMIN', 'FARM_MANAGER')
+  transferFounder(
     @Param('id') workspaceId: string,
     @CurrentUser('userId') actorId: string,
     @CurrentUser('role') actorRole: string,
-    @Body() dto: TransferWorkspaceOwnershipDto,
+    @Body() dto: TransferFounderDto,
   ) {
-    return this.workspacesService.transferOwnership(
+    return this.workspacesService.transferFounder(
       workspaceId,
-      dto.newOwnerId,
+      dto.newFounderId,
       actorId,
       actorRole,
     );

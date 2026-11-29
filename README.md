@@ -1,13 +1,13 @@
 # Smart Shrimp Farm Management System (SSFM)
 
-Dự án Hệ thống Quản lý Trang trại Nuôi tôm Thông minh (SSFM) được thiết kế theo **Quy trình 5T** của TS. Trần Văn Thái, tập trung vào việc số hóa **Vòng lặp 5 ngày (5T Care)** nhằm kiểm soát tối ưu Tốc độ tăng trưởng và hệ số FCR.
+Dự án Hệ thống Quản lý Trang trại Nuôi tôm Thông minh (SSFM) tập trung vào việc số hóa **Vòng lặp 5 ngày** nhằm kiểm soát tối ưu Tốc độ tăng trưởng và hệ số FCR.
 
 ## 🚀 Kiến Trúc Hệ Thống
 Dự án bao gồm 4 khối chính độc lập:
-1. `backend/`: NestJS + Prisma + PostgreSQL (Cung cấp API cho 5T Care).
+1. `backend/`: NestJS + Prisma + PostgreSQL (Cung cấp API cho hệ thống).
 2. `frontend-web/`: React + Vite + TailwindCSS (Dashboard cho Quản lý & Kỹ thuật viên).
 3. `frontend-mobile/`: React Native Expo (App tối giản cho Nông dân nhập liệu hàng ngày).
-4. `ai-service/`: Python + FastAPI (Chatbot RAG hỏi đáp dựa trên 10 Chương Quy trình 5T).
+4. `ai-service/`: Python + FastAPI (Chatbot RAG hỏi đáp dựa trên cẩm nang kỹ thuật nuôi tôm).
 
 ---
 
@@ -57,7 +57,7 @@ uvicorn main:app --reload
 
 ---
 
-## 📘 Logic Cốt Lõi: Vòng Lặp 5 Ngày (5T Care)
+## 📘 Logic Cốt Lõi: Vòng Lặp 5 Ngày
 - **Ngày 1-4:** Nông dân dùng Mobile App nhập lượng thức ăn, tôm hao, nhiệt độ.
 - **Ngày 5:** Nông dân bắt mẫu tôm, cân trọng lượng mẫu ($G_m$) và đếm số lượng ($N_đ$).
-- **Hệ thống xử lý:** Tự động tính Size ($Size_m$), FCR thực tế, so sánh với **Bảng Mục Tiêu Chuẩn 5T** và xuất Bảng Khuyến Nghị Cho Ăn cho 5 ngày tiếp theo (có hiệu chỉnh theo nhiệt độ).
+- **Hệ thống xử lý:** Tự động tính Size ($Size_m$), FCR thực tế, so sánh với **Bảng Mục Tiêu Tăng Trưởng** và xuất Bảng Khuyến Nghị Cho Ăn cho 5 ngày tiếp theo (có hiệu chỉnh theo nhiệt độ).

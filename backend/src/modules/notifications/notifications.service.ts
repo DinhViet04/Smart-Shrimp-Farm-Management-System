@@ -1,16 +1,65 @@
-import { Injectable, Optional } from '@nestjs/common';
+import {
+  Injectable,
+  Logger,
+  OnModuleDestroy,
+  OnModuleInit,
+  Optional,
+} from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { NotificationsGateway } from './notifications.gateway.js';
 import { ExpoPushService } from './expo-push.service.js';
 import { NotificationLevel, Prisma } from '@prisma/client';
 
+/** Thông báo ĐÃ ĐỌC cũ hơn số ngày này sẽ bị xoá tự động. */
+const READ_NOTIFICATION_RETENTION_DAYS = 60;
+const CLEANUP_INTERVAL_MS = 24 * 60 * 60 * 1000;
+const CLEANUP_FIRST_RUN_DELAY_MS = 5 * 60 * 1000;
+
 @Injectable()
-export class NotificationsService {
+export class NotificationsService implements OnModuleInit, OnModuleDestroy {
+  private readonly logger = new Logger(NotificationsService.name);
+  private cleanupTimers: ReturnType<typeof setTimeout>[] = [];
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly gateway: NotificationsGateway,
     @Optional() private readonly expoPush?: ExpoPushService,
   ) {}
+
+  onModuleInit() {
+    if (process.env.NODE_ENV === 'test') return;
+    const run = () => {
+      void this.cleanupOldReadNotifications().catch((err) =>
+        this.logger.warn(`Dọn thông báo cũ thất bại: ${err?.message ?? err}`),
+      );
+    };
+    const first = setTimeout(run, CLEANUP_FIRST_RUN_DELAY_MS);
+    const daily = setInterval(run, CLEANUP_INTERVAL_MS);
+    first.unref?.();
+    daily.unref?.();
+    this.cleanupTimers = [first, daily];
+  }
+
+  onModuleDestroy() {
+    this.cleanupTimers.forEach((t) => clearTimeout(t));
+    this.cleanupTimers = [];
+  }
+
+  /** Xoá thông báo đã đọc quá hạn lưu giữ. Thông báo CHƯA đọc luôn được giữ lại. */
+  async cleanupOldReadNotifications(
+    retentionDays = READ_NOTIFICATION_RETENTION_DAYS,
+  ) {
+    const cutoff = new Date(Date.now() - retentionDays * 24 * 60 * 60 * 1000);
+    const { count } = await this.prisma.notification.deleteMany({
+      where: { isRead: true, createdAt: { lt: cutoff } },
+    });
+    if (count > 0) {
+      this.logger.log(
+        `Đã xoá ${count} thông báo đã đọc cũ hơn ${retentionDays} ngày`,
+      );
+    }
+    return count;
+  }
 
   private deliverToUser(userId: string, notification: any) {
     this.gateway.sendNotificationToUser(userId, notification);
@@ -256,8 +305,51 @@ export class NotificationsService {
   }
 
   /**
+   * Tạo thông báo cho nhiều người nhận bằng 1 truy vấn (`createManyAndReturn` trả về đúng
+   * id từng bản ghi), rồi phát realtime + push mobile theo lô.
+   */
+  private async createAndDeliverMany(params: {
+    recipientUserIds: string[];
+    data: {
+      farmId: string;
+      pondId?: string | null;
+      level: NotificationLevel;
+      title: string;
+      message: string;
+    };
+    /** Trường bổ sung chỉ gửi kèm qua realtime/push, không lưu DB. */
+    extra?: Record<string, unknown>;
+  }) {
+    const userIds = Array.from(
+      new Set((params.recipientUserIds || []).filter(Boolean)),
+    );
+    if (userIds.length === 0) return [];
+
+    const created = await this.prisma.notification.createManyAndReturn({
+      data: userIds.map((userId) => ({
+        ...params.data,
+        pondId: params.data.pondId || null,
+        userId,
+        isRead: false,
+      })),
+    });
+
+    const deliveries = created
+      .filter((n) => n.userId)
+      .map((n) => ({
+        userId: n.userId as string,
+        notification: { ...n, ...params.extra },
+      }));
+    for (const { userId, notification } of deliveries) {
+      this.gateway.sendNotificationToUser(userId, notification);
+    }
+    void this.expoPush?.sendToUsers(deliveries);
+
+    return created;
+  }
+
+  /**
    * Tạo và gửi thông báo cập nhật môi trường nước thời gian thực tới Manager và Farmer
-   * Tối ưu DB bằng cách bulk-insert trong 1 query duy nhất và emit realtime qua WebSocket.
    */
   async notifyWaterQualityUpdate(params: {
     farmId: string;
@@ -270,78 +362,17 @@ export class NotificationsService {
     title: string;
     message: string;
   }) {
-    const {
-      farmId,
-      pondId,
-      pondName,
-      farmName,
-      recipientUserIds,
-      level,
-      title,
-      message,
-    } = params;
-
-    if (!recipientUserIds || recipientUserIds.length === 0) return [];
-
-    // Tối ưu DB: Bulk insert 1 query duy nhất O(1)
-    const notificationsData: Prisma.NotificationUncheckedCreateInput[] =
-      recipientUserIds.map((userId) => ({
-        userId,
-        farmId,
-        pondId,
-        level,
-        title,
-        message,
-        isRead: false,
-      }));
-
-    await this.prisma.notification.createMany({
-      data: notificationsData,
+    const { farmId, pondId, pondName, farmName, level, title, message } =
+      params;
+    return this.createAndDeliverMany({
+      recipientUserIds: params.recipientUserIds,
+      data: { farmId, pondId, level, title, message },
+      extra: { pondName, farmName },
     });
-
-    // Lấy lại các bản ghi vừa tạo để có id chuẩn
-    const createdNotifications = await this.prisma.notification.findMany({
-      where: {
-        pondId,
-        userId: { in: recipientUserIds },
-        title,
-        message,
-      },
-      orderBy: { createdAt: 'desc' },
-      take: recipientUserIds.length,
-    });
-
-    const notifMap = new Map(createdNotifications.map((n) => [n.userId, n]));
-
-    // Phát tín hiệu Real-time qua WebSocket tới phòng riêng của từng người nhận
-    for (const userId of recipientUserIds) {
-      const notif = notifMap.get(userId) || {
-        id: `temp_${Date.now()}_${userId}`,
-        userId,
-        farmId,
-        pondId,
-        level,
-        title,
-        message,
-        isRead: false,
-        createdAt: new Date().toISOString(),
-      };
-
-      this.deliverToUser(userId, {
-        ...notif,
-        farmId,
-        pondId,
-        pondName,
-        farmName,
-      });
-    }
-
-    return createdNotifications;
   }
 
   /**
    * Tạo và gửi thông báo cập nhật sức khỏe tôm thời gian thực tới Manager và Farmer
-   * Tối ưu DB bằng cách bulk-insert trong 1 query duy nhất và emit realtime qua WebSocket.
    */
   async notifyShrimpHealthUpdate(params: {
     farmId: string;
@@ -354,79 +385,17 @@ export class NotificationsService {
     title: string;
     message: string;
   }) {
-    const {
-      farmId,
-      pondId,
-      pondName,
-      farmName,
-      recipientUserIds,
-      level,
-      title,
-      message,
-    } = params;
-
-    if (!recipientUserIds || recipientUserIds.length === 0) return [];
-
-    // Tối ưu DB: Bulk insert 1 query duy nhất O(1)
-    const notificationsData: Prisma.NotificationUncheckedCreateInput[] =
-      recipientUserIds.map((userId) => ({
-        userId,
-        farmId,
-        pondId,
-        level,
-        title,
-        message,
-        isRead: false,
-      }));
-
-    await this.prisma.notification.createMany({
-      data: notificationsData,
+    const { farmId, pondId, pondName, farmName, level, title, message } =
+      params;
+    return this.createAndDeliverMany({
+      recipientUserIds: params.recipientUserIds,
+      data: { farmId, pondId, level, title, message },
+      extra: { pondName, farmName, category: 'SHRIMP_HEALTH' },
     });
-
-    // Lấy lại các bản ghi vừa tạo để có id chuẩn
-    const createdNotifications = await this.prisma.notification.findMany({
-      where: {
-        pondId,
-        userId: { in: recipientUserIds },
-        title,
-        message,
-      },
-      orderBy: { createdAt: 'desc' },
-      take: recipientUserIds.length,
-    });
-
-    const notifMap = new Map(createdNotifications.map((n) => [n.userId, n]));
-
-    // Phát tín hiệu Real-time qua WebSocket tới phòng riêng của từng người nhận
-    for (const userId of recipientUserIds) {
-      const notif = notifMap.get(userId) || {
-        id: `temp_${Date.now()}_${userId}`,
-        userId,
-        farmId,
-        pondId,
-        level,
-        title,
-        message,
-        isRead: false,
-        createdAt: new Date().toISOString(),
-      };
-
-      this.deliverToUser(userId, {
-        ...notif,
-        farmId,
-        pondId,
-        pondName,
-        farmName,
-        category: 'SHRIMP_HEALTH',
-      });
-    }
-
-    return createdNotifications;
   }
 
   /**
    * Tạo và gửi thông báo cập nhật theo dõi tăng trưởng thời gian thực tới Manager và Farmer
-   * Tối ưu DB bằng cách bulk-insert trong 1 query duy nhất và emit realtime qua WebSocket.
    */
   async notifyGrowthUpdate(params: {
     farmId: string;
@@ -439,74 +408,13 @@ export class NotificationsService {
     title: string;
     message: string;
   }) {
-    const {
-      farmId,
-      pondId,
-      pondName,
-      farmName,
-      recipientUserIds,
-      level,
-      title,
-      message,
-    } = params;
-
-    if (!recipientUserIds || recipientUserIds.length === 0) return [];
-
-    // Tối ưu DB: Bulk insert 1 query duy nhất O(1)
-    const notificationsData: Prisma.NotificationUncheckedCreateInput[] =
-      recipientUserIds.map((userId) => ({
-        userId,
-        farmId,
-        pondId,
-        level,
-        title,
-        message,
-        isRead: false,
-      }));
-
-    await this.prisma.notification.createMany({
-      data: notificationsData,
+    const { farmId, pondId, pondName, farmName, level, title, message } =
+      params;
+    return this.createAndDeliverMany({
+      recipientUserIds: params.recipientUserIds,
+      data: { farmId, pondId, level, title, message },
+      extra: { pondName, farmName, category: 'GROWTH' },
     });
-
-    // Lấy lại các bản ghi vừa tạo để có id chuẩn
-    const createdNotifications = await this.prisma.notification.findMany({
-      where: {
-        pondId,
-        userId: { in: recipientUserIds },
-        title,
-        message,
-      },
-      orderBy: { createdAt: 'desc' },
-      take: recipientUserIds.length,
-    });
-
-    const notifMap = new Map(createdNotifications.map((n) => [n.userId, n]));
-
-    // Phát tín hiệu Real-time qua WebSocket tới phòng riêng của từng người nhận
-    for (const userId of recipientUserIds) {
-      const notif = notifMap.get(userId) || {
-        id: `temp_${Date.now()}_${userId}`,
-        userId,
-        farmId,
-        pondId,
-        level,
-        title,
-        message,
-        isRead: false,
-        createdAt: new Date().toISOString(),
-      };
-
-      this.deliverToUser(userId, {
-        ...notif,
-        farmId,
-        pondId,
-        pondName,
-        farmName,
-        category: 'GROWTH',
-      });
-    }
-
-    return createdNotifications;
   }
 
   /**
@@ -537,83 +445,43 @@ export class NotificationsService {
       reporterRole,
       category,
       severity,
-      recipientUserIds,
     } = params;
-
-    if (!recipientUserIds || recipientUserIds.length === 0) return [];
 
     const roleLabel =
       reporterRole === 'FARMER'
         ? 'Nông dân/Nhân viên ao'
         : reporterRole === 'TECHNICIAN'
-        ? 'Kỹ thuật viên'
-        : reporterRole;
+          ? 'Kỹ thuật viên'
+          : reporterRole;
 
     const notifTitle = `[Báo cáo sự cố] ${title}`;
-    const locationStr = pondName ? `tại ${pondName} (${farmName})` : `tại trang trại ${farmName}`;
+    const locationStr = pondName
+      ? `tại ${pondName} (${farmName})`
+      : `tại trang trại ${farmName}`;
     const categoryStr = category ? ` • Phân loại: ${category}` : '';
     const severityStr = severity ? ` • Mức độ: ${severity}` : '';
     const notifMessage = `${reporterName} (${roleLabel}) vừa báo cáo sự cố mới ${locationStr}${categoryStr}${severityStr}. Vui lòng kiểm tra và phân công xử lý.`;
 
     const level =
-      severity === 'CRITICAL' || severity === 'HIGH' || severity === 'Khẩn cấp' || severity === 'Cao'
+      severity === 'CRITICAL' ||
+      severity === 'HIGH' ||
+      severity === 'Khẩn cấp' ||
+      severity === 'Cao'
         ? NotificationLevel.WARNING
         : NotificationLevel.INFO;
 
-    const notificationsData: Prisma.NotificationUncheckedCreateInput[] =
-      recipientUserIds.map((userId) => ({
-        userId,
+    return this.createAndDeliverMany({
+      recipientUserIds: params.recipientUserIds,
+      data: {
         farmId,
-        pondId: pondId || undefined,
+        pondId,
         level,
-        title: notifTitle,
-        message: notifMessage,
-        isRead: false,
-      }));
-
-    await this.prisma.notification.createMany({
-      data: notificationsData,
-    });
-
-    const createdNotifications = await this.prisma.notification.findMany({
-      where: {
-        userId: { in: recipientUserIds },
         title: notifTitle,
         message: notifMessage,
       },
-      orderBy: { createdAt: 'desc' },
-      take: recipientUserIds.length,
+      extra: { pondName, farmName, incidentId, category: 'INCIDENT' },
     });
-
-    const notifMap = new Map(createdNotifications.map((n) => [n.userId, n]));
-
-    for (const userId of recipientUserIds) {
-      const notif = notifMap.get(userId) || {
-        id: `temp_${Date.now()}_${userId}`,
-        userId,
-        farmId,
-        pondId,
-        level,
-        title: notifTitle,
-        message: notifMessage,
-        isRead: false,
-        createdAt: new Date().toISOString(),
-      };
-
-      this.deliverToUser(userId, {
-        ...notif,
-        farmId,
-        pondId,
-        pondName,
-        farmName,
-        incidentId,
-        category: 'INCIDENT',
-      });
-    }
-
-    return createdNotifications;
   }
-
   /**
    * Tạo và gửi thông báo khi Quản lý phân công xử lý sự cố cho Kỹ thuật viên
    */

@@ -20,12 +20,12 @@ const METHOD = { [RequestMethod.GET]: 'GET', [RequestMethod.POST]: 'POST', [Requ
 /** Route → feature. Routes of modules outside FE-01…FE-57 (workspaces, support, chat, market prices) are not listed. */
 export const ROUTE_FE: Record<string, string> = {
   'POST /api/auth/register': 'FE-01',
-  'POST /api/auth/login': 'FE-02', 'POST /api/auth/google': 'FE-02',
+  'POST /api/auth/login': 'FE-02', 'POST /api/auth/google': 'FE-02', 'POST /api/auth/google/complete': 'FE-02', 'POST /api/auth/restore-account': 'FE-02',
   'POST /api/auth/logout': 'FE-03', 'POST /api/auth/refresh': 'FE-03', 'GET /api/auth/me': 'FE-03',
   'POST /api/auth/forgot-password': 'FE-04', 'POST /api/auth/reset-password': 'FE-04', 'PATCH /api/users/password': 'FE-04',
   'PATCH /api/users/:id/role': 'FE-05',
   'GET /api/users': 'FE-06', 'GET /api/users/lookup': 'FE-06', 'GET /api/users/candidates': 'FE-06',
-  'GET /api/users/profile': 'FE-07', 'PATCH /api/users/profile': 'FE-07',
+  'GET /api/users/profile': 'FE-07', 'PATCH /api/users/profile': 'FE-07', 'GET /api/account/deletion': 'FE-07', 'POST /api/account/deletion': 'FE-07',
   'POST /api/users': 'FE-08',
   'PATCH /api/users/:id/status': 'FE-09',
   'GET /api/farms': 'FE-10', 'GET /api/farms/my': 'FE-10', 'GET /api/farms/:id': 'FE-10',

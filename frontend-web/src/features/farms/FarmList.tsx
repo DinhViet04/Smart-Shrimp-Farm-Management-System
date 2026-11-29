@@ -374,8 +374,8 @@ export default function FarmList({ onNavigateToPonds }: FarmListProps = {}) {
         isOpen={isModalOpen}
         initialData={editingFarm}
         onClose={() => setIsModalOpen(false)}
-        onSuccess={(msg, newFarmId) => {
-          showToast(msg, 'success', newFarmId);
+        onSuccess={(msg, newFarmId, type = 'success') => {
+          showToast(msg, type, newFarmId);
           fetchFarms();
         }}
       />

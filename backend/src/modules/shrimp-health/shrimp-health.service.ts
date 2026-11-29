@@ -133,6 +133,12 @@ export class ShrimpHealthService {
     if (farm.ownerId && farm.ownerId !== authorUserId) {
       recipientSet.add(farm.ownerId);
     }
+    // Mọi Manager cùng workspace (cùng quản lý trang trại)
+    const workspaceManagerIds =
+      (await this.farmAccess?.getFarmManagerIds?.(farm.id)?.catch(() => [])) ?? [];
+    for (const id of workspaceManagerIds) {
+      if (id !== authorUserId) recipientSet.add(id);
+    }
     // Các nhân viên Nông dân / Quản lý
     staffMembers.forEach((s) => recipientSet.add(s.userId));
 

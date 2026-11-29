@@ -2486,72 +2486,25 @@ TRẢ VỀ ĐỊNH DẠNG JSON SCHEMA:
     // 2. EXECUTE: CREATE_FARM
     // ─────────────────────────────────────────────────────────────────────────
     if (intent === 'CREATE_FARM') {
+      // Trang trại luôn thuộc về chính Quản lý đang tạo, trong workspace mà họ là thành viên.
+      // Không tự gán người dùng vào workspace khác (trước đây gán vào "workspace đầu tiên").
       const userMember = await this.prisma.workspaceMember.findFirst({
         where: {
           userId: uid,
           isActive: true,
           workspace: { status: 'ACTIVE' },
         },
-        include: { workspace: true },
+        select: { workspaceId: true },
+        orderBy: { joinedAt: 'asc' },
       });
 
-      let targetWorkspaceId = userMember?.workspaceId;
-      let farmOwnerId = uid;
+      const targetWorkspaceId = userMember?.workspaceId;
+      const farmOwnerId = uid;
 
       if (!targetWorkspaceId) {
-        const memberWs = await this.prisma.workspaceMember.findFirst({
-          where: { userId: uid, isActive: true },
-        });
-        targetWorkspaceId = memberWs?.workspaceId;
-      }
-
-      if (!targetWorkspaceId) {
-        const firstWs = await this.prisma.workspace.findFirst({
-          where: { status: 'ACTIVE' },
-        });
-        targetWorkspaceId = firstWs?.id;
-        if (targetWorkspaceId) {
-          await this.prisma.workspaceMember.upsert({
-            where: {
-              workspaceId_userId: {
-                workspaceId: targetWorkspaceId,
-                userId: uid,
-              },
-            },
-            update: { isActive: true },
-            create: {
-              workspaceId: targetWorkspaceId,
-              userId: uid,
-              role: currentUser.role === 'ADMIN' ? 'ADMIN' : 'MEMBER',
-              isActive: true,
-            },
-          });
-        }
-      }
-
-      if (!targetWorkspaceId) {
-        throw new BadRequestException('Hệ thống chưa tìm thấy không gian làm việc (Workspace) nào đang hoạt động');
-      }
-
-      const ownerInWs = await this.prisma.workspaceMember.findFirst({
-        where: { workspaceId: targetWorkspaceId, userId: farmOwnerId, isActive: true },
-      });
-      if (!ownerInWs) {
-        await this.prisma.workspaceMember.upsert({
-          where: {
-            workspaceId_userId: {
-              workspaceId: targetWorkspaceId,
-              userId: farmOwnerId,
-            },
-          },
-          update: { isActive: true },
-          create: {
-            workspaceId: targetWorkspaceId,
-            userId: farmOwnerId,
-            role: currentUser.role === 'ADMIN' ? 'ADMIN' : 'MEMBER',
-            isActive: true,
-          },
-        });
+        throw new BadRequestException(
+          'Tài khoản của bạn chưa thuộc không gian làm việc (Workspace) nào đang hoạt động. Vui lòng liên hệ Quản trị viên để được thêm vào workspace.',
+        );
       }
 
       const province = matchVietnamProvince(data.address) || data.address;

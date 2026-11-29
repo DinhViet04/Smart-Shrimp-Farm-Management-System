@@ -7,6 +7,9 @@ import {
   Eye, EyeOff, Activity, LineChart, Waves
 } from 'lucide-react';
 import { verifyInviteToken } from '../services/farm.service';
+import RestoreAccountModal from '../components/RestoreAccountModal';
+import { isPendingDeletion, type PendingDeletionInfo } from '../utils/accountDeletion';
+import GoogleRoleSelectModal, { type GoogleRoleSelection, type SignupRole } from '../components/GoogleRoleSelectModal';
 
 const getDashboardPath = (role?: string) => {
   switch (role) {
@@ -56,6 +59,7 @@ export default function RegisterPage() {
   // Invitation state
   const [inviteInfo, setInviteInfo] = useState<{
     valid: boolean;
+    kind?: 'farm' | 'workspace';
     farmName?: string;
     managerName?: string;
     role?: string;
@@ -80,6 +84,10 @@ export default function RegisterPage() {
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [focusedField, setFocusedField] = useState<string | null>(null);
   const googleBtnRef = useRef<HTMLDivElement>(null);
+  const [pendingDeletion, setPendingDeletion] = useState<PendingDeletionInfo | null>(null);
+  const [googleSelection, setGoogleSelection] = useState<GoogleRoleSelection | null>(null);
+  const [googleCompleting, setGoogleCompleting] = useState(false);
+  const [googleError, setGoogleError] = useState('');
 
   // Verify invite token on mount
   useEffect(() => {
@@ -144,6 +152,48 @@ export default function RegisterPage() {
     return isValid;
   };
 
+  const finishGoogleLogin = (data: { accessToken: string; refreshToken?: string; user: { role?: string }; joinedFarm?: { name: string } | null }) => {
+    if (data.refreshToken) {
+      localStorage.setItem('refreshToken', data.refreshToken);
+    }
+    localStorage.setItem('accessToken', data.accessToken);
+    localStorage.setItem('user', JSON.stringify(data.user));
+    navigate(getDashboardPath(data.user.role), {
+      state: data.joinedFarm ? { welcomeFarm: data.joinedFarm.name } : undefined,
+    });
+  };
+
+  // Bước 2 đăng nhập Google lần đầu: tạo tài khoản theo vai trò đã chọn
+  const handleGoogleRoleConfirm = async (role: SignupRole) => {
+    if (!googleSelection) return;
+    setGoogleError('');
+    setGoogleCompleting(true);
+    try {
+      const apiUrl = import.meta.env.VITE_API_URL || 'http://localhost:3000';
+      const res = await fetch(`${apiUrl}/api/auth/google/complete`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          signupToken: googleSelection.signupToken,
+          role,
+          ...(inviteTokenFromUrl ? { inviteToken: inviteTokenFromUrl } : {}),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setGoogleError(Array.isArray(data.message) ? data.message[0] : (data.message || 'Không thể tạo tài khoản'));
+        return;
+      }
+      setGoogleSelection(null);
+      finishGoogleLogin(data);
+    } catch {
+      setGoogleError('Không thể kết nối đến máy chủ.');
+    } finally {
+      setGoogleCompleting(false);
+    }
+  };
+
   const handleGoogleLogin = async (response: GoogleCredentialResponse) => {
     setServerError('');
     setIsLoading(true);
@@ -163,16 +213,17 @@ export default function RegisterPage() {
       const data = await res.json();
 
       if (!res.ok) {
-        setServerError(Array.isArray(data.message) ? data.message[0] : (data.message || 'Lỗi kết nối Google'));
-      } else {
-        if (data.refreshToken) {
-          localStorage.setItem('refreshToken', data.refreshToken);
+        if (isPendingDeletion(data)) {
+          setPendingDeletion(data);
+          return;
         }
-        localStorage.setItem('accessToken', data.accessToken);
-        localStorage.setItem('user', JSON.stringify(data.user));
-        navigate(getDashboardPath(data.user.role), {
-          state: data.joinedFarm ? { welcomeFarm: data.joinedFarm.name } : undefined,
-        });
+        setServerError(Array.isArray(data.message) ? data.message[0] : (data.message || 'Lỗi kết nối Google'));
+      } else if (data.requiresRoleSelection) {
+        // Email Google mới → cho người dùng chọn vai trò trước khi tạo tài khoản
+        setGoogleError('');
+        setGoogleSelection(data as GoogleRoleSelection);
+      } else {
+        finishGoogleLogin(data);
       }
     } catch {
       setServerError('Không thể kết nối máy chủ.');
@@ -518,14 +569,20 @@ export default function RegisterPage() {
                       </div>
                       <div className="flex-1 min-w-0">
                         <p className="text-xs font-extrabold text-emerald-800 leading-snug">
-                          🎉 Bạn được mời tham gia trang trại!
+                          🎉 {inviteInfo.kind === 'workspace'
+                            ? inviteInfo.role === 'FARM_MANAGER'
+                              ? 'Bạn được mời làm đồng quản lý!'
+                              : 'Bạn được mời tham gia tổ chức!'
+                            : 'Bạn được mời tham gia trang trại!'}
                         </p>
                         <p className="text-[11px] text-emerald-700 mt-0.5 leading-tight">
                           <strong>{inviteInfo.managerName}</strong> mời bạn vào <strong>&ldquo;{inviteInfo.farmName}&rdquo;</strong>{' '}
                           với vai trò <span className={`font-bold px-1 py-0.2 rounded text-[9.5px] ${inviteInfo.role === 'FARMER'
                               ? 'bg-emerald-200 text-emerald-800'
-                              : 'bg-cyan-200 text-cyan-800'
-                            }`}>{inviteInfo.role === 'FARMER' ? 'Nông Dân' : 'Kỹ Thuật Viên'}</span>.
+                              : inviteInfo.role === 'FARM_MANAGER'
+                                ? 'bg-sky-200 text-sky-800'
+                                : 'bg-cyan-200 text-cyan-800'
+                            }`}>{inviteInfo.role === 'FARMER' ? 'Nông Dân' : inviteInfo.role === 'FARM_MANAGER' ? 'Đồng quản lý' : 'Kỹ Thuật Viên'}</span>.
                         </p>
                       </div>
                     </div>
@@ -691,9 +748,9 @@ export default function RegisterPage() {
                 {/* Farm Manager */}
                 <button
                   type="button"
-                  disabled={inviteInfo.valid}
+                  disabled={inviteInfo.valid && inviteInfo.role !== 'FARM_MANAGER'}
                   onClick={() => handleRoleSelect('FARM_MANAGER')}
-                  className={`p-2 rounded-lg border text-left transition-all relative flex flex-col justify-between ${inviteInfo.valid ? 'cursor-not-allowed opacity-45' : 'cursor-pointer'} ${formData.role === 'FARM_MANAGER'
+                  className={`p-2 rounded-lg border text-left transition-all relative flex flex-col justify-between ${inviteInfo.valid && inviteInfo.role !== 'FARM_MANAGER' ? 'cursor-not-allowed opacity-45' : 'cursor-pointer'} ${formData.role === 'FARM_MANAGER'
                       ? 'bg-sky-500/10 border-sky-500 ring-2 ring-sky-400/40 shadow-sm text-sky-950'
                       : 'bg-white/60 hover:bg-white/90 border-slate-200 text-slate-700'
                     }`}
@@ -728,7 +785,7 @@ export default function RegisterPage() {
                   </div>
                   <div>
                     <div className="text-[11px] font-bold leading-tight">Kỹ Thuật Viên</div>
-                    <div className="text-[9px] text-slate-500 mt-0.5 leading-tight">Đo nước, sức khỏe tôm & mẫu 5T</div>
+                    <div className="text-[9px] text-slate-500 mt-0.5 leading-tight">Đo nước, sức khỏe tôm & mẫu kích cỡ</div>
                   </div>
                 </button>
 
@@ -827,6 +884,24 @@ export default function RegisterPage() {
           </div>
         </div>
       </motion.div>
+      <RestoreAccountModal
+        pending={pendingDeletion}
+        onRestored={(data) => {
+          setPendingDeletion(null);
+          finishGoogleLogin(data);
+        }}
+        onCancel={() => setPendingDeletion(null)}
+      />
+      <GoogleRoleSelectModal
+        selection={googleSelection}
+        loading={googleCompleting}
+        error={googleError}
+        onConfirm={(role) => void handleGoogleRoleConfirm(role)}
+        onCancel={() => {
+          setGoogleSelection(null);
+          setGoogleError('');
+        }}
+      />
     </div>
   );
 }

@@ -130,6 +130,12 @@ export class WaterQualityService {
     if (pond.farm?.ownerId && pond.farm.ownerId !== authorUserId) {
       recipientSet.add(pond.farm.ownerId);
     }
+    // Mọi Manager cùng workspace (cùng quản lý trang trại)
+    const workspaceManagerIds =
+      (await this.farmAccess?.getFarmManagerIds?.(pond.farmId)?.catch(() => [])) ?? [];
+    for (const id of workspaceManagerIds) {
+      if (id !== authorUserId) recipientSet.add(id);
+    }
     // Các nhân viên Nông dân / Quản lý
     staffMembers.forEach((s) => recipientSet.add(s.userId));
 

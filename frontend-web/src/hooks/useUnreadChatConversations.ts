@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { io, type Socket } from 'socket.io-client';
+import type { Socket } from 'socket.io-client';
+import { createNotificationSocket } from '../services/realtime';
 
-const apiUrl = import.meta.env.VITE_API_URL || 'http://localhost:3000';
 
 /**
  * Đếm số cuộc trò chuyện (groupId) có tin nhắn mới chưa đọc khi người dùng
@@ -31,11 +31,8 @@ export function useUnreadChatConversations(isChatTabOpen: boolean) {
 
     if (!currentUserId || !token) return;
 
-    const socket: Socket = io(`${apiUrl}/notifications`, {
+    const socket: Socket = createNotificationSocket({
       query: { userId: currentUserId },
-      auth: (cb) => {
-        cb({ token: localStorage.getItem('accessToken') });
-      },
       transports: ['websocket', 'polling'],
       reconnectionAttempts: 10,
       reconnectionDelay: 1000,

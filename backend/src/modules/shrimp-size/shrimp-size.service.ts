@@ -210,6 +210,12 @@ export class ShrimpSizeService {
       if (farm.ownerId && farm.ownerId !== technicianId) {
         recipientSet.add(farm.ownerId);
       }
+      // Mọi Manager cùng workspace (cùng quản lý trang trại)
+      const workspaceManagerIds =
+        (await this.farmAccess?.getFarmManagerIds?.(pond.farmId)?.catch(() => [])) ?? [];
+      for (const id of workspaceManagerIds) {
+        if (id !== technicianId) recipientSet.add(id);
+      }
       for (const staff of staffMembers) {
         if (staff.userId && staff.userId !== technicianId) {
           recipientSet.add(staff.userId);

@@ -6,6 +6,36 @@ export interface AuthUser {
   role: string;
 }
 
+/**
+ * Mọi Quản lý của một trang trại: chủ trang trại + mọi FARM_MANAGER đang hoạt động trong
+ * workspace của trang trại (các Manager cùng workspace quản lý chung). Dùng để gửi thông báo.
+ */
+export async function findFarmManagerIds(
+  prisma: PrismaService,
+  farmId: string,
+): Promise<string[]> {
+  const farm = await prisma.farm.findUnique({
+    where: { id: farmId },
+    select: { ownerId: true, workspaceId: true },
+  });
+  if (!farm) return [];
+  const ids = new Set<string>();
+  if (farm.ownerId) ids.add(farm.ownerId);
+  if (farm.workspaceId) {
+    const members = await prisma.workspaceMember.findMany({
+      where: {
+        workspaceId: farm.workspaceId,
+        isActive: true,
+        workspace: { status: 'ACTIVE' },
+        user: { role: 'FARM_MANAGER', isActive: true },
+      },
+      select: { userId: true },
+    });
+    members.forEach((m) => ids.add(m.userId));
+  }
+  return Array.from(ids);
+}
+
 @Injectable()
 export class FarmAccessService {
   constructor(private readonly prisma: PrismaService) {}
@@ -13,20 +43,13 @@ export class FarmAccessService {
   async getAccessibleFarmIds(user: AuthUser) {
     if (user.role === 'ADMIN') return undefined;
 
+    // Quản lý trang trại: mọi trang trại thuộc workspace mà họ là thành viên đang hoạt động
+    // (các Manager cùng workspace quản lý chung, không chỉ trang trại do mình tạo).
     const ownedFarmIds =
       user.role === 'FARM_MANAGER'
         ? (
             await this.prisma.farm.findMany({
-              where: {
-                ownerId: user.userId,
-                deletedAt: null,
-                workspace: {
-                  status: 'ACTIVE',
-                  members: {
-                    some: { userId: user.userId, isActive: true },
-                  },
-                },
-              },
+              where: this.managerFarmWhere(user.userId),
               select: { id: true },
             })
           ).map((farm) => farm.id)
@@ -78,21 +101,36 @@ export class FarmAccessService {
     }
 
     const farm = await this.prisma.farm.findFirst({
-      where: {
-        id: farmId,
-        ownerId: user.userId,
-        deletedAt: null,
-        workspace: {
-          status: 'ACTIVE',
-          members: { some: { userId: user.userId, isActive: true } },
-        },
-      },
+      where: { id: farmId, ...this.managerFarmWhere(user.userId) },
       select: { id: true },
     });
 
     if (!farm) {
       throw new ForbiddenException('Bạn không có quyền quản lý trang trại này');
     }
+  }
+
+  /** Chủ trang trại + mọi Manager cùng workspace (người nhận thông báo cấp quản lý) */
+  getFarmManagerIds(farmId: string): Promise<string[]> {
+    return findFarmManagerIds(this.prisma, farmId);
+  }
+
+  /**
+   * Xoá trang trại: mọi đồng quản lý của tổ chức chứa trang trại đều ngang quyền
+   * (không còn khái niệm chủ sở hữu / quản trị tổ chức).
+   */
+  async assertCanDeleteFarm(user: AuthUser, farmId: string) {
+    await this.assertCanManageFarm(user, farmId);
+  }
+
+  private managerFarmWhere(userId: string) {
+    return {
+      deletedAt: null,
+      workspace: {
+        status: 'ACTIVE' as const,
+        members: { some: { userId, isActive: true } },
+      },
+    };
   }
 
   async assertCanRecordUsage(user: AuthUser, farmId: string) {

@@ -24,7 +24,8 @@ import {
   Check,
   CheckCheck,
 } from 'lucide-react';
-import { io, type Socket } from 'socket.io-client';
+import type { Socket } from 'socket.io-client';
+import { createNotificationSocket } from '../../services/realtime';
 import {
   chatGroupService,
   type ChatAttachment,
@@ -33,7 +34,6 @@ import {
 } from '../../services/chat-group.service';
 import { farmService } from '../../services/farm.service';
 
-const apiUrl = import.meta.env.VITE_API_URL || 'http://localhost:3000';
 
 const getGroupActivityTime = (g: ChatGroupItem) => {
   const ts = g.messages?.[0]?.createdAt || g.updatedAt;
@@ -189,11 +189,8 @@ export default function FarmChatGroupView() {
     const token = localStorage.getItem('accessToken');
     if (!currentUserId || !token) return;
 
-    const socket: Socket = io(`${apiUrl}/notifications`, {
+    const socket: Socket = createNotificationSocket({
       query: { userId: currentUserId },
-      auth: (cb) => {
-        cb({ token: localStorage.getItem('accessToken') });
-      },
       transports: ['websocket', 'polling'],
       reconnectionAttempts: 10,
       reconnectionDelay: 1000,

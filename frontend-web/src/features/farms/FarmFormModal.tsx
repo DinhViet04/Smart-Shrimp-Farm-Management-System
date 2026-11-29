@@ -20,7 +20,7 @@ interface AssignedStaffMember {
 interface FarmFormModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onSuccess: (message: string, createdFarmId?: string) => void;
+  onSuccess: (message: string, createdFarmId?: string, type?: 'success' | 'error') => void;
   initialData?: any;
 }
 
@@ -356,19 +356,39 @@ export default function FarmFormModal({ isOpen, onClose, onSuccess, initialData 
         const ownerId = user?.id || user?.userId || user?.sub;
         const newFarm = await farmService.create({ ...submitData, ...(ownerId && { ownerId }) });
         // Thêm/mời tất cả thành viên đã chọn và tự động đưa vào nhóm chat
-        if (pendingInvites.length > 0 && newFarm?.id) {
-          await Promise.allSettled(
+        if (pendingInvites.length === 0 || !newFarm?.id) {
+          onSuccess('Tạo trang trại và khởi tạo Nhóm Chat thành công!', newFarm?.id);
+        } else {
+          const results = await Promise.allSettled(
             pendingInvites.map(invite =>
               farmService.inviteByEmail(newFarm.id, invite.email, invite.role)
             )
           );
+          // Gom các lời mời lỗi / không gửi được email để báo cho quản lý thay vì báo thành công giả.
+          const problems = results.flatMap((result, index) => {
+            const email = pendingInvites[index].email;
+            if (result.status === 'rejected') {
+              return [`${email}: ${getErrorMessage(result.reason) || 'không thể mời'}`];
+            }
+            if (result.value.emailSent === false) {
+              return [`${email}: đã thêm nhưng không gửi được email thông báo`];
+            }
+            return [];
+          });
+          const okCount = pendingInvites.length - problems.length;
+          if (problems.length === 0) {
+            onSuccess(
+              `Tạo trang trại thành công và đã gửi email mời tới ${okCount} nhân sự!`,
+              newFarm.id,
+            );
+          } else {
+            onSuccess(
+              `Đã tạo trang trại, nhưng ${problems.length}/${pendingInvites.length} lời mời gặp lỗi — ${problems.join('; ')}. Bạn có thể mời lại trong mục Sửa trang trại.`,
+              newFarm.id,
+              'error',
+            );
+          }
         }
-        onSuccess(
-          pendingInvites.length > 0
-            ? 'Tạo trang trại, khởi tạo Nhóm Chat và thêm thành viên thành công!'
-            : 'Tạo trang trại và khởi tạo Nhóm Chat thành công!',
-          newFarm?.id,
-        );
       }
       onClose();
     } catch (err) {

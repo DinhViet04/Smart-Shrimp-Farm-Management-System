@@ -212,9 +212,13 @@ export class PondsService {
   async findAllByManager(userId: string) {
     const ponds = await this.prisma.pond.findMany({
       where: {
+        // Các Manager cùng workspace quản lý chung trang trại
         farm: {
-          ownerId: userId,
           deletedAt: null,
+          workspace: {
+            status: 'ACTIVE',
+            members: { some: { userId, isActive: true } },
+          },
         },
       },
       include: {

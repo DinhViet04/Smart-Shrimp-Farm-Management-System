@@ -1,10 +1,10 @@
-import { BadRequestException, UnauthorizedException } from '@nestjs/common';
+import { UnauthorizedException } from '@nestjs/common';
 import { Role } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
 import { UsersService } from './users.service';
 
 describe('UsersService account settings', () => {
-  it('blocks demoting a farm manager who still owns an active workspace', async () => {
+  it('blocks demoting the last co-manager of a workspace', async () => {
     const transactionClient = {
       user: {
         findUnique: jest.fn().mockResolvedValue({
@@ -14,7 +14,12 @@ describe('UsersService account settings', () => {
         }),
       },
       workspaceMember: {
-        count: jest.fn().mockResolvedValue(1),
+        findMany: jest
+          .fn()
+          .mockResolvedValue([
+            { workspaceId: 'ws-1', workspace: { name: 'Trại Hưng' } },
+          ]),
+        count: jest.fn().mockResolvedValue(0),
       },
     };
     const prisma = {
@@ -24,10 +29,43 @@ describe('UsersService account settings', () => {
 
     await expect(
       service.updateRole('manager-1', Role.FARMER, 'admin-id'),
-    ).rejects.toThrow(BadRequestException);
+    ).rejects.toThrow('đồng quản lý duy nhất');
     expect(transactionClient.workspaceMember.count).toHaveBeenCalledWith({
-      where: { userId: 'manager-1', role: 'OWNER', isActive: true },
+      where: expect.objectContaining({
+        workspaceId: 'ws-1',
+        userId: { not: 'manager-1' },
+      }),
     });
+  });
+
+  it('removes former staff from every workspace when promoted to farm manager', async () => {
+    const tx = {
+      user: {
+        findUnique: jest.fn().mockResolvedValue({
+          role: Role.FARMER,
+          isActive: true,
+          _count: { farms: 0 },
+        }),
+        update: jest
+          .fn()
+          .mockResolvedValue({ id: 'user-1', role: Role.FARM_MANAGER }),
+      },
+      farmStaff: { updateMany: jest.fn() },
+      workspaceMember: { updateMany: jest.fn() },
+      chatGroupMember: { deleteMany: jest.fn() },
+      adminAuditLog: { create: jest.fn() },
+    };
+    const prisma = { $transaction: jest.fn((callback) => callback(tx)) };
+    const service = new UsersService(prisma as any, { get: jest.fn() } as any);
+
+    await service.updateRole('user-1', Role.FARM_MANAGER, 'admin-id');
+
+    // Không được tự động trở thành đồng quản lý của tổ chức cũ
+    expect(tx.workspaceMember.updateMany).toHaveBeenCalledWith({
+      where: { userId: 'user-1', isActive: true },
+      data: { isActive: false },
+    });
+    expect(tx.chatGroupMember.deleteMany).toHaveBeenCalled();
   });
 
   it('synchronizes farm assignments when an account becomes a technician', async () => {
@@ -78,6 +116,8 @@ describe('UsersService account settings', () => {
       farmStaff: {
         updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       },
+      workspaceMember: { updateMany: jest.fn() },
+      chatGroupMember: { deleteMany: jest.fn() },
       adminAuditLog: { create: jest.fn().mockResolvedValue({ id: 'audit-1' }) },
     };
     const prisma = {

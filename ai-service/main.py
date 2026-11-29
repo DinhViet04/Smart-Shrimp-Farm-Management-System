@@ -11,7 +11,7 @@ from app.services.embedding_service import embedding_service
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Startup: Seed initial 5T knowledge documents & check OpenAI
+    # Startup: Seed initial knowledge documents & check OpenAI
     logger.info("Starting up Smart Shrimp Farm AI Service (FastAPI RAG)...")
     seed_default_knowledge()
     seed_weather_knowledge()

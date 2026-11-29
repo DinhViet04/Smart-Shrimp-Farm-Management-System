@@ -33,7 +33,7 @@ const formatVND = (num) => new Intl.NumberFormat('vi-VN').format(Math.round(num)
 
 async function main() {
   console.log('========================================================================');
-  console.log('🌱 BẮT ĐẦU NẠP DỮ LIỆU MẪU TOÀN DIỆN 4 VỤ NUÔI TÔM CÔNG NGHỆ CAO 5T');
+  console.log('🌱 BẮT ĐẦU NẠP DỮ LIỆU MẪU TOÀN DIỆN 4 VỤ NUÔI TÔM CÔNG NGHỆ CAO');
   console.log('   + 01 VỤ ƯƠNG MỚI TẠI AO B1 (20 NGÀY NUÔI - SẴN SÀNG TÁCH AO)');
   console.log('========================================================================');
 
@@ -145,7 +145,7 @@ async function main() {
       farmingModel: 'HIGH_TECH',
       ownerId: manager.id,
       status: 'ACTIVE',
-      description: 'Trang trại nuôi tôm thẻ chân trắng công nghệ cao theo quy trình Thuận Thiên 5T.',
+      description: 'Trang trại nuôi tôm thẻ chân trắng công nghệ cao.',
     },
     create: {
       id: FARM_ID,
@@ -156,7 +156,7 @@ async function main() {
       farmingModel: 'HIGH_TECH',
       ownerId: manager.id,
       status: 'ACTIVE',
-      description: 'Trang trại nuôi tôm thẻ chân trắng công nghệ cao theo quy trình Thuận Thiên 5T.',
+      description: 'Trang trại nuôi tôm thẻ chân trắng công nghệ cao.',
     },
   });
 
@@ -211,7 +211,7 @@ async function main() {
       email: 'contact@growmax-bayer.vn',
       address: 'KCN Hiệp Phước, Nhà Bè, TP. Hồ Chí Minh',
       farmId: farm.id,
-      note: 'Nhà cung cấp thức ăn chất lượng cao, vôi khoáng và chế phẩm sinh học tiêu chuẩn 5T.',
+      note: 'Nhà cung cấp thức ăn chất lượng cao, vôi khoáng và chế phẩm sinh học chất lượng cao.',
     },
     create: {
       id: SUPPLIER_ID,
@@ -220,7 +220,7 @@ async function main() {
       email: 'contact@growmax-bayer.vn',
       address: 'KCN Hiệp Phước, Nhà Bè, TP. Hồ Chí Minh',
       farmId: farm.id,
-      note: 'Nhà cung cấp thức ăn chất lượng cao, vôi khoáng và chế phẩm sinh học tiêu chuẩn 5T.',
+      note: 'Nhà cung cấp thức ăn chất lượng cao, vôi khoáng và chế phẩm sinh học chất lượng cao.',
     },
   });
 
@@ -1086,7 +1086,7 @@ async function main() {
       authorId: technician.id,
       treatment: inc.treatment,
       observation: `Tình trạng tôm và nước ao sau khi xử lý: ${inc.desc}`,
-      result: 'Tôm ổn định, các chỉ số môi trường trở về ngưỡng an toàn 5T.',
+      result: 'Tôm ổn định, các chỉ số môi trường trở về ngưỡng an toàn.',
       status: 'RESOLVED',
       eventType: 'TREATMENT',
       createdAt: addDays(incidentDate, 0, 16, 0),
@@ -1226,7 +1226,7 @@ async function main() {
         h2s: 0.002,
         transparency: isIncidentDay ? 22 : 35 + (day % 4),
         waterColor: isIncidentDay ? 'Nâu sẫm vẩn đục' : 'Nước trà tảo khuê',
-        note: isIncidentDay ? 'Cảnh báo: Tảo tàn, khí độc NH3 và NO2 vọt cao' : 'Các chỉ số môi trường nằm trong ngưỡng tối ưu 5T',
+        note: isIncidentDay ? 'Cảnh báo: Tảo tàn, khí độc NH3 và NO2 vọt cao' : 'Các chỉ số môi trường nằm trong ngưỡng tối ưu',
         createdBy: technician.id,
       });
 
@@ -1339,7 +1339,7 @@ async function main() {
   console.log(`  -> Đang lưu ${feedingLogsBatch.length} cữ cho ăn...`);
   await prisma.feedingLog.createMany({ data: feedingLogsBatch, skipDuplicates: true });
 
-  console.log(`  -> Đang lưu ${waterRecordsBatch.length} bản ghi đo môi trường nước 5T...`);
+  console.log(`  -> Đang lưu ${waterRecordsBatch.length} bản ghi đo môi trường nước...`);
   await prisma.waterQualityRecord.createMany({ data: waterRecordsBatch, skipDuplicates: true });
 
   console.log(`  -> Đang lưu ${healthRecordsBatch.length} bản ghi theo dõi sức khỏe tôm...`);
@@ -1362,7 +1362,7 @@ async function main() {
   console.log('\n[9/12] 🔔 Khởi tạo 21 thông báo hệ thống tự động theo ngữ cảnh...');
 
   const notificationData = [
-    { level: 'INFO', title: 'Khởi động Vụ 1 thành công', msg: 'Thả 300.000 con giống PL12 vào Ao ương A1 bắt đầu chu kỳ nuôi 5T.', pId: POND_IDS.A1, uId: manager.id, dt: parseDate('2025-09-15') },
+    { level: 'INFO', title: 'Khởi động Vụ 1 thành công', msg: 'Thả 300.000 con giống PL12 vào Ao ương A1 bắt đầu chu kỳ nuôi.', pId: POND_IDS.A1, uId: manager.id, dt: parseDate('2025-09-15') },
     { level: 'INFO', title: 'Tách ao thành công', msg: 'Thu hoạch ao ương A1 đạt 288.000 con (96%), hoàn thành tách sang 3 ao A1, A2, A3.', pId: POND_IDS.A1, uId: technician.id, dt: parseDate('2025-10-05') },
     { level: 'WARNING', title: 'Cảnh báo tụt kiềm sau mưa', msg: 'Độ kiềm Ao A2 tụt xuống 105 mg/L sau cơn mưa rào, đề nghị tạt Dolomite.', pId: POND_IDS.A2, uId: technician.id, dt: parseDate('2025-11-02') },
     { level: 'INFO', title: 'Đạt đỉnh thu hoạch Vụ 1', msg: 'Vụ 1 thu hoạch 10.8 tấn, doanh thu 1.782 tỷ đồng, lãi ròng 732 triệu đồng.', pId: POND_IDS.A1, uId: manager.id, dt: parseDate('2025-12-14') },
@@ -1432,14 +1432,14 @@ async function main() {
   }
 
   // ---------------------------------------------------------------------------
-  // BƯỚC 11: CƠ SỞ TRI THỨC CHATBOT RAG 5T (CHATBOT INTERACTIONS)
+  // BƯỚC 11: CƠ SỞ TRI THỨC CHATBOT RAG (CHATBOT INTERACTIONS)
   // ---------------------------------------------------------------------------
   console.log('\n[11/12] 🤖 Nạp dữ liệu hỏi đáp mẫu cho Chatbot Trợ lý ảo RAG...');
 
   const chatbotPairs = [
     {
-      q: 'Quy trình nuôi tôm Thuận Thiên 5T có những nguyên tắc cốt lõi nào?',
-      a: 'Quy trình Thuận Thiên 5T gồm: 1. Đúng Giống (tôm khỏe, sạch bệnh), 2. Đúng Thức Ăn (đạm chuẩn theo ngày tuổi), 3. Đúng Môi Trường (kiềm >120, pH 7.5-8.3, DO >5.0), 4. Đúng Kỹ Thuật (ương 2 giai đoạn, siphon đáy sạch), 5. Đúng Tâm Thế (phòng bệnh hơn chữa bệnh, kiểm soát chặt chi phí).',
+      q: 'Nuôi tôm công nghệ cao cần tuân theo những nguyên tắc cốt lõi nào?',
+      a: 'Các nguyên tắc cốt lõi gồm: 1. Đúng Giống (tôm khỏe, sạch bệnh), 2. Đúng Thức Ăn (đạm chuẩn theo ngày tuổi), 3. Đúng Môi Trường (kiềm >120, pH 7.5-8.3, DO >5.0), 4. Đúng Kỹ Thuật (ương 2 giai đoạn, siphon đáy sạch), 5. Đúng Tâm Thế (phòng bệnh hơn chữa bệnh, kiểm soát chặt chi phí).',
     },
     {
       q: 'Khi trời mưa giông làm tụt pH và độ kiềm thì phải xử lý khẩn cấp thế nào?',
@@ -1461,11 +1461,11 @@ async function main() {
 
   await prisma.knowledgeDocument.create({
     data: {
-      title: 'Quy trình Nuôi tôm Thuận Thiên 5T & Cẩm nang Quản trị Rủi ro Dịch bệnh',
+      title: 'Quy trình Nuôi tôm Công nghệ cao & Cẩm nang Quản trị Rủi ro Dịch bệnh',
       category: 'GENERAL',
       fileName: 'quy-trinh-thuan-thien-5t.md',
       fileType: 'markdown',
-      content: 'Tài liệu hướng dẫn quy trình nuôi tôm công nghệ cao 2 giai đoạn theo tiêu chuẩn Thuận Thiên 5T...',
+      content: 'Tài liệu hướng dẫn quy trình nuôi tôm công nghệ cao 2 giai đoạn...',
       uploadedBy: manager.fullName,
       chunks: {
         create: chatbotPairs.map((cb, idx) => ({
@@ -1476,7 +1476,7 @@ async function main() {
       },
     },
   });
-  console.log(`  ✔ Đã nạp tài liệu và ${chatbotPairs.length} chunks tri thức chuẩn 5T cho RAG.`);
+  console.log(`  ✔ Đã nạp tài liệu và ${chatbotPairs.length} chunks tri thức cho RAG.`);
 
   // ---------------------------------------------------------------------------
   // BƯỚC 12: TỔNG KẾT VÀ BÁO CÁO THÀNH CÔNG

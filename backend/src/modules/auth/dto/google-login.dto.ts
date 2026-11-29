@@ -9,4 +9,3 @@ export class GoogleLoginDto {
   @IsOptional()
   inviteToken?: string;
 }
-

@@ -547,7 +547,7 @@ export default function CropDetailReportModal({
                             <th className="py-2.5 px-3">Chỉ số kỹ thuật</th>
                             <th className="py-2.5 px-3">Mục tiêu kế hoạch</th>
                             <th className="py-2.5 px-3">Thực tế đạt được</th>
-                            <th className="py-2.5 px-3">Đánh giá chuẩn 5T</th>
+                            <th className="py-2.5 px-3">Đánh giá</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100">
@@ -639,7 +639,7 @@ export default function CropDetailReportModal({
                         <div className="p-3.5 bg-blue-50/50 rounded-xl border border-blue-100">
                           <strong className="text-blue-900 block mb-1">Đánh giá kỹ thuật & Vấn đề:</strong>
                           <p className="text-slate-600 leading-relaxed">
-                            {currentCrop.harvestEvaluation || 'Vụ nuôi vận hành thuận lợi theo đúng quy chuẩn sinh học 5T.'}
+                            {currentCrop.harvestEvaluation || 'Vụ nuôi vận hành thuận lợi theo đúng quy chuẩn kỹ thuật.'}
                           </p>
                         </div>
                         <div className="p-3.5 bg-emerald-50/50 rounded-xl border border-emerald-100">
@@ -771,12 +771,12 @@ export default function CropDetailReportModal({
               {/* TAB 3: WATER QUALITY */}
               {activeTab === 'water' && (
                 <div className="space-y-6">
-                  {/* 7 Standard 5T Parameters Average Cards */}
+                  {/* 7 Standard Water Parameters Average Cards */}
                   <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
                     <div className="flex items-center justify-between mb-3">
                       <h4 className="text-xs font-black text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
                         <Droplets className="w-4 h-4 text-cyan-600" />
-                        Chỉ số chất lượng nước trung bình trong vụ nuôi (Chuẩn 5T)
+                        Chỉ số chất lượng nước trung bình trong vụ nuôi
                       </h4>
                       {report.waterQuality.alerts.total > 0 && (
                         <span className="px-2.5 py-0.5 bg-amber-50 text-amber-700 border border-amber-200 rounded-full text-xs font-bold flex items-center gap-1">
@@ -1264,7 +1264,7 @@ export default function CropDetailReportModal({
         {/* Modal Footer */}
         <div className="p-4 sm:p-5 border-t border-slate-100 flex items-center justify-between bg-slate-50/50 shrink-0 print:hidden">
           <div className="text-xs text-slate-400 font-medium">
-            Hệ thống Quản lý Vụ nuôi Thông minh SSFM 5T Care
+            Hệ thống Quản lý Vụ nuôi Thông minh SSFM
           </div>
           <button
             onClick={onClose}

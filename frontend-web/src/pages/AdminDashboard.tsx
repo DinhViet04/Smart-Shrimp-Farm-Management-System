@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { toast } from "react-hot-toast";
-import { io } from "socket.io-client";
+import { createNotificationSocket } from "../services/realtime";
 import {
   Activity,
   AlertTriangle,
@@ -158,7 +158,6 @@ interface WorkspaceSummary {
 }
 interface WorkspaceMember {
   id: string;
-  role: "OWNER" | "ADMIN" | "MEMBER";
   isActive: boolean;
   joinedAt: string;
   user: AdminUser;
@@ -1553,10 +1552,14 @@ function WorkspacesView({ initialStatus = "" }: { initialStatus?: string }) {
             if (statusFilter && workspace.status !== statusFilter) return false;
             const keyword = search.trim().toLowerCase();
             if (!keyword) return true;
-            const ownerName =
-              workspace.members[0]?.user.fullName?.toLowerCase() || "";
-            const ownerEmail =
-              workspace.members[0]?.user.email?.toLowerCase() || "";
+            const ownerName = workspace.members
+              .map((m) => m.user.fullName)
+              .join(" ")
+              .toLowerCase();
+            const ownerEmail = workspace.members
+              .map((m) => m.user.email)
+              .join(" ")
+              .toLowerCase();
             return (
               workspace.name.toLowerCase().includes(keyword) ||
               ownerName.includes(keyword) ||
@@ -1589,12 +1592,17 @@ function WorkspacesView({ initialStatus = "" }: { initialStatus?: string }) {
               </div>
               <div className="mt-5 rounded-2xl bg-slate-50 p-4">
                 <p className="text-[10px] font-black uppercase tracking-wider text-slate-400">
-                  Chủ sở hữu
+                  Đồng quản lý ({workspace.members.length})
                 </p>
                 <p className="mt-1 text-sm font-black">
-                  {workspace.members[0]?.user.fullName || "Chưa xác định"}
+                  {workspace.members
+                    .slice(0, 2)
+                    .map((m) => m.user.fullName)
+                    .join(", ") || "Chưa có"}
+                  {workspace.members.length > 2 &&
+                    ` +${workspace.members.length - 2}`}
                 </p>
-                <p className="text-xs text-slate-500">
+                <p className="truncate text-xs text-slate-500">
                   {workspace.members[0]?.user.email}
                 </p>
               </div>
@@ -1772,7 +1780,7 @@ function CreateWorkspace({
           </span>
         </label>
         <label className="mt-4 block text-sm font-bold">
-          Người sở hữu
+          Đồng quản lý đầu tiên
           {managers.length > 5 && (
             <input
               value={ownerQuery}
@@ -1795,7 +1803,8 @@ function CreateWorkspace({
             ))}
           </select>
           <span className="mt-1 block text-xs font-normal text-slate-400">
-            Người này quản lý thành viên và hoạt động của tổ chức.
+            Người này có thể thêm các đồng quản lý khác; mọi đồng quản lý ngang
+            quyền nhau.
           </span>
         </label>
         {!managers.length && (
@@ -1837,11 +1846,15 @@ function WorkspaceMembers({
 }) {
   const [members, setMembers] = useState<WorkspaceMember[]>([]);
   const [userId, setUserId] = useState("");
+  const [email, setEmail] = useState("");
   const [userQuery, setUserQuery] = useState("");
-  const [role, setRole] = useState<"ADMIN" | "MEMBER">("MEMBER");
-  const [newOwner, setNewOwner] = useState<WorkspaceMember | null>(null);
-  const [transferring, setTransferring] = useState(false);
-  const filteredUsers = users.filter((user) => {
+  // Chỉ tài khoản Quản lý trang trại mới làm đồng quản lý được
+  const managerUsers = users.filter(
+    (user) =>
+      user.role === "FARM_MANAGER" &&
+      !members.some((m) => m.isActive && m.user.id === user.id),
+  );
+  const filteredUsers = managerUsers.filter((user) => {
     const q = userQuery.trim().toLowerCase();
     if (!q) return true;
     return (
@@ -1858,7 +1871,9 @@ function WorkspaceMembers({
     setMembers((await response.json()) as WorkspaceMember[]);
   };
   const [membersTick, setMembersTick] = useState(0);
-  useRealtimeRefresh(["workspaces", "users"], () => setMembersTick((value) => value + 1));
+  useRealtimeRefresh(["workspaces", "users"], () =>
+    setMembersTick((value) => value + 1),
+  );
   useEffect(() => {
     let cancelled = false;
     void apiFetch(`/api/workspaces/${workspace.id}/members`)
@@ -1884,17 +1899,21 @@ function WorkspaceMembers({
       cancelled = true;
     };
   }, [workspace.id, membersTick]);
-  const add = async () => {
+  const add = async (payload: { userId?: string; email?: string }) => {
     const response = await apiFetch(`/api/workspaces/${workspace.id}/members`, {
       method: "POST",
-      body: JSON.stringify({ userId, role }),
+      body: JSON.stringify(payload),
     });
     if (!response.ok)
       throw new Error(
-        await responseError(response, "Không thể thêm thành viên"),
+        await responseError(response, "Không thể thêm đồng quản lý"),
       );
-    toast.success("Đã cập nhật thành viên workspace");
+    const body = (await response.json().catch(() => ({}))) as {
+      message?: string;
+    };
+    toast.success(body.message || "Đã thêm đồng quản lý");
     setUserId("");
+    setEmail("");
     await load();
     changed();
   };
@@ -1910,59 +1929,47 @@ function WorkspaceMembers({
     await load();
     changed();
   };
-  const transferOwnership = async () => {
-    if (!newOwner) return;
-    setTransferring(true);
-    try {
-      const response = await apiFetch(`/api/workspaces/${workspace.id}/owner`, {
-        method: "PATCH",
-        body: JSON.stringify({ newOwnerId: newOwner.user.id }),
-      });
-      if (!response.ok)
-        throw new Error(
-          await responseError(response, "Không thể chuyển chủ sở hữu"),
-        );
-      toast.success(`Đã chuyển quyền sở hữu cho ${newOwner.user.fullName}`);
-      setNewOwner(null);
-      await load();
-      changed();
-    } catch (reason) {
-      toast.error(
-        reason instanceof Error
-          ? reason.message
-          : "Không thể chuyển chủ sở hữu",
-      );
-    } finally {
-      setTransferring(false);
-    }
-  };
+  const reportError = (fallback: string) => (reason: unknown) =>
+    toast.error(reason instanceof Error ? reason.message : fallback);
+  const groups: Array<{ label: string; rows: WorkspaceMember[] }> = [
+    {
+      label: "Đồng quản lý",
+      rows: members.filter(
+        (m) => m.isActive && m.user.role === "FARM_MANAGER",
+      ),
+    },
+    {
+      label: "Nhân sự (Nông dân / Kỹ thuật viên)",
+      rows: members.filter(
+        (m) => m.isActive && m.user.role !== "FARM_MANAGER",
+      ),
+    },
+    { label: "Đã vô hiệu hoá", rows: members.filter((m) => !m.isActive) },
+  ];
   return (
     <div className="fixed inset-0 z-[220] flex items-center justify-center bg-slate-950/55 p-4">
       <section className="max-h-[85vh] w-full max-w-2xl overflow-y-auto rounded-3xl bg-white p-6 shadow-2xl">
         <div className="flex justify-between">
           <div>
-            <h3 className="text-xl font-black">Quản lý thành viên</h3>
+            <h3 className="text-xl font-black">Đồng quản lý &amp; thành viên</h3>
             <p className="text-sm text-slate-500">Tổ chức: {workspace.name}</p>
           </div>
           <button onClick={close}>
             <X />
           </button>
         </div>
-        <div className="mt-5 grid gap-2 rounded-2xl border border-purple-100 bg-purple-50 p-4 text-xs text-purple-900 sm:grid-cols-2">
-          <p>
-            <strong>Quản trị tổ chức:</strong> được thêm và vô hiệu hóa thành
-            viên.
-          </p>
-          <p>
-            <strong>Thành viên:</strong> chỉ truy cập farm khi được phân công.
-          </p>
-        </div>
+        <p className="mt-5 rounded-2xl border border-purple-100 bg-purple-50 p-4 text-xs leading-5 text-purple-900">
+          Mọi <strong>đồng quản lý</strong> ngang quyền nhau. Chỉ tài khoản Quản
+          lý trang trại mới làm đồng quản lý được; email chưa có tài khoản sẽ
+          nhận lời mời qua Gmail. Nông dân / Kỹ thuật viên vào tổ chức qua lời
+          mời trang trại.
+        </p>
         <div className="mt-4 space-y-2 rounded-2xl bg-slate-50 p-4">
-          {users.length > 5 && (
+          {managerUsers.length > 5 && (
             <input
               value={userQuery}
               onChange={(event) => setUserQuery(event.target.value)}
-              placeholder="Tìm nhanh tài khoản theo tên hoặc email..."
+              placeholder="Tìm nhanh Quản lý theo tên hoặc email..."
               className="w-full rounded-xl border bg-white px-3 py-2 text-xs"
             />
           )}
@@ -1972,32 +1979,18 @@ function WorkspaceMembers({
               onChange={(event) => setUserId(event.target.value)}
               className="min-w-0 flex-1 rounded-xl border bg-white p-2.5"
             >
-              <option value="">Chọn tài khoản cần thêm</option>
+              <option value="">Chọn tài khoản Quản lý trang trại</option>
               {filteredUsers.map((user) => (
                 <option key={user.id} value={user.id}>
-                  {user.fullName} · {user.email} ({roles[user.role]})
+                  {user.fullName} · {user.email}
                 </option>
               ))}
-            </select>
-            <select
-              value={role}
-              onChange={(event) =>
-                setRole(event.target.value as "ADMIN" | "MEMBER")
-              }
-              className="rounded-xl border bg-white p-2.5"
-            >
-              <option value="MEMBER">Thành viên</option>
-              <option value="ADMIN">Quản trị tổ chức</option>
             </select>
             <button
               disabled={!userId}
               onClick={() =>
-                void add().catch((reason: unknown) =>
-                  toast.error(
-                    reason instanceof Error
-                      ? reason.message
-                      : "Không thể thêm thành viên",
-                  ),
+                void add({ userId }).catch(
+                  reportError("Không thể thêm đồng quản lý"),
                 )
               }
               className="rounded-xl bg-purple-600 px-4 py-2.5 font-bold text-white disabled:opacity-50"
@@ -2005,84 +1998,65 @@ function WorkspaceMembers({
               Thêm
             </button>
           </div>
-        </div>
-        <div className="mt-4 divide-y">
-          {members.map((member) => (
-            <div
-              key={member.id}
-              className="flex items-center justify-between gap-3 py-3"
+          <div className="flex flex-col gap-2 sm:flex-row">
+            <input
+              type="email"
+              value={email}
+              onChange={(event) => setEmail(event.target.value)}
+              placeholder="Hoặc nhập Gmail (chưa có tài khoản sẽ được gửi lời mời)"
+              className="min-w-0 flex-1 rounded-xl border bg-white p-2.5 text-sm"
+            />
+            <button
+              disabled={!email.trim()}
+              onClick={() =>
+                void add({ email: email.trim() }).catch(
+                  reportError("Không thể thêm đồng quản lý"),
+                )
+              }
+              className="rounded-xl border border-purple-300 bg-white px-4 py-2.5 font-bold text-purple-700 disabled:opacity-50"
             >
-              <div>
-                <p className="text-sm font-black">{member.user.fullName}</p>
-                <p className="text-xs text-slate-500">
-                  {member.user.email} ·{" "}
-                  {member.role === "OWNER"
-                    ? "Chủ sở hữu"
-                    : member.role === "ADMIN"
-                      ? "Quản trị tổ chức"
-                      : "Thành viên"}
+              Thêm / Mời
+            </button>
+          </div>
+        </div>
+        {groups.map(
+          (group) =>
+            group.rows.length > 0 && (
+              <div key={group.label} className="mt-5">
+                <p className="text-xs font-black uppercase tracking-wider text-slate-400">
+                  {group.label} ({group.rows.length})
                 </p>
-              </div>
-              <div className="flex gap-2">
-                {member.role !== "OWNER" &&
-                  member.isActive &&
-                  member.user.isActive &&
-                  member.user.role === "FARM_MANAGER" && (
-                    <button
-                      onClick={() => setNewOwner(member)}
-                      className="rounded-lg bg-purple-50 px-3 py-1.5 text-xs font-bold text-purple-700"
+                <div className="mt-1 divide-y">
+                  {group.rows.map((member) => (
+                    <div
+                      key={member.id}
+                      className="flex items-center justify-between gap-3 py-3"
                     >
-                      Chuyển thành chủ
-                    </button>
-                  )}
-                <button
-                  disabled={member.role === "OWNER"}
-                  onClick={() =>
-                    void toggle(member).catch((reason: unknown) =>
-                      toast.error(
-                        reason instanceof Error
-                          ? reason.message
-                          : "Không thể cập nhật thành viên",
-                      ),
-                    )
-                  }
-                  className="rounded-lg border px-3 py-1.5 text-xs font-bold disabled:opacity-40"
-                >
-                  {member.isActive ? "Vô hiệu hóa" : "Kích hoạt"}
-                </button>
+                      <div>
+                        <p className="text-sm font-black">
+                          {member.user.fullName}
+                        </p>
+                        <p className="text-xs text-slate-500">
+                          {member.user.email} · {roles[member.user.role]}
+                        </p>
+                      </div>
+                      <button
+                        onClick={() =>
+                          void toggle(member).catch(
+                            reportError("Không thể cập nhật thành viên"),
+                          )
+                        }
+                        className="rounded-lg border px-3 py-1.5 text-xs font-bold"
+                      >
+                        {member.isActive ? "Vô hiệu hóa" : "Kích hoạt"}
+                      </button>
+                    </div>
+                  ))}
+                </div>
               </div>
-            </div>
-          ))}
-        </div>
+            ),
+        )}
       </section>
-      {newOwner && (
-        <div className="fixed inset-0 z-[230] flex items-center justify-center bg-slate-950/60 p-4">
-          <section className="w-full max-w-md rounded-3xl bg-white p-6 shadow-2xl">
-            <h3 className="text-lg font-black">Chuyển chủ sở hữu tổ chức?</h3>
-            <p className="mt-2 text-sm leading-6 text-slate-600">
-              <strong>{newOwner.user.fullName}</strong> sẽ trở thành Chủ tổ
-              chức. Chủ hiện tại được chuyển thành Quản trị tổ chức. Dữ liệu
-              trang trại không thay đổi.
-            </p>
-            <div className="mt-6 flex justify-end gap-3">
-              <button
-                disabled={transferring}
-                onClick={() => setNewOwner(null)}
-                className="rounded-xl border px-5 py-2.5 font-bold"
-              >
-                Hủy
-              </button>
-              <button
-                disabled={transferring}
-                onClick={() => void transferOwnership()}
-                className="rounded-xl bg-purple-600 px-5 py-2.5 font-black text-white disabled:opacity-50"
-              >
-                {transferring ? "Đang chuyển..." : "Xác nhận bàn giao"}
-              </button>
-            </div>
-          </section>
-        </div>
-      )}
     </div>
   );
 }
@@ -2167,9 +2141,7 @@ function SupportView({
   useEffect(() => {
     const token = localStorage.getItem("accessToken");
     if (!token) return;
-    const apiUrl = import.meta.env.VITE_API_URL || "http://localhost:3000";
-    const socket = io(apiUrl + "/notifications", {
-      auth: { token },
+    const socket = createNotificationSocket({
       transports: ["websocket", "polling"],
       reconnectionAttempts: 10,
     });

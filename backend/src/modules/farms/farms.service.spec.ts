@@ -71,7 +71,7 @@ describe('FarmsService list query', () => {
         ),
       };
       const emailService = {
-        sendFarmInvitationExistingUser: jest.fn().mockResolvedValue(undefined),
+        sendFarmInvitationExistingUser: jest.fn().mockResolvedValue(true),
       };
       const notificationsService = {
         createFarmJoinNotification: jest.fn().mockResolvedValue(undefined),
@@ -101,6 +101,7 @@ describe('FarmsService list query', () => {
       ).resolves.toMatchObject({
         status: 'assigned',
         addedToChatGroup: true,
+        emailSent: true,
         email: 'employee@example.com',
       });
 
@@ -127,6 +128,80 @@ describe('FarmsService list query', () => {
       );
     },
   );
+
+  describe('inviting a new email (no account yet)', () => {
+    const build = (emailSent: boolean) => {
+      const prisma = {
+        farm: {
+          findUnique: jest.fn().mockResolvedValue({
+            id: 'farm-id',
+            name: 'Farm A',
+            ownerId: 'manager-id',
+            workspaceId: 'workspace-id',
+            owner: {
+              id: 'manager-id',
+              fullName: 'Manager',
+              email: 'manager@example.com',
+            },
+          }),
+        },
+        user: { findFirst: jest.fn().mockResolvedValue(null) },
+      };
+      const emailService = {
+        sendFarmInvitationNewUser: jest.fn().mockResolvedValue(emailSent),
+      };
+      const service = new FarmsService(
+        prisma as any,
+        { assertCanManageFarm: jest.fn().mockResolvedValue(undefined) } as any,
+        { signAsync: jest.fn().mockResolvedValue('invite-token') } as any,
+        {
+          get: jest.fn((key: string) =>
+            key === 'FRONTEND_URL' ? 'https://pro.com' : 'secret',
+          ),
+        } as any,
+        emailService as any,
+        {} as any,
+        { ensureFarmChatGroup: jest.fn().mockResolvedValue(undefined) } as any,
+      );
+      return { service, emailService };
+    };
+
+    it('waits for the email and reports it as sent', async () => {
+      const { service, emailService } = build(true);
+      await expect(
+        service.inviteStaffByEmail(
+          'farm-id',
+          'New@Gmail.com',
+          'FARMER',
+          'manager-id',
+          'FARM_MANAGER',
+        ),
+      ).resolves.toMatchObject({
+        status: 'invited',
+        emailSent: true,
+        email: 'new@gmail.com',
+      });
+      expect(emailService.sendFarmInvitationNewUser).toHaveBeenCalledWith(
+        expect.objectContaining({
+          toEmail: 'new@gmail.com',
+          inviteLink: 'https://pro.com/register?inviteToken=invite-token',
+        }),
+      );
+    });
+
+    it('fails loudly when the invitation email cannot be sent', async () => {
+      const { service } = build(false);
+      await expect(
+        service.inviteStaffByEmail(
+          'farm-id',
+          'new@gmail.com',
+          'TECHNICIAN',
+          'manager-id',
+          'FARM_MANAGER',
+        ),
+      ).rejects.toThrow('Không gửi được email mời tới new@gmail.com');
+    });
+  });
 
   it('validates farm creation inputs and automatically initializes the farm chat group', async () => {
     const prisma = {
@@ -184,12 +259,51 @@ describe('FarmsService list query', () => {
       name: '  Trại Tôm Bạc Liêu  ',
       address: '  Bạc Liêu  ',
       area: 1500,
-    } as any);
+    });
 
     expect(created.id).toBe('new-farm-id');
     expect(chatGroupsService.ensureFarmChatGroup).toHaveBeenCalledWith(
       'new-farm-id',
     );
+  });
+
+  it('lets any active FARM_MANAGER member (not only the workspace owner) create a farm', async () => {
+    const prisma = {
+      workspaceMember: {
+        findFirst: jest.fn().mockResolvedValue({ workspaceId: 'workspace-id' }),
+      },
+      farm: {
+        findFirst: jest.fn().mockResolvedValue(null),
+        create: jest.fn().mockResolvedValue({
+          id: 'farm-2',
+          name: 'Trại Manager B',
+          ownerId: 'manager-b',
+          workspaceId: 'workspace-id',
+        }),
+      },
+    };
+    const service = new FarmsService(
+      prisma as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+    );
+
+    await service.create({
+      workspaceId: 'workspace-id',
+      ownerId: 'manager-b',
+      name: 'Trại Manager B',
+      address: 'Cà Mau',
+      area: 2000,
+    });
+
+    const where = prisma.workspaceMember.findFirst.mock.calls[0][0].where;
+    expect(where.userId).toBe('manager-b');
+    expect(where.role).toBeUndefined();
+    expect(where.user).toEqual({ role: 'FARM_MANAGER', isActive: true });
+    expect(prisma.farm.create.mock.calls[0][0].data.ownerId).toBe('manager-b');
   });
 
   it('rejects farm creation outside a workspace the manager administers', async () => {
@@ -252,9 +366,9 @@ describe('FarmsService list query', () => {
 
     expect(prisma.farm.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
+        // Manager thấy mọi trang trại trong workspace của mình (không lọc theo ownerId)
         where: {
           deletedAt: null,
-          ownerId: 'manager-id',
           workspace: {
             status: 'ACTIVE',
             members: { some: { userId: 'manager-id', isActive: true } },

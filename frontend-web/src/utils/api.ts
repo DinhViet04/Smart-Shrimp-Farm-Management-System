@@ -2,7 +2,7 @@ import { disconnectRealtime, markLocalMutation } from '../services/realtime';
 const apiUrl = import.meta.env.VITE_API_URL || 'http://localhost:3000';
 let refreshRequest: Promise<string | null> | null = null;
 
-const refreshAccessToken = () => {
+export const refreshAccessToken = () => {
   if (!refreshRequest) {
     const storedRefreshToken = localStorage.getItem('refreshToken');
     const headers: Record<string, string> = {

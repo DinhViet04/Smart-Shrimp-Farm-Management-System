@@ -74,7 +74,7 @@ describe('AuthService password reset', () => {
         create: jest.fn(),
         updateMany: jest.fn(),
       },
-      $transaction: jest.fn(async (callback) => callback(prisma)),
+      $transaction: jest.fn((callback) => Promise.resolve(callback(prisma))),
       user: { findFirst: jest.fn(), update: jest.fn() },
     };
 
@@ -172,7 +172,9 @@ describe('AuthService password reset', () => {
     const verifyIdToken = jest
       .spyOn(OAuth2Client.prototype, 'verifyIdToken')
       .mockRejectedValue(
-        new Error('Wrong recipient, payload audience != requiredAudience') as never,
+        new Error(
+          'Wrong recipient, payload audience != requiredAudience',
+        ) as never,
       );
 
     await expect(
@@ -186,7 +188,7 @@ describe('AuthService password reset', () => {
     expect(usersService.findByEmail).not.toHaveBeenCalled();
   });
 
-  it('accepts a verified Google ID token for the configured client', async () => {
+  const mockGoogleProfile = () =>
     jest.spyOn(OAuth2Client.prototype, 'verifyIdToken').mockResolvedValue({
       getPayload: () => ({
         sub: 'google-user-id',
@@ -195,8 +197,34 @@ describe('AuthService password reset', () => {
         email_verified: true,
       }),
     } as never);
+
+  it('Google: email mới → yêu cầu chọn vai trò, chưa tạo tài khoản', async () => {
+    mockGoogleProfile();
     usersService.findByEmail.mockResolvedValue(null);
-    usersService.create.mockResolvedValue({
+    jwtService.signAsync.mockResolvedValueOnce('signup-token');
+
+    const result = await service.loginWithGoogle('valid-token');
+
+    expect(result).toMatchObject({
+      requiresRoleSelection: true,
+      signupToken: 'signup-token',
+      profile: { email: 'google@example.com', fullName: 'Google User' },
+      allowedRoles: [Role.FARM_MANAGER, Role.TECHNICIAN, Role.FARMER],
+      invite: null,
+    });
+    expect(jwtService.signAsync).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'google_signup',
+        googleId: 'google-user-id',
+      }),
+      expect.objectContaining({ expiresIn: '15m' }),
+    );
+    expect(usersService.create).not.toHaveBeenCalled();
+  });
+
+  it('Google: email đã có tài khoản → đăng nhập luôn', async () => {
+    mockGoogleProfile();
+    usersService.findByEmail.mockResolvedValue({
       id: 'user-google',
       email: 'google@example.com',
       fullName: 'Google User',
@@ -217,13 +245,234 @@ describe('AuthService password reset', () => {
         user: { email: 'google@example.com' },
       },
     );
+    expect(usersService.create).not.toHaveBeenCalled();
+  });
 
+  it('Google: hoàn tất đăng ký với vai trò Quản lý trang trại', async () => {
+    jwtService.verifyAsync.mockResolvedValue({
+      type: 'google_signup',
+      googleId: 'google-user-id',
+      email: 'google@example.com',
+      name: 'Google User',
+    });
+    usersService.findByEmail.mockResolvedValue(null);
+    usersService.create.mockResolvedValue({
+      id: 'user-google',
+      email: 'google@example.com',
+      fullName: 'Google User',
+      role: Role.FARM_MANAGER,
+      isActive: true,
+      password: null,
+    });
+    jwtService.signAsync
+      .mockResolvedValueOnce('access-token')
+      .mockResolvedValueOnce('refresh-token');
+    prisma.refreshSession.create.mockResolvedValue({ id: 'refresh-session' });
+
+    await expect(
+      service.completeGoogleSignup('signup-token', Role.FARM_MANAGER),
+    ).resolves.toMatchObject({ accessToken: 'access-token' });
     expect(usersService.create).toHaveBeenCalledWith(
       expect.objectContaining({
         email: 'google@example.com',
         googleId: 'google-user-id',
+        role: Role.FARM_MANAGER,
       }),
     );
+  });
+
+  it('Google: tự chọn vai trò Nông dân khi không có lời mời', async () => {
+    jwtService.verifyAsync.mockResolvedValue({
+      type: 'google_signup',
+      googleId: 'google-user-id',
+      email: 'google@example.com',
+    });
+    usersService.findByEmail.mockResolvedValue(null);
+    usersService.create.mockResolvedValue({
+      id: 'user-google',
+      email: 'google@example.com',
+      fullName: 'google',
+      role: Role.FARMER,
+      isActive: true,
+      password: null,
+    });
+    jwtService.signAsync
+      .mockResolvedValueOnce('access-token')
+      .mockResolvedValueOnce('refresh-token');
+    prisma.refreshSession.create.mockResolvedValue({ id: 'refresh-session' });
+
+    await expect(
+      service.completeGoogleSignup('signup-token', Role.FARMER),
+    ).resolves.toMatchObject({ user: { role: Role.FARMER } });
+    expect(usersService.create).toHaveBeenCalledWith(
+      expect.objectContaining({ role: Role.FARMER }),
+    );
+  });
+
+  it('Google: có lời mời thì phải đúng vai trò được mời', async () => {
+    jwtService.verifyAsync
+      .mockResolvedValueOnce({
+        type: 'google_signup',
+        googleId: 'google-user-id',
+        email: 'google@example.com',
+      })
+      .mockResolvedValueOnce({
+        type: 'farm_invite',
+        email: 'google@example.com',
+        farmId: 'farm-1',
+        role: Role.TECHNICIAN,
+      });
+    usersService.findByEmail.mockResolvedValue(null);
+
+    await expect(
+      service.completeGoogleSignup('signup-token', Role.FARMER, 'invite-token'),
+    ).rejects.toThrow(BadRequestException);
+    expect(usersService.create).not.toHaveBeenCalled();
+  });
+
+  it('Google: từ chối token đăng ký không đúng loại', async () => {
+    jwtService.verifyAsync.mockResolvedValue({
+      type: 'farm_invite',
+      email: 'google@example.com',
+    });
+    await expect(
+      service.completeGoogleSignup('bad-token', Role.FARM_MANAGER),
+    ).rejects.toThrow(BadRequestException);
+  });
+
+  it('Google + lời mời đồng quản lý: tạo tài khoản Quản lý và vào tổ chức ngay', async () => {
+    mockGoogleProfile();
+    usersService.findByEmail.mockResolvedValue(null);
+    jwtService.verifyAsync.mockResolvedValue({
+      type: 'workspace_invite',
+      email: 'google@example.com',
+      workspaceId: 'ws-1',
+      role: Role.FARM_MANAGER,
+    });
+    usersService.create.mockResolvedValue({
+      id: 'new-manager',
+      email: 'google@example.com',
+      fullName: 'Google User',
+      role: Role.FARM_MANAGER,
+      isActive: true,
+      password: '',
+    });
+    prisma.workspace = {
+      findUnique: jest
+        .fn()
+        .mockResolvedValue({ id: 'ws-1', name: 'Trại Hưng', status: 'ACTIVE' }),
+    };
+    prisma.workspaceMember.findUnique = jest.fn().mockResolvedValue(null);
+    prisma.workspaceMember.create = jest.fn().mockResolvedValue({ id: 'm1' });
+    jwtService.signAsync
+      .mockResolvedValueOnce('access-token')
+      .mockResolvedValueOnce('refresh-token');
+    prisma.refreshSession.create.mockResolvedValue({ id: 'refresh-session' });
+
+    const result = await service.loginWithGoogle('valid-token', 'invite-token');
+
+    expect(result).toMatchObject({
+      accessToken: 'access-token',
+      joinedFarm: { id: 'ws-1', name: 'Trại Hưng', kind: 'workspace' },
+    });
+    expect(result).not.toHaveProperty('requiresRoleSelection');
+    expect(usersService.create).toHaveBeenCalledWith(
+      expect.objectContaining({ role: Role.FARM_MANAGER }),
+    );
+    expect(prisma.workspaceMember.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        workspaceId: 'ws-1',
+        userId: 'new-manager',
+        isActive: true,
+      }),
+    });
+  });
+
+  it('Google + lời mời Kỹ thuật viên vào tổ chức: tạo đúng vai trò, không cần chọn', async () => {
+    mockGoogleProfile();
+    usersService.findByEmail.mockResolvedValue(null);
+    jwtService.verifyAsync.mockResolvedValue({
+      type: 'workspace_invite',
+      email: 'google@example.com',
+      workspaceId: 'ws-1',
+      role: Role.TECHNICIAN,
+    });
+    usersService.create.mockResolvedValue({
+      id: 'new-tech',
+      email: 'google@example.com',
+      fullName: 'Google User',
+      role: Role.TECHNICIAN,
+      isActive: true,
+      password: '',
+    });
+    prisma.workspace = {
+      findUnique: jest
+        .fn()
+        .mockResolvedValue({ id: 'ws-1', name: 'Trại Hưng', status: 'ACTIVE' }),
+    };
+    prisma.workspaceMember.findUnique = jest.fn().mockResolvedValue(null);
+    prisma.workspaceMember.create = jest.fn().mockResolvedValue({ id: 'm1' });
+    jwtService.signAsync
+      .mockResolvedValueOnce('access-token')
+      .mockResolvedValueOnce('refresh-token');
+    prisma.refreshSession.create.mockResolvedValue({ id: 'refresh-session' });
+
+    const result = await service.loginWithGoogle('valid-token', 'invite-token');
+
+    expect(result).toMatchObject({ accessToken: 'access-token' });
+    expect(usersService.create).toHaveBeenCalledWith(
+      expect.objectContaining({ role: Role.TECHNICIAN }),
+    );
+    expect(prisma.workspaceMember.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ userId: 'new-tech', role: 'MEMBER' }),
+    });
+  });
+
+  it.each([Role.FARMER, Role.TECHNICIAN])(
+    'lời mời đồng quản lý bị từ chối với tài khoản %s',
+    async (role) => {
+      jwtService.verifyAsync.mockResolvedValue({
+        type: 'workspace_invite',
+        email: 'staff@example.com',
+        workspaceId: 'ws-1',
+        role: Role.FARM_MANAGER,
+      });
+      usersService.findById.mockResolvedValue({
+        id: 'staff-1',
+        email: 'staff@example.com',
+        fullName: 'Staff',
+        role,
+        isActive: true,
+      });
+      prisma.workspaceMember.create = jest.fn();
+
+      await expect(
+        service.acceptInviteToken('invite-token', 'staff-1'),
+      ).rejects.toThrow('không thể trở thành đồng quản lý');
+      expect(prisma.workspaceMember.create).not.toHaveBeenCalled();
+    },
+  );
+
+  it('không hạ quyền Quản lý trang trại khi họ bấm lời mời làm nhân viên', async () => {
+    jwtService.verifyAsync.mockResolvedValue({
+      email: 'manager@example.com',
+      farmId: 'farm-1',
+      role: Role.FARMER,
+      type: 'farm_invite',
+    });
+    usersService.findById.mockResolvedValue({
+      id: 'manager-1',
+      email: 'manager@example.com',
+      fullName: 'Manager',
+      role: Role.FARM_MANAGER,
+      isActive: true,
+    });
+
+    await expect(
+      service.acceptInviteToken('invite-token', 'manager-1'),
+    ).rejects.toThrow(BadRequestException);
+    expect(prisma.user.update).not.toHaveBeenCalled();
+    expect(prisma.farmStaff.upsert).not.toHaveBeenCalled();
   });
 
   it('only lets the authenticated account with the invited email join the farm', async () => {
@@ -286,6 +535,97 @@ describe('AuthService password reset', () => {
       }),
     );
     expect(prisma.workspaceMember.upsert).toHaveBeenCalled();
+  });
+
+  it('đăng nhập tài khoản đang chờ xoá → 403 kèm restoreToken', async () => {
+    usersService.findByEmail.mockResolvedValue({
+      id: 'user-1',
+      email: 'demo@example.com',
+      role: Role.FARMER,
+      isActive: true,
+      password: await bcrypt.hash('Pass1234!', 4),
+      deletionScheduledAt: new Date('2026-12-30T00:00:00Z'),
+      deletedAt: null,
+    });
+    jwtService.signAsync.mockResolvedValueOnce('restore-token');
+
+    await expect(
+      service.login({
+        email: 'demo@example.com',
+        password: 'Pass1234!',
+      } as any),
+    ).rejects.toMatchObject({
+      response: expect.objectContaining({
+        code: 'ACCOUNT_PENDING_DELETION',
+        restoreToken: 'restore-token',
+      }),
+    });
+    expect(jwtService.signAsync).toHaveBeenCalledWith(
+      { sub: 'user-1', type: 'account_restore' },
+      expect.objectContaining({ expiresIn: '15m' }),
+    );
+  });
+
+  it('sai mật khẩu thì không tiết lộ tài khoản đang chờ xoá', async () => {
+    usersService.findByEmail.mockResolvedValue({
+      id: 'user-1',
+      email: 'demo@example.com',
+      isActive: true,
+      password: await bcrypt.hash('Pass1234!', 4),
+      deletionScheduledAt: new Date(),
+    });
+    await expect(
+      service.login({
+        email: 'demo@example.com',
+        password: 'Wrong999!',
+      } as any),
+    ).rejects.toThrow(UnauthorizedException);
+  });
+
+  it('khôi phục tài khoản: xoá lịch hẹn và đăng nhập', async () => {
+    jwtService.verifyAsync.mockResolvedValue({
+      sub: 'user-1',
+      type: 'account_restore',
+    });
+    usersService.findById.mockResolvedValue({
+      id: 'user-1',
+      email: 'demo@example.com',
+      role: Role.FARMER,
+      isActive: true,
+      deletionScheduledAt: new Date(),
+      deletedAt: null,
+    });
+    jwtService.signAsync
+      .mockResolvedValueOnce('access-token')
+      .mockResolvedValueOnce('refresh-token');
+    prisma.refreshSession.create.mockResolvedValue({ id: 's1' });
+
+    await expect(
+      service.restoreAccount('restore-token'),
+    ).resolves.toMatchObject({
+      accessToken: 'access-token',
+      restored: true,
+    });
+    expect(prisma.user.update).toHaveBeenCalledWith({
+      where: { id: 'user-1' },
+      data: { deletionRequestedAt: null, deletionScheduledAt: null },
+    });
+  });
+
+  it('không khôi phục được tài khoản đã xoá vĩnh viễn', async () => {
+    jwtService.verifyAsync.mockResolvedValue({
+      sub: 'user-1',
+      type: 'account_restore',
+    });
+    usersService.findById.mockResolvedValue({
+      id: 'user-1',
+      isActive: false,
+      deletedAt: new Date(),
+    });
+    await expect(service.restoreAccount('restore-token')).rejects.toThrow(
+      BadRequestException,
+    );
+    expect(prisma.user.update).not.toHaveBeenCalled();
   });
 
   it('rotates and revokes the previous refresh session', async () => {
@@ -363,4 +703,3 @@ describe('AuthService password reset', () => {
     });
   });
 });
-

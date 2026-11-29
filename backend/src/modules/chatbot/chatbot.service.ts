@@ -830,7 +830,7 @@ NGUYÊN TẮC XỬ LÝ NGUỒN TRI THỨC (BẮT BUỘC TUÂN THỦ):
 
   /**
    * Vòng lặp tool-calling: AI quyết định gọi công cụ tra cứu dữ liệu lịch sử.
-   * Trả về null nếu câu hỏi là kiến thức chung (để luồng RAG 5T hiện có xử lý).
+   * Trả về null nếu câu hỏi là kiến thức chung (để luồng RAG hiện có xử lý).
    */
   private async answerWithDataTools(
     question: string,

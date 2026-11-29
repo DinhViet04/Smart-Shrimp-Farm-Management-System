@@ -27,7 +27,7 @@ export class RoleContextService {
   /**
    * Truy vấn toàn bộ dữ liệu lịch sử và hiện tại của hệ thống được cô lập đúng theo Role & Quyền hạn người dùng.
    * - ADMIN: Toàn hệ thống.
-   * - FARM_MANAGER: Chỉ các trang trại do chính Manager sở hữu (ownerId = user.userId).
+   * - FARM_MANAGER: Mọi trang trại thuộc workspace mà Manager là thành viên (các Manager cùng workspace quản lý chung).
    * - TECHNICIAN & FARMER: Chỉ các trang trại / ao nuôi mà user được kích hoạt phân công (farm_staffs.isActive = true).
    */
   async buildUserScopedContext(currentUser: AuthUser, question?: string): Promise<UserScopedDataContext> {
@@ -335,7 +335,7 @@ export class RoleContextService {
         });
       }
 
-      // 6. Sức khỏe tôm & Mẫu kích cỡ 5T
+      // 6. Sức khỏe tôm & Mẫu kích cỡ
       contextStr += `\n6. THEO DÕI SỨC KHỎE TÔM & TĂNG TRƯỞNG SIZE (DOC, Gram):\n`;
       if (recentSizeSamples.length > 0) {
         contextStr += `   * Mẫu kích cỡ tôm gần nhất:\n`;

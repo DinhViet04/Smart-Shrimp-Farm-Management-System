@@ -134,6 +134,50 @@ describe('CropsService harvest summary', () => {
     ).rejects.toBeInstanceOf(BadRequestException);
   });
 
+  it('auto-calculates labor cost at 7% of net profit when profitable and 45M when at a loss', async () => {
+    const { service, prisma } = createHarvestService();
+
+    await service.harvest(user, 'crop-id', {
+      actualHarvestKg: 2_000,
+      actualHarvestSize: 40,
+      actualHarvestPricePerKg: 410_000,
+      harvestSeedCost: 17_500_000,
+      harvestElectricityCost: 6_000_000,
+      harvestOtherCost: 4_000_000,
+      actualHarvestDate: '2026-06-01T00:00:00.000Z',
+    });
+
+    expect(prisma.crop.update).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          actualHarvestRevenue: 820_000_000,
+          harvestLaborCost: 52_500_000,
+          actualHarvestCost: 80_000_000,
+          actualHarvestProfit: 740_000_000,
+        }),
+      }),
+    );
+
+    await service.harvest(user, 'crop-id', {
+      actualHarvestKg: 1_000,
+      actualHarvestSize: 80,
+      actualHarvestPricePerKg: 50_000,
+      harvestFeedCost: 60_000_000,
+      actualHarvestDate: '2026-06-01T00:00:00.000Z',
+    });
+
+    expect(prisma.crop.update).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          actualHarvestRevenue: 50_000_000,
+          harvestLaborCost: 45_000_000,
+          actualHarvestCost: 105_000_000,
+          actualHarvestProfit: -55_000_000,
+        }),
+      }),
+    );
+  });
+
   it('aggregates manager revenue, cost, profit and recent harvests by year', async () => {
     const harvested = [
       {

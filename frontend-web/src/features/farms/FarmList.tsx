@@ -1,7 +1,7 @@
 import { useState, useEffect, useEffectEvent } from 'react';
 import { Plus, Search, Edit2, Trash2, MapPin, Maximize, AlertCircle, Building2, CheckCircle2, Eye, Waves, User, ArrowRight, UserCog, X } from 'lucide-react';
 import { farmService } from '../../services/farm.service';
-import FarmFormModal from './FarmFormModal';
+import FarmFormPage from './FarmFormPage';
 import FarmDetailPanel from './FarmDetailPanel';
 import LoadingMotion from '../../components/LoadingMotion';
 import { useRealtimeRefresh } from '../../hooks/useRealtimeRefresh';
@@ -24,8 +24,8 @@ export default function FarmList({ onNavigateToPonds }: FarmListProps = {}) {
   const [search, setSearch] = useState('');
   const [workspaceRevision, setWorkspaceRevision] = useState(0);
   
-  // Modal State
-  const [isModalOpen, setIsModalOpen] = useState(false);
+  // Form Page State
+  const [isFormOpen, setIsFormOpen] = useState(false);
   const [editingFarm, setEditingFarm] = useState<any>(null);
   
   // Delete Modal State
@@ -110,7 +110,7 @@ export default function FarmList({ onNavigateToPonds }: FarmListProps = {}) {
 
   const handleOpenForm = (farm?: any) => {
     setEditingFarm(farm || null);
-    setIsModalOpen(true);
+    setIsFormOpen(true);
   };
 
   const handleViewFarm = (farm: any) => {
@@ -134,6 +134,34 @@ export default function FarmList({ onNavigateToPonds }: FarmListProps = {}) {
     catch (error: unknown) { showToast(error instanceof Error ? error.message : 'Không thể chuyển quyền quản lý', 'error'); }
     finally { setIsTransferring(false); }
   };
+
+  if (isFormOpen) {
+    return (
+      <div className="max-w-7xl mx-auto relative">
+        {toast && (
+          <div className={`fixed top-6 right-6 z-[100] px-5 py-4 rounded-2xl shadow-xl border flex items-center gap-3.5 animate-in slide-in-from-right-8 fade-in duration-300 ${
+            toast.type === 'success' ? 'bg-emerald-50/95 border-emerald-200 text-emerald-800' : 'bg-red-50/95 border-red-200 text-red-700'
+          }`}>
+            {toast.type === 'success' ? <CheckCircle2 className="w-5 h-5 text-emerald-600 flex-shrink-0" /> : <AlertCircle className="w-5 h-5 flex-shrink-0" />}
+            <div className="flex items-center gap-3">
+              <p className="text-sm font-semibold">{toast.message}</p>
+            </div>
+          </div>
+        )}
+        <FarmFormPage
+          initialData={editingFarm}
+          onBack={() => {
+            setIsFormOpen(false);
+            setEditingFarm(null);
+          }}
+          onSuccess={(msg, newFarmId, type = 'success') => {
+            showToast(msg, type, newFarmId);
+            fetchFarms();
+          }}
+        />
+      </div>
+    );
+  }
 
   if (isLoading && farms.length === 0) {
     return (
@@ -368,17 +396,6 @@ export default function FarmList({ onNavigateToPonds }: FarmListProps = {}) {
           ))}
         </div>
       )}
-
-      {/* Farm Form Modal */}
-      <FarmFormModal
-        isOpen={isModalOpen}
-        initialData={editingFarm}
-        onClose={() => setIsModalOpen(false)}
-        onSuccess={(msg, newFarmId, type = 'success') => {
-          showToast(msg, type, newFarmId);
-          fetchFarms();
-        }}
-      />
 
       {/* Farm Detail Panel */}
       <FarmDetailPanel

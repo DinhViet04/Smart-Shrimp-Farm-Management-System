@@ -5,6 +5,7 @@ import {
 } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { CreatePondDto } from './dto/create-pond.dto.js';
+import { CreateBulkPondsDto } from './dto/create-bulk-ponds.dto.js';
 import {
   AuthUser,
   FarmAccessService,
@@ -64,6 +65,60 @@ export class PondsService {
     }
 
     return pond;
+  }
+
+  async createBulk(user: AuthUser, dto: CreateBulkPondsDto) {
+    await this.farmAccess.assertCanManageFarm(user, dto.farmId);
+
+    const farm = await this.prisma.farm.findUnique({
+      where: { id: dto.farmId },
+    });
+
+    if (!farm) {
+      throw new NotFoundException('Khong tim thay trang trai');
+    }
+
+    const totalPondsArea = await this.prisma.pond.aggregate({
+      where: { farmId: dto.farmId },
+      _sum: { areaSize: true },
+    });
+    const currentTotalArea = totalPondsArea._sum.areaSize || 0;
+    const addedArea = dto.ponds.reduce((sum, item) => sum + item.areaSize, 0);
+
+    if (currentTotalArea + addedArea > farm.area) {
+      throw new BadRequestException(
+        `Tong dien tich cac ao (${currentTotalArea + addedArea}) khong duoc vuot qua dien tich trang trai (${farm.area})`,
+      );
+    }
+
+    const createdPonds = await this.prisma.$transaction(
+      dto.ponds.map((item) =>
+        this.prisma.pond.create({
+          data: {
+            name: item.name.trim(),
+            areaSize: item.areaSize,
+            depth: item.depth,
+            farmId: dto.farmId,
+          },
+        }),
+      ),
+    );
+
+    if (user.role === 'FARM_MANAGER') {
+      await Promise.all(
+        createdPonds.map((pond) =>
+          this.notificationsService.createPondCreatedNotification(
+            user.userId,
+            pond.id,
+            pond.name,
+            farm.id,
+            farm.name,
+          ),
+        ),
+      );
+    }
+
+    return createdPonds;
   }
 
   async findAll(user: AuthUser) {

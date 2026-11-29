@@ -23,6 +23,7 @@ import {
   Filter
 } from 'lucide-react';
 import PondDetailPanel from './PondDetailPanel';
+import PondFormPage from './PondFormPage';
 import LoadingMotion from './LoadingMotion';
 import { type Crop } from '../services/crop.service';
 import { pondService } from '../services/pond.service';
@@ -47,17 +48,12 @@ export default function PondManagement({
   const [farms, setFarms] = useState<any[]>([]);
   const [crops, setCrops] = useState<Crop[]>([]);
   const [loading, setLoading] = useState(true);
-  const [showModal, setShowModal] = useState(false);
-  const [editingPond, setEditingPond] = useState<string | null>(null);
+  const [showFormPage, setShowFormPage] = useState(false);
+  const [editingPond, setEditingPond] = useState<any | null>(null);
+  const [formInitialFarmId, setFormInitialFarmId] = useState<string | undefined>(undefined);
   const [viewingPond, setViewingPond] = useState<any | null>(null);
   const [pondToDelete, setPondToDelete] = useState<{ id: string; name: string; farmName?: string } | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
-  const [formData, setFormData] = useState({
-    name: '',
-    areaSize: '',
-    depth: '',
-    farmId: '',
-  });
   const [search, setSearch] = useState('');
   const [filterFarmId, setFilterFarmId] = useState<string>(initialFarmId || 'ALL');
   const [filterStatus, setFilterStatus] = useState<'ALL' | 'ACTIVE' | 'EMPTY'>('ALL');
@@ -113,11 +109,6 @@ export default function PondManagement({
       setFarms(overview.farms);
       setPonds(overview.ponds);
       setCrops(overview.crops);
-      if (overview.farms.length > 0) {
-        setFormData((prev) =>
-          prev.farmId ? prev : { ...prev, farmId: overview.farms[0].id },
-        );
-      }
     } catch (error) {
       console.error('Lỗi khi tải dữ liệu:', error);
     } finally {
@@ -179,25 +170,14 @@ export default function PondManagement({
 
   const openAddModal = (defaultFarmId?: string) => {
     setEditingPond(null);
-    const chosenFarmId = defaultFarmId || (farms.length > 0 ? farms[0].id : '');
-    setFormData({ 
-      name: '', 
-      areaSize: '', 
-      depth: '', 
-      farmId: chosenFarmId 
-    });
-    setShowModal(true);
+    setFormInitialFarmId(defaultFarmId || (farms.length > 0 ? farms[0].id : undefined));
+    setShowFormPage(true);
   };
 
   const openEditModal = (pond: any) => {
-    setEditingPond(pond.id);
-    setFormData({
-      name: pond.name,
-      areaSize: pond.areaSize.toString(),
-      depth: pond.depth.toString(),
-      farmId: pond.farmId,
-    });
-    setShowModal(true);
+    setEditingPond(pond);
+    setFormInitialFarmId(pond.farmId);
+    setShowFormPage(true);
   };
 
   const handleDelete = (e: React.MouseEvent, pond: any) => {
@@ -222,35 +202,6 @@ export default function PondManagement({
       showToast(getErrorMessage(error) || 'Lỗi khi xóa ao nuôi', 'error');
     } finally {
       setIsDeleting(false);
-    }
-  };
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    try {
-      const data = {
-        name: formData.name,
-        areaSize: Number(formData.areaSize),
-        depth: Number(formData.depth),
-        farmId: formData.farmId,
-      };
-
-      if (editingPond) {
-        await pondService.update(editingPond, data);
-        showToast('Cập nhật ao nuôi thành công!', 'success');
-      } else {
-        const created = await pondService.create(data);
-        showToast(
-          'Thêm ao nuôi mới thành công!', 
-          'success', 
-          created ? { farmId: data.farmId, pondId: created.id, pondName: data.name } : undefined
-        );
-      }
-      
-      setShowModal(false);
-      fetchData(); // Reload list
-    } catch (error) {
-      showToast(getErrorMessage(error) || 'Không thể lưu ao', 'error');
     }
   };
 
@@ -316,6 +267,29 @@ export default function PondManagement({
       // (sort ổn định → giữ nguyên thứ tự gốc trong từng nhóm)
       .sort((a, b) => Number(b.ponds.length > 0) - Number(a.ponds.length > 0));
   }, [farms, ponds, search, filterFarmId, filterStatus, cropByPond]);
+
+  if (showFormPage) {
+    return (
+      <div className="relative z-10 max-w-7xl mx-auto">
+        <PondFormPage
+          farms={farms}
+          ponds={ponds}
+          editingPond={editingPond}
+          initialFarmId={formInitialFarmId}
+          onBack={() => {
+            setShowFormPage(false);
+            setEditingPond(null);
+          }}
+          onSuccess={(message, createdPond) => {
+            setShowFormPage(false);
+            setEditingPond(null);
+            showToast(message, 'success', createdPond);
+            fetchData();
+          }}
+        />
+      </div>
+    );
+  }
 
   if (loading && farms.length === 0) {
     return (
@@ -1018,98 +992,6 @@ export default function PondManagement({
             </div>
           );
         })}
-        </div>
-      )}
-
-      {/* Modal Thêm Ao */}
-      {showModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm">
-          <div className="bg-white rounded-3xl w-full max-w-md shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-200">
-            <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
-              <h3 className="text-lg font-bold text-slate-800">{editingPond ? 'Cập nhật Ao Nuôi' : 'Thêm Ao Nuôi Mới'}</h3>
-              <button onClick={() => setShowModal(false)} className="text-slate-400 hover:text-slate-600">
-                <svg className="w-6 h-6" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" /></svg>
-              </button>
-            </div>
-            
-            <form onSubmit={handleSubmit} className="p-6 space-y-4">
-              <div>
-                <label className="block text-sm font-bold text-slate-700 mb-1.5">Chọn Trang trại <span className="text-red-500">*</span></label>
-                <select 
-                  required
-                  value={formData.farmId}
-                  onChange={e => setFormData({...formData, farmId: e.target.value})}
-                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm outline-none focus:bg-white focus:border-blue-500 focus:ring-2 focus:ring-blue-100 transition-all font-medium"
-                >
-                  <option value="" disabled>-- Chọn trang trại --</option>
-                  {farms.map(f => (
-                    <option key={f.id} value={f.id}>{f.name}</option>
-                  ))}
-                </select>
-                {farms.length === 0 && (
-                  <p className="text-xs text-amber-600 mt-1 font-medium">Bạn chưa có trang trại nào, vui lòng tạo trang trại trước.</p>
-                )}
-              </div>
-
-              <div>
-                <label className="block text-sm font-bold text-slate-700 mb-1.5">Tên ao <span className="text-red-500">*</span></label>
-                <input 
-                  type="text" 
-                  required
-                  placeholder="VD: Ao số 1"
-                  value={formData.name}
-                  onChange={e => setFormData({...formData, name: e.target.value})}
-                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm outline-none focus:bg-white focus:border-blue-500 focus:ring-2 focus:ring-blue-100 transition-all font-medium"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-sm font-bold text-slate-700 mb-1.5">Diện tích (m²) <span className="text-red-500">*</span></label>
-                  <input 
-                    type="number" 
-                    step="0.01"
-                    min="1"
-                    required
-                    placeholder="VD: 1500"
-                    value={formData.areaSize}
-                    onChange={e => setFormData({...formData, areaSize: e.target.value})}
-                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm outline-none focus:bg-white focus:border-blue-500 focus:ring-2 focus:ring-blue-100 transition-all font-medium"
-                  />
-                </div>
-                <div>
-                  <label className="block text-sm font-bold text-slate-700 mb-1.5">Độ sâu (m) <span className="text-red-500">*</span></label>
-                  <input 
-                    type="number" 
-                    step="0.1"
-                    min="0.1"
-                    required
-                    placeholder="VD: 1.5"
-                    value={formData.depth}
-                    onChange={e => setFormData({...formData, depth: e.target.value})}
-                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm outline-none focus:bg-white focus:border-blue-500 focus:ring-2 focus:ring-blue-100 transition-all font-medium"
-                  />
-                </div>
-              </div>
-
-              <div className="pt-4 flex gap-3">
-                <button 
-                  type="button" 
-                  onClick={() => setShowModal(false)}
-                  className="flex-1 px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-bold transition-colors"
-                >
-                  Hủy
-                </button>
-                <button 
-                  type="submit" 
-                  disabled={!formData.farmId}
-                  className="flex-1 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 disabled:bg-blue-300 disabled:cursor-not-allowed text-white rounded-xl font-bold shadow-sm transition-colors"
-                >
-                  {editingPond ? 'Lưu Thay Đổi' : 'Lưu Ao Nuôi'}
-                </button>
-              </div>
-            </form>
-          </div>
         </div>
       )}
 

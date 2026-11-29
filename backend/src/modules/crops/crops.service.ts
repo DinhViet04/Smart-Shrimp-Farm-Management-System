@@ -1498,24 +1498,31 @@ export class CropsService {
       );
     }
 
+    const actualHarvestRevenue = Math.round(
+      dto.actualHarvestKg * dto.actualHarvestPricePerKg,
+    );
     const feedCost = dto.harvestFeedCost || 0;
     const medicineCost = dto.harvestMedicineCost || 0;
     const chemicalCost = dto.harvestChemicalCost || 0;
     const seedCost = dto.harvestSeedCost !== undefined && dto.harvestSeedCost !== null ? dto.harvestSeedCost : (crop.seedCost || 0);
     const electricityCost = dto.harvestElectricityCost || 0;
-    const laborCost = dto.harvestLaborCost || 0;
     const otherCost = dto.harvestOtherCost || 0;
-    const actualHarvestCost = Math.round(
+    const baseCoreCost =
       feedCost +
-        medicineCost +
-        chemicalCost +
-        seedCost +
-        electricityCost +
-        laborCost +
-        otherCost,
-    );
-    const actualHarvestRevenue = Math.round(
-      dto.actualHarvestKg * dto.actualHarvestPricePerKg,
+      medicineCost +
+      chemicalCost +
+      seedCost;
+    const profitBeforeExtraAndLabor = actualHarvestRevenue - baseCoreCost;
+    const defaultLaborCost =
+      profitBeforeExtraAndLabor > 0
+        ? profitBeforeExtraAndLabor - Math.round(profitBeforeExtraAndLabor / 1.07)
+        : 45_000_000;
+    const laborCost =
+      dto.harvestLaborCost !== undefined && dto.harvestLaborCost !== null
+        ? dto.harvestLaborCost
+        : defaultLaborCost;
+    const actualHarvestCost = Math.round(
+      baseCoreCost + laborCost + electricityCost + otherCost,
     );
     const actualHarvestProfit = actualHarvestRevenue - actualHarvestCost;
     const actualHarvestFcr = dto.harvestFeedKg

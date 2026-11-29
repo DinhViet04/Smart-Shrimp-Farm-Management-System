@@ -24,6 +24,8 @@ import {
   ArrowLeft,
   AlertCircle,
   Loader2,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import {
@@ -46,6 +48,9 @@ interface HarvestCropModalProps {
   onSuccess: (message: string) => void;
   asPage?: boolean;
 }
+
+const DEFAULT_LOSS_LABOR_COST = 45_000_000;
+const PROFITABLE_LABOR_RATE = 0.07;
 
 const formatVND = (num: number | null | undefined): string => {
   if (num === null || num === undefined || isNaN(num)) return '0';
@@ -83,8 +88,8 @@ export default function HarvestCropModal({
   const [harvestNote, setHarvestNote] = useState<string>('');
   const [seedCost, setSeedCost] = useState<string>('');
   const [electricityCost, setElectricityCost] = useState<string>('');
-  const [laborCost, setLaborCost] = useState<string>('');
   const [otherCost, setOtherCost] = useState<string>('');
+  const [showExtraOperatingCosts, setShowExtraOperatingCosts] = useState(false);
 
   // Material usage lists (editable)
   const [feedItems, setFeedItems] = useState<MaterialUsageItem[]>([]);
@@ -124,8 +129,8 @@ export default function HarvestCropModal({
     const initialSeed = crop.harvestSeedCost ?? (calculatedSeedCost || '');
     setSeedCost(initialSeed ? initialSeed.toString() : '');
     setElectricityCost(crop.harvestElectricityCost ? crop.harvestElectricityCost.toString() : '');
-    setLaborCost(crop.harvestLaborCost ? crop.harvestLaborCost.toString() : '');
     setOtherCost(crop.harvestOtherCost ? crop.harvestOtherCost.toString() : '');
+    setShowExtraOperatingCosts(Boolean(crop.harvestElectricityCost || crop.harvestOtherCost));
     setHarvestDate(
       crop.actualHarvestDate
         ? new Date(crop.actualHarvestDate).toISOString().slice(0, 10)
@@ -288,8 +293,8 @@ export default function HarvestCropModal({
   const numPrice = parseFloat(pricePerKg) || 0;
   const numSeedCost = parseFloat(seedCost) || 0;
   const numElectricityCost = parseFloat(electricityCost) || 0;
-  const numLaborCost = parseFloat(laborCost) || 0;
   const numOtherCost = parseFloat(otherCost) || 0;
+  const hasRevenueInputs = numKg > 0 && numPrice > 0;
 
   // 1. Tấn quy đổi
   const tons = useMemo(() => {
@@ -343,19 +348,65 @@ export default function HarvestCropModal({
     return feedCostTotal + medicineCostTotal + chemicalCostTotal;
   }, [feedCostTotal, medicineCostTotal, chemicalCostTotal]);
 
-  const totalOperatingCost = useMemo(() => {
-    return totalMaterialCost + numSeedCost + numElectricityCost + numLaborCost + numOtherCost;
-  }, [totalMaterialCost, numSeedCost, numElectricityCost, numLaborCost, numOtherCost]);
+  const coreCostBeforeExtraAndLabor = useMemo(() => {
+    return totalMaterialCost + numSeedCost;
+  }, [totalMaterialCost, numSeedCost]);
+
+  const extraOptionalCost = useMemo(() => {
+    return numElectricityCost + numOtherCost;
+  }, [numElectricityCost, numOtherCost]);
 
   // 8. Doanh thu = kg * giá 1kg
   const totalRevenue = useMemo(() => {
     return Math.round(numKg * numPrice);
   }, [numKg, numPrice]);
 
-  // 9. Lợi nhuận = Doanh thu - Tổng chi phí
-  const netProfit = useMemo(() => {
-    return totalRevenue - totalOperatingCost;
-  }, [totalRevenue, totalOperatingCost]);
+  const profitBeforeExtraAndLabor = useMemo(() => {
+    return totalRevenue - coreCostBeforeExtraAndLabor;
+  }, [totalRevenue, coreCostBeforeExtraAndLabor]);
+
+  // 9. Chi phí nhân công tự động:
+  // - Tính dựa trên doanh thu trừ vật tư kho & con giống (không bị ảnh hưởng bởi điện nước / chi phí khác)
+  // - Có lãi: 7% trên Lợi nhuận ròng (LN_ròng_cơ_bản = LN_trước_NC / 1.07; Nhân công = LN_trước_NC - LN_ròng_cơ_bản)
+  // - Lỗ: mặc định 45.000.000 VNĐ
+  // - Điện nước & Chi phí khác nhập tùy chọn sẽ trừ thẳng vào Lợi nhuận ròng cuối cùng
+  const laborSummary = useMemo(() => {
+    if (!hasRevenueInputs) {
+      return {
+        laborCost: 0,
+        status: 'pending' as const,
+        netProfitBeforeExtra: 0,
+        netProfit: 0,
+      };
+    }
+
+    if (profitBeforeExtraAndLabor > 0) {
+      const baseNetProfit = Math.round(profitBeforeExtraAndLabor / (1 + PROFITABLE_LABOR_RATE));
+      const calculatedLaborCost = profitBeforeExtraAndLabor - baseNetProfit;
+      return {
+        laborCost: calculatedLaborCost,
+        status: 'profit' as const,
+        netProfitBeforeExtra: baseNetProfit,
+        netProfit: baseNetProfit - extraOptionalCost,
+      };
+    }
+
+    const baseLossProfit = profitBeforeExtraAndLabor - DEFAULT_LOSS_LABOR_COST;
+    return {
+      laborCost: DEFAULT_LOSS_LABOR_COST,
+      status: 'loss' as const,
+      netProfitBeforeExtra: baseLossProfit,
+      netProfit: baseLossProfit - extraOptionalCost,
+    };
+  }, [hasRevenueInputs, profitBeforeExtraAndLabor, extraOptionalCost]);
+
+  const numLaborCost = laborSummary.laborCost;
+
+  const totalOperatingCost = useMemo(() => {
+    return coreCostBeforeExtraAndLabor + numLaborCost + extraOptionalCost;
+  }, [coreCostBeforeExtraAndLabor, numLaborCost, extraOptionalCost]);
+
+  const netProfit = laborSummary.netProfit;
 
   // Target comparisons
   const targetShrimpCount = useMemo(() => {
@@ -696,7 +747,7 @@ export default function HarvestCropModal({
                     )}
                   </div>
                   <span className="text-[10px] text-slate-500 font-medium mt-1">
-                    {numKg > 0 && numPrice > 0 ? 'Doanh thu − Chi phí vật tư' : 'Chờ nhập sản lượng & giá bán'}
+                    {numKg > 0 && numPrice > 0 ? 'Doanh thu − Tổng chi phí' : 'Chờ nhập sản lượng & giá bán'}
                   </span>
                 </div>
               </div>
@@ -886,148 +937,280 @@ export default function HarvestCropModal({
                 </div>
               </div>
 
-              <div className="sm:col-span-2 rounded-2xl border border-slate-200 bg-slate-50 p-4">
-                <div className="mb-3">
-                  <h4 className="text-sm font-black text-slate-800">Chi phí vận hành</h4>
-                  <p className="mt-0.5 text-[10.5px] text-slate-500">Nhập các khoản chưa được tổng hợp từ nhật ký kho để tính đúng lợi nhuận ròng.</p>
+              <div className="sm:col-span-2 rounded-2xl border border-slate-200 bg-slate-50 p-4 space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                  <div>
+                    <h4 className="text-sm font-black text-slate-800">Chi phí vận hành</h4>
+                    <p className="mt-0.5 text-[10.5px] text-slate-500">
+                      Con giống và Nhân công được hệ thống tự động tính. Chỉ cần bổ sung điện nước hoặc chi phí khác nếu có phát sinh.
+                    </p>
+                  </div>
                 </div>
+
+                {/* Fixed & Auto-calculated Operating Costs */}
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  {[
-                    { label: 'Con giống', value: seedCost, setter: setSeedCost, readOnly: true },
-                    { label: 'Điện và nước', value: electricityCost, setter: setElectricityCost, readOnly: false },
-                    { label: 'Nhân công', value: laborCost, setter: setLaborCost, readOnly: false },
-                    { label: 'Chi phí khác', value: otherCost, setter: setOtherCost, readOnly: false },
-                  ].map((item) => {
-                    const numVal = parseFloat(item.value) || 0;
-                    return (
-                      <div key={item.label} className="space-y-1">
-                        <div className="flex items-center justify-between">
-                          <div className="flex items-center gap-1.5 flex-wrap">
-                            <label className="text-[11px] font-bold text-slate-700">{item.label}</label>
-                            {item.label === 'Con giống' && (crop.seedCost || crop.seedUnitPrice || crop.initialShrimpCount) && (
-                              <span className="text-[9.5px] font-semibold text-emerald-600 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200" title="Chi phí con giống cố định theo số giống thả ban đầu">
-                                Cố định từ tạo vụ ({crop.initialShrimpCount?.toLocaleString()} con × {crop.seedUnitPrice || 70} đ)
-                              </span>
-                            )}
-                          </div>
-                          <span className={`text-[11px] font-black px-2 py-0.5 rounded-md border transition-all ${
-                            numVal > 0
-                              ? 'text-blue-700 bg-blue-100/80 border-blue-200 shadow-2xs'
-                              : 'text-slate-400 bg-slate-100/70 border-slate-200'
-                          }`}>
-                            {numVal > 0 ? `${formatVND(numVal)} đ` : '0 đ'}
+                  {/* Con giống (cố định) */}
+                  <div className="space-y-1.5 rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-2xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <label className="text-xs font-bold text-slate-700">Con giống</label>
+                        {(crop.seedCost || crop.seedUnitPrice || crop.initialShrimpCount) && (
+                          <span
+                            className="text-[10px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200"
+                            title="Chi phí con giống cố định theo số giống thả ban đầu"
+                          >
+                            Cố định ({crop.initialShrimpCount?.toLocaleString()} con × {crop.seedUnitPrice || 70} đ)
                           </span>
-                        </div>
-                        <div className="relative">
-                          {item.readOnly ? (
-                            <input
-                              type="text"
-                              readOnly
-                              disabled
-                              value={numVal > 0 ? numVal.toLocaleString('vi-VN') : '0'}
-                              className="w-full rounded-xl border border-slate-200 bg-slate-100/90 px-3.5 py-2.5 pr-14 text-sm font-black text-slate-700 cursor-not-allowed select-none shadow-inner"
-                              title="Chi phí con giống cố định từ khi tạo vụ nuôi, không thể chỉnh sửa"
-                            />
-                          ) : (
-                            <input
-                              type="number"
-                              min="0"
-                              step="1000"
-                              value={item.value}
-                              onChange={(event) => item.setter(event.target.value)}
-                              placeholder="0"
-                              className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 pr-14 text-sm font-black text-slate-800 outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10 transition-all shadow-inner"
-                            />
-                          )}
-                          <span className="absolute right-3.5 top-1/2 -translate-y-1/2 text-xs font-black text-slate-400">
-                            VNĐ
-                          </span>
-                        </div>
+                        )}
                       </div>
-                    );
-                  })}
+                      <span className="text-xs font-black text-slate-800">
+                        {numSeedCost > 0 ? `${formatVND(numSeedCost)} đ` : '0 đ'}
+                      </span>
+                    </div>
+                    <p className="text-[10.5px] text-slate-500">
+                      Tự động lấy từ thông tin thả giống ban đầu khi tạo vụ nuôi.
+                    </p>
+                  </div>
+
+                  {/* Nhân công (tự động 7% lợi nhuận ròng hoặc mặc định 45tr khi lỗ) */}
+                  <div className="space-y-1.5 rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-2xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <label className="text-xs font-bold text-slate-700">Nhân công</label>
+                        {laborSummary.status === 'profit' && (
+                          <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200">
+                            Tự động: 7% Lợi nhuận ròng
+                          </span>
+                        )}
+                        {laborSummary.status === 'loss' && (
+                          <span className="text-[10px] font-bold text-rose-700 bg-rose-50 px-2 py-0.5 rounded-md border border-rose-200">
+                            Vụ lỗ: Mặc định 45 triệu
+                          </span>
+                        )}
+                        {laborSummary.status === 'pending' && (
+                          <span className="text-[10px] font-semibold text-slate-600 bg-slate-100 px-2 py-0.5 rounded-md border border-slate-200">
+                            Tự động tính theo lời / lỗ
+                          </span>
+                        )}
+                      </div>
+                      <span
+                        className={`text-xs font-black ${
+                          laborSummary.status === 'profit'
+                            ? 'text-emerald-700'
+                            : laborSummary.status === 'loss'
+                              ? 'text-rose-700'
+                              : 'text-slate-400'
+                        }`}
+                      >
+                        {hasRevenueInputs ? `${formatVND(numLaborCost)} đ` : '-- đ'}
+                      </span>
+                    </div>
+                    <p className="text-[10.5px] text-slate-500">
+                      {laborSummary.status === 'profit'
+                        ? extraOptionalCost > 0
+                          ? `7% × ${formatVND(laborSummary.netProfitBeforeExtra)} đ (trước điện nước & chi phí khác trừ thẳng).`
+                          : `7% × ${formatVND(laborSummary.netProfitBeforeExtra)} đ lợi nhuận ròng (tự động cập nhật).`
+                        : laborSummary.status === 'loss'
+                          ? 'Vụ bị thâm hụt, áp dụng mức chi phí nhân công mặc định 45.000.000 VNĐ.'
+                          : 'Nhập sản lượng và giá bán để tính tự động (Lời: 7% LN ròng • Lỗ: 45 triệu).'}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Collapsible Optional Costs (Điện và nước, Chi phí khác) */}
+                <div className="pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setShowExtraOperatingCosts((prev) => !prev)}
+                    className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl border border-dashed border-slate-300 bg-white/80 hover:bg-white hover:border-blue-300 text-xs font-bold text-slate-700 transition-all cursor-pointer"
+                  >
+                      <span className="flex items-center gap-2">
+                      <Plus className="w-3.5 h-3.5 text-blue-600" />
+                      Chi phí phát sinh thêm (Điện nước, Chi phí khác) — trừ thẳng, không bắt buộc
+                    </span>
+                    <span className="flex items-center gap-2">
+                      {numElectricityCost + numOtherCost > 0 && (
+                        <span className="text-[11px] font-black text-blue-700 bg-blue-50 px-2 py-0.5 rounded-md border border-blue-200">
+                          +{formatVND(numElectricityCost + numOtherCost)} đ
+                        </span>
+                      )}
+                      {showExtraOperatingCosts ? (
+                        <ChevronUp className="w-4 h-4 text-slate-400" />
+                      ) : (
+                        <ChevronDown className="w-4 h-4 text-slate-400" />
+                      )}
+                    </span>
+                  </button>
+
+                  {showExtraOperatingCosts && (
+                    <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 animate-in fade-in duration-150">
+                      {[
+                        { label: 'Điện và nước', value: electricityCost, setter: setElectricityCost },
+                        { label: 'Chi phí khác', value: otherCost, setter: setOtherCost },
+                      ].map((item) => {
+                        const numVal = parseFloat(item.value) || 0;
+                        return (
+                          <div key={item.label} className="space-y-1">
+                            <div className="flex items-center justify-between">
+                              <label className="text-[11px] font-bold text-slate-700">{item.label}</label>
+                              <span
+                                className={`text-[11px] font-black px-2 py-0.5 rounded-md border transition-all ${
+                                  numVal > 0
+                                    ? 'text-blue-700 bg-blue-100/80 border-blue-200 shadow-2xs'
+                                    : 'text-slate-400 bg-slate-100/70 border-slate-200'
+                                }`}
+                              >
+                                {numVal > 0 ? `${formatVND(numVal)} đ` : '0 đ'}
+                              </span>
+                            </div>
+                            <div className="relative">
+                              <input
+                                type="number"
+                                min="0"
+                                step="1000"
+                                value={item.value}
+                                onChange={(event) => item.setter(event.target.value)}
+                                placeholder="0"
+                                className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 pr-14 text-sm font-black text-slate-800 outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10 transition-all shadow-inner"
+                              />
+                              <span className="absolute right-3.5 top-1/2 -translate-y-1/2 text-xs font-black text-slate-400">
+                                VNĐ
+                              </span>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               </div>
 
               {/* Financial Breakdown Card */}
-              <div className="p-5 rounded-3xl bg-gradient-to-br from-slate-900 to-slate-800 text-white shadow-xl space-y-4">
-                <div className="flex items-center justify-between pb-3 border-b border-slate-700/80">
-                  <div className="flex items-center gap-2">
-                    <div className="w-8 h-8 rounded-xl bg-emerald-500/20 text-emerald-400 flex items-center justify-center">
+              <div className="rounded-3xl border border-slate-200 bg-white shadow-sm overflow-hidden">
+                {/* Header */}
+                <div className="px-5 py-4 bg-slate-50/90 border-b border-slate-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-center gap-3">
+                    <div className="w-9 h-9 rounded-xl bg-emerald-100 text-emerald-700 border border-emerald-200 flex items-center justify-center shrink-0">
                       <DollarSign className="w-5 h-5" />
                     </div>
                     <div>
-                      <h4 className="text-sm font-black text-white">Bảng Tổng Kết Tài Chính Vụ Nuôi</h4>
-                      <p className="text-[11px] text-slate-400">
-                        Đối chiếu doanh thu với toàn bộ chi phí đã ghi nhận của vụ nuôi
+                      <h4 className="text-sm font-black text-slate-800">Bảng Tổng Kết Tài Chính Vụ Nuôi</h4>
+                      <p className="text-[11px] text-slate-500 font-medium">
+                        Đối chiếu doanh thu với toàn bộ chi phí vật tư và vận hành đã ghi nhận
                       </p>
                     </div>
                   </div>
                   <button
                     type="button"
                     onClick={() => setActiveTab('inventory')}
-                    className="text-xs font-bold text-cyan-300 hover:text-cyan-200 underline cursor-pointer"
+                    className="self-start sm:self-auto px-3 py-1.5 rounded-xl bg-white hover:bg-blue-50 text-blue-700 border border-slate-200 hover:border-blue-300 text-xs font-bold transition-colors cursor-pointer shadow-2xs"
                   >
                     Xem chi tiết vật tư kho →
                   </button>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-1">
-                  {/* Revenue */}
-                  <div className="p-3.5 rounded-2xl bg-white/5 border border-white/10">
-                    <span className="text-xs text-slate-400 font-medium block">1. Tổng Doanh Thu</span>
-                    <span className="text-xl font-black text-emerald-400 mt-1 block">
-                      {numKg > 0 && numPrice > 0 ? `${formatVND(totalRevenue)} đ` : '-- đ'}
-                    </span>
-                    <span className="text-[10.5px] text-slate-400 mt-1 block">
-                      {numKg > 0 && numPrice > 0
-                        ? `${numKg.toLocaleString()} kg × ${formatVND(numPrice)} đ/kg`
-                        : 'Chờ nhập sản lượng & đơn giá'}
-                    </span>
-                  </div>
+                <div className="p-5">
+                  {/* Top 3 High-Contrast Summary Cards */}
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                    {/* 1. Tổng Doanh Thu */}
+                    <div className="p-4 rounded-2xl bg-blue-50/70 border border-blue-200/80 flex flex-col justify-between">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-bold text-blue-900 uppercase tracking-wide">
+                          1. Tổng Doanh Thu
+                        </span>
+                        <span className="w-2.5 h-2.5 rounded-full bg-blue-500" />
+                      </div>
+                      <span className="text-2xl font-black text-blue-700 mt-2 tracking-tight">
+                        {hasRevenueInputs ? `${formatVND(totalRevenue)} đ` : '-- đ'}
+                      </span>
+                      <span className="text-[11px] font-medium text-blue-800/80 mt-1.5">
+                        {hasRevenueInputs
+                          ? `${numKg.toLocaleString()} kg × ${formatVND(numPrice)} đ/kg`
+                          : 'Chờ nhập sản lượng & đơn giá'}
+                      </span>
+                    </div>
 
-                  {/* Expenses */}
-                  <div className="p-3.5 rounded-2xl bg-white/5 border border-white/10">
-                    <span className="text-xs text-slate-400 font-medium block">2. Tổng Chi Phí</span>
-                    <span className="text-xl font-black text-amber-400 mt-1 block">
-                      {formatVND(totalOperatingCost)} đ
-                    </span>
-                    <span className="text-[10.5px] text-slate-400 mt-1 block">
-                      Vật tư + Giống + Điện nước + Nhân công + Khác
-                    </span>
-                  </div>
+                    {/* 2. Tổng Chi Phí */}
+                    <div className="p-4 rounded-2xl bg-amber-50/70 border border-amber-200/80 flex flex-col justify-between">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-bold text-amber-900 uppercase tracking-wide">
+                          2. Tổng Chi Phí
+                        </span>
+                        <span className="w-2.5 h-2.5 rounded-full bg-amber-500" />
+                      </div>
+                      <span className="text-2xl font-black text-amber-700 mt-2 tracking-tight">
+                        {formatVND(totalOperatingCost)} đ
+                      </span>
+                      <span className="text-[11px] font-medium text-amber-900/75 mt-1.5">
+                        {hasRevenueInputs && totalRevenue > 0
+                          ? `Chiếm ${((totalOperatingCost / totalRevenue) * 100).toFixed(1)}% tổng doanh thu`
+                          : 'Vật tư kho + Giống + Nhân công + Khác'}
+                      </span>
+                    </div>
 
-                  {/* Net Profit */}
-                  <div
-                    className={`p-3.5 rounded-2xl border ${numKg > 0 && numPrice > 0
-                        ? netProfit >= 0
-                          ? 'bg-emerald-500/10 border-emerald-500/30'
-                          : 'bg-rose-500/10 border-rose-500/30'
-                        : 'bg-white/5 border-white/10'
-                      }`}
-                  >
-                    <span className="text-xs text-slate-300 font-medium block">
-                      3. Lợi Nhuận Ròng (Lời / Lỗ)
-                    </span>
-                    <span
-                      className={`text-xl font-black mt-1 block ${numKg > 0 && numPrice > 0
+                    {/* 3. Lợi Nhuận Ròng */}
+                    <div
+                      className={`p-4 rounded-2xl border flex flex-col justify-between ${
+                        hasRevenueInputs
                           ? netProfit >= 0
-                            ? 'text-emerald-400'
-                            : 'text-rose-400'
-                          : 'text-slate-400'
-                        }`}
+                            ? 'bg-emerald-50 border-emerald-200'
+                            : 'bg-rose-50 border-rose-200'
+                          : 'bg-slate-50 border-slate-200'
+                      }`}
                     >
-                      {numKg > 0 && numPrice > 0
-                        ? `${netProfit >= 0 ? `+${formatVND(netProfit)}` : formatVND(netProfit)} đ`
-                        : '-- đ'}
-                    </span>
-                    <span className="text-[10.5px] text-slate-300 font-medium mt-1 block">
-                      {numKg > 0 && numPrice > 0
-                        ? netProfit >= 0
-                          ? '🎉 Vụ có lãi'
-                          : '⚠️ Vụ bị thâm hụt'
-                        : 'Chờ đối chiếu doanh thu'}
-                    </span>
+                      <div className="flex items-center justify-between gap-2">
+                        <span
+                          className={`text-xs font-bold uppercase tracking-wide ${
+                            hasRevenueInputs
+                              ? netProfit >= 0
+                                ? 'text-emerald-900'
+                                : 'text-rose-900'
+                              : 'text-slate-600'
+                          }`}
+                        >
+                          3. Lợi Nhuận Ròng
+                        </span>
+                        {hasRevenueInputs && (
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
+                              netProfit >= 0
+                                ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                                : 'bg-rose-100 text-rose-800 border border-rose-300'
+                            }`}
+                          >
+                            {netProfit >= 0 ? 'Vụ có lãi' : 'Vụ bị lỗ'}
+                          </span>
+                        )}
+                      </div>
+                      <span
+                        className={`text-2xl font-black mt-2 tracking-tight ${
+                          hasRevenueInputs
+                            ? netProfit >= 0
+                              ? 'text-emerald-700'
+                              : 'text-rose-700'
+                            : 'text-slate-400'
+                        }`}
+                      >
+                        {hasRevenueInputs
+                          ? `${netProfit >= 0 ? `+${formatVND(netProfit)}` : formatVND(netProfit)} đ`
+                          : '-- đ'}
+                      </span>
+                      <span
+                        className={`text-[11px] font-semibold mt-1.5 ${
+                          hasRevenueInputs
+                            ? netProfit >= 0
+                              ? 'text-emerald-800/80'
+                              : 'text-rose-800/80'
+                            : 'text-slate-500'
+                        }`}
+                      >
+                        {hasRevenueInputs
+                          ? totalOperatingCost > 0
+                            ? `Tỷ suất lợi nhuận (ROI): ${((netProfit / totalOperatingCost) * 100).toFixed(1)}%`
+                            : 'Chưa ghi nhận chi phí'
+                          : 'Chờ đối chiếu doanh thu'}
+                      </span>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -1737,7 +1920,17 @@ export default function HarvestCropModal({
             </div>
             <div className="flex items-center justify-between">
               <span className="font-semibold text-slate-400">Doanh thu dự kiến:</span>
-              <span className="font-black text-blue-600">{formatVND(numKg * numPrice)} đ</span>
+              <span className="font-black text-blue-600">{formatVND(totalRevenue)} đ</span>
+            </div>
+            <div className="flex items-center justify-between">
+              <span className="font-semibold text-slate-400">Chi phí nhân công (tự động):</span>
+              <span className="font-bold text-slate-700">{formatVND(numLaborCost)} đ</span>
+            </div>
+            <div className="flex items-center justify-between">
+              <span className="font-semibold text-slate-400">Lợi nhuận ròng dự kiến:</span>
+              <span className={`font-black ${netProfit >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
+                {netProfit >= 0 ? `+${formatVND(netProfit)}` : formatVND(netProfit)} đ
+              </span>
             </div>
           </div>
 

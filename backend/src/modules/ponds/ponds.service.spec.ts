@@ -132,3 +132,86 @@ describe('PondsService overview', () => {
     );
   });
 });
+
+describe('PondsService createBulk', () => {
+  it('creates multiple ponds in a transaction when total area fits farm area', async () => {
+    const createdPonds = [
+      { id: 'pond-1', name: 'Ao 1', areaSize: 1000, depth: 1.5, farmId: 'farm-1' },
+      { id: 'pond-2', name: 'Ao 2', areaSize: 1500, depth: 1.5, farmId: 'farm-1' },
+    ];
+    const prisma = {
+      farm: {
+        findUnique: jest.fn().mockResolvedValue({ id: 'farm-1', name: 'Farm A', area: 5000 }),
+      },
+      pond: {
+        aggregate: jest.fn().mockResolvedValue({ _sum: { areaSize: 1000 } }),
+        create: jest
+          .fn()
+          .mockResolvedValueOnce(createdPonds[0])
+          .mockResolvedValueOnce(createdPonds[1]),
+      },
+      $transaction: jest.fn((ops: Promise<any>[]) => Promise.all(ops)),
+    };
+    const farmAccess = {
+      assertCanManageFarm: jest.fn().mockResolvedValue(undefined),
+    };
+    const notificationsService = {
+      createPondCreatedNotification: jest.fn().mockResolvedValue(undefined),
+    };
+    const service = new PondsService(
+      prisma as any,
+      farmAccess as any,
+      notificationsService as any,
+    );
+
+    const result = await service.createBulk(
+      { userId: 'manager-1', role: 'FARM_MANAGER' },
+      {
+        farmId: 'farm-1',
+        ponds: [
+          { name: 'Ao 1', areaSize: 1000, depth: 1.5 },
+          { name: 'Ao 2', areaSize: 1500, depth: 1.5 },
+        ],
+      },
+    );
+
+    expect(result).toEqual(createdPonds);
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+    expect(notificationsService.createPondCreatedNotification).toHaveBeenCalledTimes(2);
+  });
+
+  it('rejects bulk creation when combined pond area exceeds farm area', async () => {
+    const prisma = {
+      farm: {
+        findUnique: jest.fn().mockResolvedValue({ id: 'farm-1', name: 'Farm A', area: 3000 }),
+      },
+      pond: {
+        aggregate: jest.fn().mockResolvedValue({ _sum: { areaSize: 1000 } }),
+      },
+      $transaction: jest.fn(),
+    };
+    const farmAccess = {
+      assertCanManageFarm: jest.fn().mockResolvedValue(undefined),
+    };
+    const service = new PondsService(
+      prisma as any,
+      farmAccess as any,
+      {} as any,
+    );
+
+    await expect(
+      service.createBulk(
+        { userId: 'manager-1', role: 'FARM_MANAGER' },
+        {
+          farmId: 'farm-1',
+          ponds: [
+            { name: 'Ao 1', areaSize: 1500, depth: 1.5 },
+            { name: 'Ao 2', areaSize: 1000, depth: 1.5 },
+          ],
+        },
+      ),
+    ).rejects.toThrow('Tong dien tich cac ao (3500) khong duoc vuot qua dien tich trang trai (3000)');
+
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+});

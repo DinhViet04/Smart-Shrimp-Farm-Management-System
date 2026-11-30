@@ -41,6 +41,13 @@ export default function WorkspaceSwitcher() {
               detail: { workspaceId: nextId },
             }),
           );
+        } else if (stored) {
+          localStorage.removeItem('active_workspace_id');
+          window.dispatchEvent(
+            new CustomEvent('workspace-changed', {
+              detail: { workspaceId: '' },
+            }),
+          );
         }
       })
       .catch(() => {

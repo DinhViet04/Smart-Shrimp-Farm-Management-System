@@ -14,6 +14,7 @@ Thumbs.db
 run_notebook_query.js
 test_mcp.js
 AGENTS.md
+output/
 
 # AI Microservice Knowledge & Vector Store Data
 ai-service/data/*.json
@@ -21,7 +22,8 @@ ai-service/data/*.db
 !ai-service/data/.gitkeep
 *credentials*.json
 *service_account*.json
-*service-account*.json
+*service-account*.json
+
 # Bản sao lưu dữ liệu DB (chứa dữ liệu thật, không commit)
 db-backups/
 # Kết quả chạy test e2e (sinh lại mỗi lần chạy)

@@ -71,6 +71,7 @@ interface NotificationDropdownProps {
 /** Trang đích của một thông báo (dùng chung cho danh sách, toast realtime và khung chi tiết) */
 function notificationTargetTab(item: { category?: string | null; title?: string | null }): string {
   const title = item.title?.toLowerCase() || '';
+  if (item.category === 'SUPPORT' || title.includes('hỗ trợ') || title.includes('ticket')) return 'Hỗ trợ';
   if (item.category === 'INCIDENT' || item.category === 'INCIDENT_ASSIGNMENT' || title.includes('sự cố')) return 'Sự cố trang trại';
   if (item.category === 'GROWTH' || title.includes('tăng trưởng') || title.includes('kích cỡ') || title.includes('fcr')) return 'Theo dõi tăng trưởng';
   if (item.category === 'SHRIMP_HEALTH' || title.includes('sức khỏe tôm')) return 'Sức khỏe tôm';
@@ -181,23 +182,26 @@ export default function NotificationDropdown({
       playNotificationChime(notification.level);
     }
 
-    // Toast tương tác nhanh: Nhấn vào là chuyển thẳng tới ao
+    // Toast tương tác nhanh: Nhấn vào là chuyển thẳng tới trang đích
     const targetTab = notificationTargetTab(item);
+    const isSupport = targetTab === 'Hỗ trợ';
     const isGrowth = targetTab === 'Theo dõi tăng trưởng';
     const isShrimpHealth = targetTab === 'Sức khỏe tôm';
-    const canOpen = Boolean(notification.pondId) && canOpenTarget(item);
-    const promptText = isGrowth
-      ? '👉 Nhấn để xem ngay tăng trưởng & FCR ao này'
-      : isShrimpHealth
-        ? '👉 Nhấn để xem ngay sức khỏe tôm ao này'
-        : '👉 Nhấn để xem ngay môi trường ao này';
-    const iconEmoji = isGrowth ? '📈' : isShrimpHealth ? '🦐' : '🔔';
+    const canOpen = (Boolean(notification.pondId) || isSupport) && canOpenTarget(item);
+    const promptText = isSupport
+      ? '👉 Nhấn để mở trung tâm hỗ trợ'
+      : isGrowth
+        ? '👉 Nhấn để xem ngay tăng trưởng & FCR ao này'
+        : isShrimpHealth
+          ? '👉 Nhấn để xem ngay sức khỏe tôm ao này'
+          : '👉 Nhấn để xem ngay môi trường ao này';
+    const iconEmoji = isSupport ? '🛟' : isGrowth ? '📈' : isShrimpHealth ? '🦐' : '🔔';
 
     toast((t) => (
       <div
         onClick={() => {
           toast.dismiss(t.id);
-          if (notification.pondId && onNavigateTab) {
+          if (canOpen && onNavigateTab) {
             onNavigateTab(targetTab, {
               farmId: notification.farmId,
               pondId: notification.pondId,
@@ -349,13 +353,13 @@ export default function NotificationDropdown({
     if (!item.isRead) {
       markAsRead(item.id);
     }
-    // Nếu thông báo gắn với Ao nuôi cụ thể (môi trường nước, sức khỏe tôm hoặc tăng trưởng KTV vừa nhập),
-    // chuyển trực tiếp tới trang Quản lý tương ứng của Ao đó
+    // Nếu thông báo gắn với Ao nuôi cụ thể hoặc là thông báo Hỗ trợ,
+    // chuyển trực tiếp tới trang Quản lý tương ứng
     // Trang đích bị ẩn với role này -> chỉ mở khung chi tiết, không chuyển trang
-    if (item.pondId && onNavigateTab && canOpenTarget(item)) {
+    const targetTab = notificationTargetTab(item);
+    if ((item.pondId || targetTab === 'Hỗ trợ') && onNavigateTab && canOpenTarget(item)) {
       setIsOpen(false);
       setSelectedItem(null);
-      const targetTab = notificationTargetTab(item);
       onNavigateTab(targetTab, {
         farmId: item.farmId,
         pondId: item.pondId,
@@ -777,7 +781,7 @@ export default function NotificationDropdown({
                   Xóa thông báo
                 </button>
                 <div className="flex items-center gap-2">
-                  {(selectedItem.pondId || selectedItem.farmId || selectedItem.category === 'INCIDENT' || selectedItem.category === 'INCIDENT_ASSIGNMENT') && onNavigateTab && canOpenTarget(selectedItem) && (
+                  {(selectedItem.pondId || selectedItem.farmId || selectedItem.category === 'INCIDENT' || selectedItem.category === 'INCIDENT_ASSIGNMENT' || notificationTargetTab(selectedItem) === 'Hỗ trợ') && onNavigateTab && canOpenTarget(selectedItem) && (
                     <button
                       type="button"
                       onClick={() => {
@@ -788,23 +792,30 @@ export default function NotificationDropdown({
                         setIsOpen(false);
                         onNavigateTab(targetTab, { farmId, pondId });
                       }}
-                      className={`px-4 py-2 rounded-xl text-white font-bold text-xs transition-all shadow-md flex items-center gap-1.5 cursor-pointer ${selectedItem.category === 'GROWTH' || selectedItem.title?.toLowerCase().includes('tăng trưởng') || selectedItem.title?.toLowerCase().includes('kích cỡ')
-                          ? 'bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500'
-                          : selectedItem.category === 'SHRIMP_HEALTH' || selectedItem.title?.toLowerCase().includes('sức khỏe tôm')
-                            ? 'bg-gradient-to-r from-rose-600 to-amber-600 hover:from-rose-500 hover:to-amber-500'
-                            : selectedItem.category === 'INCIDENT' || selectedItem.category === 'INCIDENT_ASSIGNMENT' || selectedItem.title?.toLowerCase().includes('sự cố')
-                              ? 'bg-gradient-to-r from-rose-600 to-red-600 hover:from-rose-500 hover:to-red-500'
-                              : selectedItem.category === 'INVENTORY'
-                                ? 'bg-gradient-to-r from-amber-600 to-orange-600 hover:from-amber-500 hover:to-orange-500'
-                                : 'bg-gradient-to-r from-teal-600 to-cyan-600 hover:from-teal-500 hover:to-cyan-500'
+                      className={`px-4 py-2 rounded-xl text-white font-bold text-xs transition-all shadow-md flex items-center gap-1.5 cursor-pointer ${notificationTargetTab(selectedItem) === 'Hỗ trợ'
+                          ? 'bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500'
+                          : selectedItem.category === 'GROWTH' || selectedItem.title?.toLowerCase().includes('tăng trưởng') || selectedItem.title?.toLowerCase().includes('kích cỡ')
+                            ? 'bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500'
+                            : selectedItem.category === 'SHRIMP_HEALTH' || selectedItem.title?.toLowerCase().includes('sức khỏe tôm')
+                              ? 'bg-gradient-to-r from-rose-600 to-amber-600 hover:from-rose-500 hover:to-amber-500'
+                              : selectedItem.category === 'INCIDENT' || selectedItem.category === 'INCIDENT_ASSIGNMENT' || selectedItem.title?.toLowerCase().includes('sự cố')
+                                ? 'bg-gradient-to-r from-rose-600 to-red-600 hover:from-rose-500 hover:to-red-500'
+                                : selectedItem.category === 'INVENTORY'
+                                  ? 'bg-gradient-to-r from-amber-600 to-orange-600 hover:from-amber-500 hover:to-orange-500'
+                                  : 'bg-gradient-to-r from-teal-600 to-cyan-600 hover:from-teal-500 hover:to-cyan-500'
                         }`}
                     >
                       {(() => {
                         const target = notificationTargetTab(selectedItem);
+                        const isSupport = target === 'Hỗ trợ';
                         const isIncident = target === 'Sự cố trang trại';
                         const isGrowth = target === 'Theo dõi tăng trưởng';
                         const isShrimpHealth = target === 'Sức khỏe tôm';
                         const isInventory = target === 'Quản Lý Kho';
+
+                        if (isSupport) {
+                          return <>Mở mục Hỗ trợ</>;
+                        }
 
                         if (isIncident) {
                           return (

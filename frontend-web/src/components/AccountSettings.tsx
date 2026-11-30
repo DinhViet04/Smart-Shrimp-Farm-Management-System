@@ -1,10 +1,22 @@
-import { useEffect, useState, type FormEvent, type ChangeEvent } from "react";
 import {
+  useEffect,
+  useMemo,
+  useState,
+  type FormEvent,
+  type ChangeEvent,
+} from "react";
+import {
+  ArrowLeft,
   Camera,
+  CheckCircle2,
+  Clock,
   Eye,
   EyeOff,
   Loader2,
   Lock,
+  Plus,
+  RefreshCw,
+  Search,
   ShieldCheck,
   UserCircle2,
   Building2,
@@ -13,10 +25,12 @@ import {
   Info,
   LifeBuoy,
   Trash2,
+  X,
 } from "lucide-react";
 import { apiFetch, logoutSession } from "../utils/api";
 import DeleteAccountPanel from "./DeleteAccountPanel";
 import { createNotificationSocket } from "../services/realtime";
+import { useRealtimeRefresh } from "../hooks/useRealtimeRefresh";
 
 type TabKey = "profile" | "security" | "workspace" | "support" | "delete";
 
@@ -80,8 +94,14 @@ const getRoleBadgeInfo = (role?: string) => {
   }
 };
 
-export default function AccountSettings() {
-  const [activeTab, setActiveTab] = useState<TabKey>("profile");
+export default function AccountSettings({
+  initialTab = "profile",
+  tabRequestKey,
+}: {
+  initialTab?: TabKey;
+  tabRequestKey?: number;
+} = {}) {
+  const [activeTab, setActiveTab] = useState<TabKey>(initialTab);
   const [loading, setLoading] = useState(true);
   const [profile, setProfile] = useState<ProfileForm>({
     fullName: "",
@@ -107,6 +127,12 @@ export default function AccountSettings() {
   const [isGoogleAccount, setIsGoogleAccount] = useState<boolean>(false);
 
   const apiUrl = import.meta.env.VITE_API_URL || "http://localhost:3000";
+
+  useEffect(() => {
+    if (tabRequestKey) {
+      setActiveTab(initialTab);
+    }
+  }, [initialTab, tabRequestKey]);
 
   useEffect(() => {
     let cancelled = false;
@@ -851,8 +877,16 @@ function WorkspaceMemberSettings() {
   const [email, setEmail] = useState("");
   const [addRole, setAddRole] = useState<AddRole>("TECHNICIAN");
   const [busy, setBusy] = useState(false);
+  const [pendingTransfer, setPendingTransfer] =
+    useState<WorkspaceMemberRow | null>(null);
   const [message, setMessage] = useState<FeedbackState>(null);
   const [revision, setRevision] = useState(0);
+
+  useRealtimeRefresh(
+    ["workspaces", "users"],
+    () => setRevision((value) => value + 1),
+    { enabled: canManage },
+  );
 
   const activeCount = members.filter((member) => member.isActive).length;
 
@@ -870,9 +904,11 @@ function WorkspaceMemberSettings() {
       .then((data) => {
         if (cancelled) return;
         setWorkspaces(data);
+        const storedWorkspaceId = localStorage.getItem("active_workspace_id");
         setWorkspaceId(
           (value) =>
             data.find((workspace) => workspace.id === value)?.id ||
+            data.find((workspace) => workspace.id === storedWorkspaceId)?.id ||
             data[0]?.id ||
             "",
         );
@@ -984,6 +1020,40 @@ function WorkspaceMemberSettings() {
     }
   };
 
+  const transferFounder = async (member: WorkspaceMemberRow) => {
+    try {
+      setBusy(true);
+      const response = await apiFetch(
+        `/api/workspaces/${workspaceId}/founder`,
+        {
+          method: "PATCH",
+          body: JSON.stringify({ newFounderId: member.user.id }),
+        },
+      );
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok)
+        throw new Error(
+          body.message || "Không thể nhượng quyền người tạo tổ chức",
+        );
+      setPendingTransfer(null);
+      setMessage({
+        type: "success",
+        message: `Đã chuyển quyền người tạo tổ chức cho ${member.user.fullName}.`,
+      });
+      setRevision((value) => value + 1);
+    } catch (error) {
+      setMessage({
+        type: "error",
+        message:
+          error instanceof Error
+            ? error.message
+            : "Không thể nhượng quyền người tạo tổ chức",
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const isSystemAdmin = currentUser.role === "ADMIN";
   // Người tạo tổ chức (hoặc Admin hệ thống) mới vô hiệu hoá được đồng quản lý
   const iAmFounder =
@@ -1003,6 +1073,8 @@ function WorkspaceMemberSettings() {
       (isFounder
         ? isSystemAdmin || !member.isActive
         : !isCoManager || iAmFounder);
+    const canTransferFounder =
+      iAmFounder && !isFounder && isCoManager && member.isActive && !isSelf;
     return (
       <div
         key={member.id}
@@ -1028,15 +1100,28 @@ function WorkspaceMemberSettings() {
               ` · ${SYSTEM_ROLE_LABEL[member.user.role] ?? member.user.role}`}
           </p>
         </div>
-        {canToggle && (
-          <button
-            disabled={busy}
-            onClick={() => void toggleMember(member)}
-            className="rounded-xl border px-3 py-2 text-xs font-bold disabled:opacity-40"
-          >
-            {member.isActive ? "Vô hiệu hóa" : "Kích hoạt"}
-          </button>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          {canTransferFounder && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => setPendingTransfer(member)}
+              className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-bold text-amber-800 transition hover:bg-amber-100 disabled:opacity-40 cursor-pointer"
+            >
+              Nhượng quyền người tạo
+            </button>
+          )}
+          {canToggle && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void toggleMember(member)}
+              className="rounded-xl border px-3 py-2 text-xs font-bold disabled:opacity-40 cursor-pointer"
+            >
+              {member.isActive ? "Vô hiệu hóa" : "Kích hoạt"}
+            </button>
+          )}
+        </div>
       </div>
     );
   };
@@ -1194,26 +1279,78 @@ function WorkspaceMemberSettings() {
           </p>
         )}
       </div>
+      {pendingTransfer && (
+        <div
+          className="fixed inset-0 z-[220] flex items-center justify-center bg-slate-950/55 p-4"
+          onClick={() => {
+            if (!busy) setPendingTransfer(null);
+          }}
+        >
+          <section
+            onClick={(event) => event.stopPropagation()}
+            className="w-full max-w-md rounded-3xl bg-white p-6 shadow-2xl"
+          >
+            <h3 className="text-lg font-bold text-slate-900">
+              Nhượng quyền người tạo tổ chức?
+            </h3>
+            <p className="mt-2 text-sm leading-6 text-slate-600">
+              <strong>{pendingTransfer.user.fullName}</strong> sẽ trở thành
+              người tạo mới của tổ chức và có quyền thêm/vô hiệu hóa các đồng
+              quản lý khác. Bạn vẫn là đồng quản lý của tổ chức.
+            </p>
+            <div className="mt-6 flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setPendingTransfer(null)}
+                className="rounded-xl border border-slate-200 px-4 py-2 text-sm font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-50 cursor-pointer"
+              >
+                Hủy
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void transferFounder(pendingTransfer)}
+                className="inline-flex items-center gap-2 rounded-xl bg-amber-600 px-4 py-2 text-sm font-bold text-white hover:bg-amber-700 disabled:opacity-50 cursor-pointer"
+              >
+                {busy && <Loader2 className="h-4 w-4 animate-spin" />}
+                Xác nhận nhượng quyền
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
     </div>
   );
 }
+
+type UserSupportTicket = {
+  id: string;
+  subject: string;
+  description: string;
+  status: "OPEN" | "IN_PROGRESS" | "RESOLVED" | "CLOSED";
+  priority: "LOW" | "MEDIUM" | "HIGH" | "URGENT";
+  scope: "SYSTEM" | "WORKSPACE";
+  createdAt: string;
+  updatedAt?: string;
+  resolvedAt?: string | null;
+  resolution?: string | null;
+  workspace: { id?: string; name: string } | null;
+  assignedTo?: { fullName: string; email?: string } | null;
+};
+
+type UserSupportTab = "all" | "OPEN" | "IN_PROGRESS" | "RESOLVED" | "CLOSED";
 
 function SupportRequestPanel() {
   const [workspaces, setWorkspaces] = useState<
     Array<{ id: string; name: string }>
   >([]);
-  const [tickets, setTickets] = useState<
-    Array<{
-      id: string;
-      subject: string;
-      status: string;
-      priority: string;
-      scope: "SYSTEM" | "WORKSPACE";
-      createdAt: string;
-      resolution?: string | null;
-      workspace: { name: string } | null;
-    }>
-  >([]);
+  const [tickets, setTickets] = useState<UserSupportTicket[]>([]);
+  const [view, setView] = useState<"list" | "create">("list");
+  const [tab, setTab] = useState<UserSupportTab>("all");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [selectedTicket, setSelectedTicket] =
+    useState<UserSupportTicket | null>(null);
   const [form, setForm] = useState({
     scope: "SYSTEM" as "SYSTEM" | "WORKSPACE",
     workspaceId: "",
@@ -1227,10 +1364,17 @@ function SupportRequestPanel() {
   const [revision, setRevision] = useState(0);
 
   useEffect(() => {
+    if (!message) return;
+    const timer = window.setTimeout(() => setMessage(null), 4500);
+    return () => window.clearTimeout(timer);
+  }, [message]);
+
+  useEffect(() => {
     let cancelled = false;
+    setLoadingTickets(true);
     void Promise.all([
       apiFetch("/api/workspaces"),
-      apiFetch("/api/support-tickets?pageSize=50"),
+      apiFetch("/api/support-tickets?pageSize=100"),
     ])
       .then(async ([workspaceResponse, ticketResponse]) => {
         if (!workspaceResponse.ok || !ticketResponse.ok) {
@@ -1240,7 +1384,7 @@ function SupportRequestPanel() {
           workspaceResponse.json() as Promise<
             Array<{ id: string; name: string }>
           >,
-          ticketResponse.json() as Promise<{ items: typeof tickets }>,
+          ticketResponse.json() as Promise<{ items: UserSupportTicket[] }>,
         ]);
       })
       .then(([workspaceData, ticketData]) => {
@@ -1279,18 +1423,18 @@ function SupportRequestPanel() {
       transports: ["websocket", "polling"],
       reconnectionAttempts: 10,
     });
-    const handleUpdated = (updated: {
-      id: string;
-      status?: string;
-      resolution?: string | null;
-      resolvedAt?: string | null;
-      updatedAt?: string;
-    }) =>
+    const handleUpdated = (
+      updated: Partial<UserSupportTicket> & Pick<UserSupportTicket, "id">,
+    ) => {
       setTickets((current) =>
         current.map((ticket) =>
           ticket.id === updated.id ? { ...ticket, ...updated } : ticket,
         ),
       );
+      setSelectedTicket((current) =>
+        current?.id === updated.id ? { ...current, ...updated } : current,
+      );
+    };
     socket.on("supportTicketUpdated", handleUpdated);
     return () => {
       socket.off("supportTicketUpdated", handleUpdated);
@@ -1325,7 +1469,7 @@ function SupportRequestPanel() {
       }
       setMessage({
         type: "success",
-        message: "Đã gửi yêu cầu đến đội vận hành SSFM.",
+        message: "Đã gửi yêu cầu hỗ trợ đến đội vận hành SSFM.",
       });
       setForm((current) => ({
         ...current,
@@ -1333,6 +1477,8 @@ function SupportRequestPanel() {
         description: "",
         priority: "MEDIUM",
       }));
+      setTab("all");
+      setView("list");
       setRevision((value) => value + 1);
     } catch (error) {
       setMessage({
@@ -1345,265 +1491,652 @@ function SupportRequestPanel() {
     }
   };
 
-  const statusMeta: Record<string, { label: string; className: string }> = {
-    OPEN: { label: "Mới", className: "bg-blue-50 text-blue-700" },
+  const statusMeta: Record<
+    string,
+    { label: string; badge: string; activeTab: string }
+  > = {
+    OPEN: {
+      label: "Mới",
+      badge: "border-blue-200 bg-blue-50 text-blue-700",
+      activeTab: "bg-blue-600 text-white shadow-xs",
+    },
     IN_PROGRESS: {
       label: "Đang xử lý",
-      className: "bg-amber-50 text-amber-700",
+      badge: "border-amber-200 bg-amber-50 text-amber-700",
+      activeTab: "bg-amber-500 text-white shadow-xs",
     },
     RESOLVED: {
       label: "Đã xử lý",
-      className: "bg-emerald-50 text-emerald-700",
+      badge: "border-emerald-200 bg-emerald-50 text-emerald-700",
+      activeTab: "bg-emerald-600 text-white shadow-xs",
     },
-    CLOSED: { label: "Đã đóng", className: "bg-slate-100 text-slate-600" },
+    CLOSED: {
+      label: "Đã đóng",
+      badge: "border-slate-200 bg-slate-100 text-slate-600",
+      activeTab: "bg-slate-700 text-white shadow-xs",
+    },
   };
-  const priorityLabels: Record<string, string> = {
-    LOW: "Thấp",
-    MEDIUM: "Trung bình",
-    HIGH: "Cao",
-    URGENT: "Khẩn cấp",
+
+  const priorityMeta: Record<string, { label: string; className: string }> = {
+    URGENT: {
+      label: "Khẩn cấp",
+      className: "bg-rose-600 text-white font-bold",
+    },
+    HIGH: {
+      label: "Cao",
+      className: "border border-amber-300 bg-amber-100 text-amber-900 font-bold",
+    },
+    MEDIUM: {
+      label: "Trung bình",
+      className: "border border-blue-200 bg-blue-50 text-blue-700 font-semibold",
+    },
+    LOW: {
+      label: "Thấp",
+      className:
+        "border border-slate-200 bg-slate-100 text-slate-600 font-medium",
+    },
   };
+
+  const statusCounts = useMemo(
+    () => ({
+      all: tickets.length,
+      OPEN: tickets.filter((t) => t.status === "OPEN").length,
+      IN_PROGRESS: tickets.filter((t) => t.status === "IN_PROGRESS").length,
+      RESOLVED: tickets.filter((t) => t.status === "RESOLVED").length,
+      CLOSED: tickets.filter((t) => t.status === "CLOSED").length,
+    }),
+    [tickets],
+  );
+
+  const visibleTickets = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return tickets.filter((ticket) => {
+      if (tab !== "all" && ticket.status !== tab) return false;
+      if (!q) return true;
+      return (
+        ticket.subject.toLowerCase().includes(q) ||
+        (ticket.description || "").toLowerCase().includes(q) ||
+        (ticket.workspace?.name || "hệ thống ssfm").toLowerCase().includes(q)
+      );
+    });
+  }, [tickets, tab, searchQuery]);
+
   const formIncomplete =
     !form.subject.trim() ||
     !form.description.trim() ||
     (form.scope === "WORKSPACE" && !form.workspaceId);
 
+  const formatDateTime = (value?: string | null) => {
+    if (!value) return "—";
+    return new Date(value).toLocaleString("vi-VN", {
+      dateStyle: "short",
+      timeStyle: "short",
+    });
+  };
+
+  if (view === "create") {
+    return (
+      <div className="space-y-4">
+        <button
+          type="button"
+          onClick={() => setView("list")}
+          className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 transition hover:bg-slate-50 cursor-pointer"
+        >
+          <ArrowLeft className="h-4 w-4" />
+          Quay lại danh sách yêu cầu
+        </button>
+
+        {message && (
+          <div
+            className={`flex items-center justify-between gap-3 rounded-2xl border p-4 text-sm ${
+              message.type === "success"
+                ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                : "border-rose-200 bg-rose-50 text-rose-700"
+            }`}
+          >
+            <span>{message.message}</span>
+            <button
+              type="button"
+              onClick={() => setMessage(null)}
+              className="text-current opacity-60 hover:opacity-100"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        )}
+
+        <form
+          onSubmit={submit}
+          className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs"
+        >
+          <div className="border-b border-blue-100 bg-gradient-to-r from-blue-50 to-cyan-50 px-5 py-4 sm:px-6">
+            <div className="flex items-start gap-3">
+              <span className="rounded-xl bg-blue-600 p-2.5 text-white shadow-xs">
+                <LifeBuoy className="h-5 w-5" />
+              </span>
+              <div>
+                <h3 className="text-base font-bold text-slate-900">
+                  Gửi yêu cầu hỗ trợ mới
+                </h3>
+                <p className="mt-0.5 text-xs text-slate-600">
+                  Mô tả vấn đề cụ thể để đội vận hành xử lý đúng nơi và nhanh hơn.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className="space-y-5 p-5 sm:p-6">
+            <fieldset>
+              <legend className="text-sm font-semibold text-slate-700">
+                Vấn đề của bạn liên quan đến đâu?
+              </legend>
+              <div className="mt-2 grid gap-3 sm:grid-cols-2">
+                <button
+                  type="button"
+                  aria-pressed={form.scope === "SYSTEM"}
+                  onClick={() => setForm({ ...form, scope: "SYSTEM" })}
+                  className={
+                    "rounded-2xl border p-4 text-left transition cursor-pointer " +
+                    (form.scope === "SYSTEM"
+                      ? "border-blue-500 bg-blue-50 ring-2 ring-blue-100"
+                      : "border-slate-200 hover:border-blue-300 hover:bg-slate-50")
+                  }
+                >
+                  <span className="flex items-center gap-2 text-sm font-bold text-slate-900">
+                    <ShieldCheck className="h-4 w-4 text-blue-600" /> Hệ thống
+                    SSFM
+                  </span>
+                  <span className="mt-1.5 block text-xs leading-5 text-slate-500">
+                    Lỗi giao diện, tài khoản, đăng nhập, thông báo hoặc hiệu năng.
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={form.scope === "WORKSPACE"}
+                  onClick={() => setForm({ ...form, scope: "WORKSPACE" })}
+                  className={
+                    "rounded-2xl border p-4 text-left transition cursor-pointer " +
+                    (form.scope === "WORKSPACE"
+                      ? "border-blue-500 bg-blue-50 ring-2 ring-blue-100"
+                      : "border-slate-200 hover:border-blue-300 hover:bg-slate-50")
+                  }
+                >
+                  <span className="flex items-center gap-2 text-sm font-bold text-slate-900">
+                    <Building2 className="h-4 w-4 text-blue-600" /> Workspace
+                  </span>
+                  <span className="mt-1.5 block text-xs leading-5 text-slate-500">
+                    Vấn đề về dữ liệu, quyền truy cập, thành viên hoặc trang trại.
+                  </span>
+                </button>
+              </div>
+            </fieldset>
+
+            {form.scope === "WORKSPACE" && (
+              <label className="block text-sm font-semibold text-slate-700">
+                Workspace
+                <select
+                  required
+                  value={form.workspaceId}
+                  onChange={(event) =>
+                    setForm({ ...form, workspaceId: event.target.value })
+                  }
+                  className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm outline-none transition focus:border-blue-400 focus:ring-4 focus:ring-blue-100"
+                >
+                  <option value="">Chọn workspace</option>
+                  {workspaces.map((workspace) => (
+                    <option key={workspace.id} value={workspace.id}>
+                      {workspace.name}
+                    </option>
+                  ))}
+                </select>
+                {!workspaces.length && (
+                  <span className="mt-1.5 block text-xs font-normal text-amber-700">
+                    Bạn chưa thuộc workspace đang hoạt động. Hãy chọn Hệ thống
+                    SSFM để báo lỗi chung.
+                  </span>
+                )}
+              </label>
+            )}
+
+            <div className="grid gap-4 sm:grid-cols-3">
+              <label className="block text-sm font-semibold text-slate-700 sm:col-span-2">
+                Tiêu đề
+                <input
+                  required
+                  maxLength={160}
+                  value={form.subject}
+                  onChange={(event) =>
+                    setForm({ ...form, subject: event.target.value })
+                  }
+                  placeholder="Ví dụ: Không nhận được thông báo cảnh báo"
+                  className="mt-1.5 w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm outline-none transition placeholder:text-slate-400 focus:border-blue-400 focus:ring-4 focus:ring-blue-100"
+                />
+              </label>
+              <label className="block text-sm font-semibold text-slate-700">
+                Mức độ ảnh hưởng
+                <select
+                  value={form.priority}
+                  onChange={(event) =>
+                    setForm({ ...form, priority: event.target.value })
+                  }
+                  className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm outline-none transition focus:border-blue-400 focus:ring-4 focus:ring-blue-100"
+                >
+                  <option value="LOW">Thấp</option>
+                  <option value="MEDIUM">Trung bình</option>
+                  <option value="HIGH">Cao</option>
+                  <option value="URGENT">Khẩn cấp</option>
+                </select>
+              </label>
+            </div>
+
+            <label className="block text-sm font-semibold text-slate-700">
+              Mô tả chi tiết
+              <textarea
+                required
+                maxLength={5000}
+                rows={5}
+                value={form.description}
+                onChange={(event) =>
+                  setForm({ ...form, description: event.target.value })
+                }
+                placeholder="Bạn gặp lỗi ở màn hình nào, thao tác gì đã thực hiện và kết quả mong đợi là gì?"
+                className="mt-1.5 w-full resize-y rounded-xl border border-slate-200 px-3 py-2.5 text-sm outline-none transition placeholder:text-slate-400 focus:border-blue-400 focus:ring-4 focus:ring-blue-100"
+              />
+              <span className="mt-1 block text-right text-xs font-normal text-slate-400">
+                {form.description.length}/5000
+              </span>
+            </label>
+
+            <div className="flex flex-col-reverse gap-2 border-t border-slate-100 pt-4 sm:flex-row sm:items-center sm:justify-end">
+              <button
+                type="button"
+                onClick={() => setView("list")}
+                className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-600 transition hover:bg-slate-50 cursor-pointer"
+              >
+                Hủy
+              </button>
+              <button
+                disabled={saving || formIncomplete}
+                className="inline-flex items-center justify-center gap-2 rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
+              >
+                {saving && <Loader2 className="h-4 w-4 animate-spin" />}
+                {saving ? "Đang gửi..." : "Gửi yêu cầu"}
+              </button>
+            </div>
+          </div>
+        </form>
+      </div>
+    );
+  }
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       {message && (
         <div
-          className={`rounded-2xl border p-4 text-sm ${message.type === "success" ? "border-emerald-200 bg-emerald-50 text-emerald-700" : "border-rose-200 bg-rose-50 text-rose-700"}`}
+          className={`flex items-center justify-between gap-3 rounded-2xl border p-4 text-sm ${
+            message.type === "success"
+              ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+              : "border-rose-200 bg-rose-50 text-rose-700"
+          }`}
         >
-          {message.message}
+          <span className="flex items-center gap-2 font-medium">
+            {message.type === "success" && (
+              <CheckCircle2 className="h-4 w-4 shrink-0" />
+            )}
+            {message.message}
+          </span>
+          <button
+            type="button"
+            onClick={() => setMessage(null)}
+            className="text-current opacity-60 hover:opacity-100"
+          >
+            <X className="h-4 w-4" />
+          </button>
         </div>
       )}
-      <form
-        onSubmit={submit}
-        className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm"
-      >
-        <div className="border-b border-blue-100 bg-gradient-to-r from-blue-50 to-cyan-50 px-5 py-5 sm:px-6">
-          <div className="flex items-start gap-3">
-            <span className="rounded-2xl bg-blue-600 p-2.5 text-white shadow-sm">
+
+      {/* Header */}
+      <div className="rounded-2xl border border-slate-200 bg-white px-5 py-4">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-600">
               <LifeBuoy className="h-5 w-5" />
-            </span>
+            </div>
             <div>
-              <h3 className="text-lg font-bold text-slate-900">
-                Gửi yêu cầu hỗ trợ
+              <h3 className="text-base font-bold text-slate-900">
+                Yêu cầu hỗ trợ
               </h3>
-              <p className="mt-1 text-sm leading-5 text-slate-600">
-                Mô tả vấn đề cụ thể để đội vận hành xử lý đúng nơi và nhanh hơn.
+              <p className="text-xs text-slate-500">
+                Theo dõi tiến độ xử lý và phản hồi từ đội vận hành SSFM.
               </p>
             </div>
           </div>
-        </div>
-        <div className="space-y-5 p-5 sm:p-6">
-          <fieldset>
-            <legend className="text-sm font-semibold text-slate-700">
-              Vấn đề của bạn liên quan đến đâu?
-            </legend>
-            <div className="mt-2 grid gap-3 sm:grid-cols-2">
-              <button
-                type="button"
-                aria-pressed={form.scope === "SYSTEM"}
-                onClick={() => setForm({ ...form, scope: "SYSTEM" })}
-                className={
-                  "rounded-2xl border p-4 text-left transition " +
-                  (form.scope === "SYSTEM"
-                    ? "border-blue-500 bg-blue-50 ring-2 ring-blue-100"
-                    : "border-slate-200 hover:border-blue-300 hover:bg-slate-50")
-                }
-              >
-                <span className="flex items-center gap-2 font-bold text-slate-900">
-                  <ShieldCheck className="h-5 w-5 text-blue-600" /> Hệ thống
-                  SSFM
-                </span>
-                <span className="mt-2 block text-xs leading-5 text-slate-500">
-                  Lỗi giao diện, tài khoản, đăng nhập, thông báo hoặc hiệu năng.
-                </span>
-              </button>
-              <button
-                type="button"
-                aria-pressed={form.scope === "WORKSPACE"}
-                onClick={() => setForm({ ...form, scope: "WORKSPACE" })}
-                className={
-                  "rounded-2xl border p-4 text-left transition " +
-                  (form.scope === "WORKSPACE"
-                    ? "border-blue-500 bg-blue-50 ring-2 ring-blue-100"
-                    : "border-slate-200 hover:border-blue-300 hover:bg-slate-50")
-                }
-              >
-                <span className="flex items-center gap-2 font-bold text-slate-900">
-                  <Building2 className="h-5 w-5 text-blue-600" /> Workspace
-                </span>
-                <span className="mt-2 block text-xs leading-5 text-slate-500">
-                  Vấn đề về dữ liệu, quyền truy cập, thành viên hoặc trang trại.
-                </span>
-              </button>
-            </div>
-          </fieldset>
-          {form.scope === "WORKSPACE" && (
-            <label className="block text-sm font-semibold text-slate-700">
-              Workspace
-              <select
-                required
-                value={form.workspaceId}
-                onChange={(event) =>
-                  setForm({ ...form, workspaceId: event.target.value })
-                }
-                className="mt-2 w-full rounded-xl border border-slate-200 bg-white px-3 py-3 outline-none transition focus:border-blue-400 focus:ring-4 focus:ring-blue-100"
-              >
-                <option value="">Chọn workspace</option>
-                {workspaces.map((workspace) => (
-                  <option key={workspace.id} value={workspace.id}>
-                    {workspace.name}
-                  </option>
-                ))}
-              </select>
-              {!workspaces.length && (
-                <span className="mt-2 block text-xs font-normal text-amber-700">
-                  Bạn chưa thuộc workspace đang hoạt động. Hãy chọn Hệ thống
-                  SSFM để báo lỗi chung.
-                </span>
-              )}
-            </label>
-          )}
-          <label className="block text-sm font-semibold text-slate-700">
-            Tiêu đề
-            <input
-              required
-              maxLength={160}
-              value={form.subject}
-              onChange={(event) =>
-                setForm({ ...form, subject: event.target.value })
-              }
-              placeholder="Ví dụ: Không nhận được thông báo cảnh báo"
-              className="mt-2 w-full rounded-xl border border-slate-200 px-3 py-3 outline-none transition placeholder:text-slate-400 focus:border-blue-400 focus:ring-4 focus:ring-blue-100"
-            />
-          </label>
-          <label className="block text-sm font-semibold text-slate-700">
-            Mức độ ảnh hưởng
-            <select
-              value={form.priority}
-              onChange={(event) =>
-                setForm({ ...form, priority: event.target.value })
-              }
-              className="mt-2 w-full rounded-xl border border-slate-200 bg-white px-3 py-3 outline-none transition focus:border-blue-400 focus:ring-4 focus:ring-blue-100"
-            >
-              <option value="LOW">Thấp — Không cản trở công việc</option>
-              <option value="MEDIUM">Trung bình — Có ảnh hưởng</option>
-              <option value="HIGH">Cao — Gián đoạn công việc</option>
-              <option value="URGENT">Khẩn cấp — Không thể tiếp tục</option>
-            </select>
-          </label>
-          <label className="block text-sm font-semibold text-slate-700">
-            Mô tả chi tiết
-            <textarea
-              required
-              maxLength={5000}
-              rows={5}
-              value={form.description}
-              onChange={(event) =>
-                setForm({ ...form, description: event.target.value })
-              }
-              placeholder="Bạn gặp lỗi ở màn hình nào, thao tác gì đã thực hiện và kết quả mong đợi là gì?"
-              className="mt-2 w-full resize-y rounded-xl border border-slate-200 px-3 py-3 outline-none transition placeholder:text-slate-400 focus:border-blue-400 focus:ring-4 focus:ring-blue-100"
-            />
-            <span className="mt-1 block text-right text-xs font-normal text-slate-400">
-              {form.description.length}/5000
-            </span>
-          </label>
-          <div className="flex flex-col-reverse gap-2 border-t border-slate-100 pt-4 sm:flex-row sm:items-center sm:justify-between">
-            <p className="text-xs text-slate-500">
-              Ticket sẽ xuất hiện trong danh sách bên dưới sau khi gửi.
-            </p>
+          <div className="flex items-center gap-2">
             <button
-              disabled={saving || formIncomplete}
-              className="inline-flex items-center justify-center gap-2 rounded-full bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+              type="button"
+              onClick={() => setRevision((value) => value + 1)}
+              disabled={loadingTickets}
+              title="Tải lại danh sách"
+              className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition hover:bg-slate-50 cursor-pointer"
             >
-              {saving && <Loader2 className="h-4 w-4 animate-spin" />}
-              {saving ? "Đang gửi..." : "Gửi yêu cầu"}
+              <RefreshCw
+                className={`h-4 w-4 ${loadingTickets ? "animate-spin" : ""}`}
+              />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMessage(null);
+                setView("create");
+              }}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-blue-600 px-4 text-sm font-semibold text-white transition hover:bg-blue-700 cursor-pointer"
+            >
+              <Plus className="h-4 w-4 stroke-[2.5]" />
+              Gửi yêu cầu
             </button>
           </div>
         </div>
-      </form>
-      <section className="border-t pt-5">
-        <div className="flex items-end justify-between gap-3">
-          <div>
-            <h3 className="font-bold text-slate-900">Yêu cầu gần đây</h3>
-            <p className="mt-1 text-xs text-slate-500">
-              Theo dõi tiến độ và kết quả phản hồi từ đội vận hành.
-            </p>
-          </div>
-          {!!tickets.length && (
-            <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-600">
-              {tickets.length} yêu cầu
-            </span>
-          )}
-        </div>
-        <div className="mt-3 space-y-3">
-          {loadingTickets &&
-            !tickets.length &&
-            [0, 1].map((item) => (
-              <div
-                key={item}
-                className="h-24 animate-pulse rounded-2xl border border-slate-100 bg-slate-50"
-              />
-            ))}
-          {tickets.map((ticket) => (
-            <article
-              key={ticket.id}
-              className="rounded-2xl border border-slate-200 bg-white p-4 transition hover:border-blue-200 hover:shadow-sm"
-            >
-              <div className="flex items-start justify-between gap-3">
-                <div className="min-w-0">
-                  <strong className="block truncate text-sm text-slate-900">
-                    {ticket.subject}
-                  </strong>
-                  <p className="mt-1 text-xs text-slate-500">
-                    {ticket.workspace?.name ?? "Hệ thống SSFM"} · Mức độ{" "}
-                    {priorityLabels[ticket.priority] ?? ticket.priority}
-                  </p>
-                </div>
-                <span
-                  className={
-                    "shrink-0 rounded-full px-2.5 py-1 text-xs font-bold " +
-                    (statusMeta[ticket.status]?.className ??
-                      "bg-slate-100 text-slate-600")
-                  }
+      </div>
+
+      {/* Filter & Status Tabs Toolbar */}
+      <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-3">
+        <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 lg:pb-0">
+            {(
+              [
+                { key: "all", label: "Tất cả" },
+                { key: "OPEN", label: "Mới" },
+                { key: "IN_PROGRESS", label: "Đang xử lý" },
+                { key: "RESOLVED", label: "Đã xử lý" },
+                { key: "CLOSED", label: "Đã đóng" },
+              ] as const
+            ).map((item) => {
+              const active = tab === item.key;
+              const activeClass =
+                item.key === "all"
+                  ? "bg-slate-900 text-white shadow-xs"
+                  : statusMeta[item.key].activeTab;
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  onClick={() => setTab(item.key)}
+                  className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-xl px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
+                    active
+                      ? activeClass
+                      : "text-slate-600 hover:bg-slate-100"
+                  }`}
                 >
-                  {statusMeta[ticket.status]?.label ?? ticket.status}
+                  <span>{item.label}</span>
+                  <span
+                    className={`rounded-full px-1.5 py-0.2 text-[10px] ${
+                      active
+                        ? "bg-white/20 text-white"
+                        : "bg-slate-200/80 text-slate-700"
+                    }`}
+                  >
+                    {statusCounts[item.key]}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="relative w-full lg:w-64">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <input
+              value={searchQuery}
+              onChange={(event) => setSearchQuery(event.target.value)}
+              placeholder="Tìm tiêu đề, nội dung..."
+              className="w-full rounded-xl border border-slate-200 bg-slate-50/70 py-1.5 pl-9 pr-8 text-xs text-slate-700 outline-none transition placeholder:text-slate-400 focus:border-blue-400 focus:bg-white"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery("")}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Ticket List */}
+      <div className="space-y-3">
+        {loadingTickets &&
+          !tickets.length &&
+          [0, 1, 2].map((item) => (
+            <div
+              key={item}
+              className="h-28 animate-pulse rounded-2xl border border-slate-100 bg-slate-50"
+            />
+          ))}
+
+        {visibleTickets.map((ticket) => {
+          const st = statusMeta[ticket.status] ?? {
+            label: ticket.status,
+            badge: "border-slate-200 bg-slate-100 text-slate-600",
+          };
+          const pr = priorityMeta[ticket.priority] ?? {
+            label: ticket.priority,
+            className: "border border-slate-200 bg-slate-100 text-slate-600",
+          };
+          return (
+            <button
+              key={ticket.id}
+              type="button"
+              onClick={() => setSelectedTicket(ticket)}
+              className="block w-full rounded-2xl border border-slate-200 bg-white p-4 text-left transition hover:border-blue-300 hover:shadow-sm cursor-pointer"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-[11px] font-semibold text-slate-700">
+                  {ticket.scope === "WORKSPACE" ? (
+                    <Building2 className="h-3.5 w-3.5 text-blue-600" />
+                  ) : (
+                    <ShieldCheck className="h-3.5 w-3.5 text-blue-600" />
+                  )}
+                  {ticket.workspace?.name ?? "Hệ thống SSFM"}
                 </span>
+                <div className="flex items-center gap-1.5">
+                  <span
+                    className={`rounded-lg px-2 py-0.5 text-[11px] ${pr.className}`}
+                  >
+                    ● {pr.label}
+                  </span>
+                  <span
+                    className={`rounded-lg border px-2 py-0.5 text-[11px] font-bold ${st.badge}`}
+                  >
+                    {st.label}
+                  </span>
+                </div>
               </div>
-              <p className="mt-3 text-xs text-slate-400">
-                Gửi lúc{" "}
-                {new Date(ticket.createdAt).toLocaleString("vi-VN", {
-                  dateStyle: "short",
-                  timeStyle: "short",
-                })}
-              </p>
+
+              <h4 className="mt-2.5 text-sm font-bold text-slate-900">
+                {ticket.subject}
+              </h4>
+              {ticket.description && (
+                <p className="mt-1 line-clamp-2 text-xs leading-5 text-slate-500">
+                  {ticket.description}
+                </p>
+              )}
+
               {ticket.resolution && (
-                <div className="mt-3 rounded-xl border border-emerald-100 bg-emerald-50 p-3 text-sm text-emerald-800">
-                  <p className="mb-1 text-xs font-bold uppercase tracking-wide text-emerald-700">
-                    Kết quả xử lý
-                  </p>
-                  <p>{ticket.resolution}</p>
+                <div className="mt-3 rounded-xl border border-emerald-100 bg-emerald-50/80 px-3 py-2 text-xs text-emerald-800">
+                  <span className="font-bold text-emerald-700">
+                    Phản hồi xử lý:{" "}
+                  </span>
+                  <span className="line-clamp-2">{ticket.resolution}</span>
                 </div>
               )}
-            </article>
-          ))}
-          {!loadingTickets && !tickets.length && (
-            <div className="rounded-2xl border border-dashed border-slate-200 px-4 py-10 text-center">
-              <LifeBuoy className="mx-auto h-7 w-7 text-slate-300" />
-              <p className="mt-2 text-sm font-semibold text-slate-600">
-                Chưa có yêu cầu hỗ trợ
+
+              <div className="mt-3 flex items-center justify-between border-t border-slate-100 pt-2.5 text-[11px] text-slate-400">
+                <span className="inline-flex items-center gap-1">
+                  <Clock className="h-3.5 w-3.5" />
+                  Gửi lúc {formatDateTime(ticket.createdAt)}
+                </span>
+                <span className="font-semibold text-blue-600">
+                  Xem chi tiết →
+                </span>
+              </div>
+            </button>
+          );
+        })}
+
+        {!loadingTickets && !visibleTickets.length && (
+          <div className="rounded-2xl border border-dashed border-slate-200 bg-white px-4 py-10 text-center">
+            <LifeBuoy className="mx-auto h-8 w-8 text-slate-300" />
+            <p className="mt-2.5 text-sm font-semibold text-slate-700">
+              {tickets.length
+                ? "Không có yêu cầu phù hợp bộ lọc"
+                : "Chưa có yêu cầu hỗ trợ nào"}
+            </p>
+            <p className="mt-1 text-xs text-slate-400">
+              {tickets.length
+                ? "Thử chuyển tab trạng thái hoặc xóa từ khóa tìm kiếm."
+                : "Khi gặp sự cố hệ thống hoặc vấn đề về workspace, bạn có thể gửi yêu cầu tại đây."}
+            </p>
+            {tickets.length ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setTab("all");
+                  setSearchQuery("");
+                }}
+                className="mt-3 inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
+              >
+                Xem tất cả yêu cầu
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setView("create")}
+                className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700 cursor-pointer"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Gửi yêu cầu đầu tiên
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Ticket Detail Modal */}
+      {selectedTicket && (
+        <div
+          className="fixed inset-0 z-[220] flex items-center justify-center bg-slate-950/55 p-4"
+          onClick={() => setSelectedTicket(null)}
+        >
+          <section
+            onClick={(event) => event.stopPropagation()}
+            className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-3xl bg-white p-6 shadow-2xl"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span
+                    className={`rounded-lg border px-2 py-0.5 text-[11px] font-bold ${
+                      statusMeta[selectedTicket.status]?.badge ??
+                      "border-slate-200 bg-slate-100 text-slate-600"
+                    }`}
+                  >
+                    {statusMeta[selectedTicket.status]?.label ??
+                      selectedTicket.status}
+                  </span>
+                  <span
+                    className={`rounded-lg px-2 py-0.5 text-[11px] ${
+                      priorityMeta[selectedTicket.priority]?.className ??
+                      "border border-slate-200 bg-slate-100 text-slate-600"
+                    }`}
+                  >
+                    ●{" "}
+                    {priorityMeta[selectedTicket.priority]?.label ??
+                      selectedTicket.priority}
+                  </span>
+                </div>
+                <h3 className="mt-2 text-lg font-bold text-slate-900">
+                  {selectedTicket.subject}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedTicket(null)}
+                className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-600 cursor-pointer"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="mt-4 grid grid-cols-2 gap-3 rounded-2xl border border-slate-100 bg-slate-50/80 p-3.5 text-xs">
+              <div>
+                <span className="text-slate-400">Phạm vi</span>
+                <p className="mt-0.5 font-semibold text-slate-800">
+                  {selectedTicket.workspace?.name ?? "Hệ thống SSFM"}
+                </p>
+              </div>
+              <div>
+                <span className="text-slate-400">Thời gian gửi</span>
+                <p className="mt-0.5 font-semibold text-slate-800">
+                  {formatDateTime(selectedTicket.createdAt)}
+                </p>
+              </div>
+              {selectedTicket.assignedTo && (
+                <div>
+                  <span className="text-slate-400">Người phụ trách</span>
+                  <p className="mt-0.5 font-semibold text-slate-800">
+                    {selectedTicket.assignedTo.fullName}
+                  </p>
+                </div>
+              )}
+              {selectedTicket.resolvedAt && (
+                <div>
+                  <span className="text-slate-400">Hoàn tất lúc</span>
+                  <p className="mt-0.5 font-semibold text-slate-800">
+                    {formatDateTime(selectedTicket.resolvedAt)}
+                  </p>
+                </div>
+              )}
+            </div>
+
+            <div className="mt-4">
+              <p className="text-xs font-bold uppercase tracking-wide text-slate-500">
+                Nội dung yêu cầu
               </p>
-              <p className="mt-1 text-xs text-slate-400">
-                Yêu cầu mới sẽ được hiển thị và cập nhật trạng thái tại đây.
+              <p className="mt-1.5 whitespace-pre-wrap rounded-2xl border border-slate-100 bg-slate-50 p-4 text-sm leading-6 text-slate-700">
+                {selectedTicket.description || "Không có mô tả chi tiết."}
               </p>
             </div>
-          )}
+
+            <div className="mt-4">
+              <p className="text-xs font-bold uppercase tracking-wide text-slate-500">
+                Kết quả xử lý
+              </p>
+              {selectedTicket.resolution ? (
+                <div className="mt-1.5 whitespace-pre-wrap rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-sm leading-6 text-emerald-900">
+                  {selectedTicket.resolution}
+                </div>
+              ) : (
+                <div className="mt-1.5 rounded-2xl border border-dashed border-slate-200 bg-slate-50/50 p-4 text-xs text-slate-500">
+                  {selectedTicket.status === "IN_PROGRESS"
+                    ? "Đội vận hành đang tiếp nhận và xử lý yêu cầu của bạn."
+                    : "Chưa có phản hồi xử lý từ đội vận hành."}
+                </div>
+              )}
+            </div>
+
+            <div className="mt-5 flex justify-end border-t border-slate-100 pt-4">
+              <button
+                type="button"
+                onClick={() => setSelectedTicket(null)}
+                className="rounded-xl bg-slate-900 px-5 py-2 text-sm font-semibold text-white transition hover:bg-slate-800 cursor-pointer"
+              >
+                Đóng
+              </button>
+            </div>
+          </section>
         </div>
-      </section>
+      )}
     </div>
   );
 }

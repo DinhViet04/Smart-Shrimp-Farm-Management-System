@@ -198,6 +198,11 @@ export class SupportService {
                 ? null
                 : undefined,
         },
+        include: {
+          workspace: { select: { id: true, name: true } },
+          requester: { select: { id: true, fullName: true, email: true } },
+          assignedTo: { select: { id: true, fullName: true, email: true } },
+        },
       });
       await tx.adminAuditLog.create({
         data: {

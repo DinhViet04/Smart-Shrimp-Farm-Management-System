@@ -3,6 +3,7 @@ import { lazy, Suspense, useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 
 import { useUnreadChatConversations } from '../hooks/useUnreadChatConversations';
+import { useActionBadgeCounts } from '../hooks/useActionBadgeCounts';
 
 import { 
 
@@ -104,6 +105,7 @@ export default function FarmerDashboard() {
   const [activeTab, setActiveTab] = useState('Dashboard');
 
   const unreadChatCount = useUnreadChatConversations(activeTab === 'Nhóm Chat');
+  const actionBadges = useActionBadgeCounts('FARMER');
 
   const [growthSubTab, setGrowthSubTab] = useState<GrowthTabType>('Theo dõi kích cỡ');
 
@@ -126,6 +128,14 @@ export default function FarmerDashboard() {
   const [envConfig, setEnvConfig] = useState<{ farmId?: string; pondId?: string } | null>(null);
 
   const [healthConfig, setHealthConfig] = useState<{ farmId?: string; pondId?: string; subTab?: 'record' | 'history' | 'incident' } | null>(null);
+
+  const [settingsTabRequest, setSettingsTabRequest] = useState<{ tab: 'profile' | 'support'; key: number }>({ tab: 'profile', key: 0 });
+
+  useEffect(() => {
+    if (activeTab !== 'Cài đặt' && settingsTabRequest.tab !== 'profile') {
+      setSettingsTabRequest({ tab: 'profile', key: 0 });
+    }
+  }, [activeTab, settingsTabRequest.tab]);
 
   const [currentUser] = useState<CurrentUser | null>(() => {
 
@@ -245,6 +255,7 @@ export default function FarmerDashboard() {
   const resolveFarmerTab = (tab: string) => {
     if (tab === 'Sự cố trang trại' || tab === 'Sự cố' || tab === 'Sự cố & Điều trị') return 'Báo cáo sự cố';
     if (tab === 'Quản Lý Kho') return 'Kho thức ăn';
+    if (tab === 'Hỗ trợ') return 'Cài đặt';
     return tab;
   };
   // Chỉ cho chuyển tới trang đang hiển thị trên thanh điều hướng (mục đã ẩn thì không mở)
@@ -376,7 +387,12 @@ export default function FarmerDashboard() {
 
               const isActive = activeTab === item.name;
 
-              const badgeCount = item.name === 'Nhóm Chat' ? unreadChatCount : 0;
+              const badgeCount =
+                item.name === 'Nhóm Chat'
+                  ? unreadChatCount
+                  : item.name === 'Báo cáo sự cố'
+                    ? actionBadges.pendingIncidents
+                    : 0;
 
 
 
@@ -779,6 +795,9 @@ export default function FarmerDashboard() {
 
                   setActiveTab('Theo dõi tăng trưởng');
 
+                } else if (tab === 'Hỗ trợ') {
+                  setSettingsTabRequest({ tab: 'support', key: Date.now() });
+                  setActiveTab('Cài đặt');
                 } else {
 
                   setActiveTab(tab);
@@ -820,6 +839,9 @@ export default function FarmerDashboard() {
 
                   setActiveTab('Báo cáo sự cố');
 
+                } else if (tab === 'Hỗ trợ') {
+                  setSettingsTabRequest({ tab: 'support', key: Date.now() });
+                  setActiveTab('Cài đặt');
                 } else {
 
                   setActiveTab(tab);
@@ -858,7 +880,10 @@ export default function FarmerDashboard() {
 
           {activeTab === 'Cài đặt' ? (
 
-             <AccountSettings />
+             <AccountSettings
+               initialTab={settingsTabRequest.tab}
+               tabRequestKey={settingsTabRequest.key}
+             />
 
           ) : activeTab === 'Kho thức ăn' ? (
 

@@ -66,6 +66,9 @@ const inferCategory = (item: NotificationItem): NotificationCategory => {
   const lowerTitle = (item.title || '').toLowerCase();
   const lowerMsg = (item.message || '').toLowerCase();
 
+  if (lowerTitle.includes('hỗ trợ') || lowerMsg.includes('ticket')) {
+    return 'SUPPORT';
+  }
   if (lowerTitle.includes('bão') || lowerTitle.includes('mưa') || lowerTitle.includes('nắng nóng') || lowerTitle.includes('thời tiết') || lowerTitle.includes('lốc xoáy')) {
     return 'WEATHER';
   }
@@ -86,9 +89,6 @@ const inferCategory = (item: NotificationItem): NotificationCategory => {
   }
   if (lowerTitle.includes('kho') || lowerMsg.includes('tồn kho') || lowerTitle.includes('vật tư')) {
     return 'INVENTORY';
-  }
-  if (lowerTitle.includes('hỗ trợ') || lowerMsg.includes('ticket')) {
-    return 'SUPPORT';
   }
   return 'SYSTEM';
 };
@@ -291,7 +291,9 @@ export default function NotificationsCenter({
       pondId: item.pondId,
     };
 
-    if (cat === 'INCIDENT' || cat === 'INCIDENT_ASSIGNMENT') {
+    if (cat === 'SUPPORT') {
+      onNavigateTab('Hỗ trợ', config);
+    } else if (cat === 'INCIDENT' || cat === 'INCIDENT_ASSIGNMENT') {
       onNavigateTab('Sự cố trang trại', config);
     } else if (cat === 'GROWTH') {
       onNavigateTab('Theo dõi tăng trưởng', config);
@@ -694,7 +696,7 @@ export default function NotificationsCenter({
                 {/* Right Action Buttons */}
                 <div className="flex items-center gap-2 shrink-0 self-end sm:self-center mt-2 sm:mt-0">
                   {/* Context Navigate Button */}
-                  {onNavigateTab && (item.pondId || item.farmId || cat === 'INCIDENT') && (
+                  {onNavigateTab && (item.pondId || item.farmId || cat === 'INCIDENT' || cat === 'SUPPORT') && (
                     <button
                       type="button"
                       onClick={(e) => {
@@ -847,7 +849,7 @@ export default function NotificationsCenter({
                   </button>
                 )}
 
-                {onNavigateTab && (selectedNotification.pondId || selectedNotification.farmId) && (
+                {onNavigateTab && (selectedNotification.pondId || selectedNotification.farmId || inferCategory(selectedNotification) === 'SUPPORT') && (
                   <button
                     type="button"
                     onClick={() => handleNavigateFromItem(selectedNotification)}

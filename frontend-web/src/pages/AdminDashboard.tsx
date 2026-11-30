@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { toast } from "react-hot-toast";
 import { createNotificationSocket } from "../services/realtime";
@@ -13,6 +13,7 @@ import {
   ChevronLeft,
   ChevronRight,
   ClipboardList,
+  Clock,
   Download,
   Eye,
   FileText,
@@ -40,6 +41,7 @@ import LoadingMotion from "../components/LoadingMotion";
 import { chatbotService, type KnowledgeDoc } from "../services/chatbot.service";
 import { apiFetch, logoutSession } from "../utils/api";
 import { useRealtimeRefresh } from "../hooks/useRealtimeRefresh";
+import { useActionBadgeCounts } from "../hooks/useActionBadgeCounts";
 
 const AccountSettings = lazy(() => import("../components/AccountSettings"));
 const FarmList = lazy(() => import("../features/farms/FarmList"));
@@ -158,6 +160,7 @@ interface WorkspaceSummary {
 }
 interface WorkspaceMember {
   id: string;
+  role?: "OWNER" | "ADMIN" | "MEMBER";
   isActive: boolean;
   joinedAt: string;
   user: AdminUser;
@@ -317,6 +320,7 @@ export default function AdminDashboard() {
   );
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const [filterPreset, setFilterPreset] = useState<AdminFilterPreset>({});
+  const actionBadges = useActionBadgeCounts("ADMIN");
   const [activeTab, setActiveTab] = useState<AdminTab>(() => {
     const saved = localStorage.getItem("adminActiveTab") as AdminTab | null;
     return [...navItems.map((item) => item.label), "Cài đặt"].includes(
@@ -417,19 +421,45 @@ export default function AdminDashboard() {
               >
                 {group.title}
               </p>
-              {group.items.map(({ label, icon: Icon }) => (
-                <button
-                  key={label}
-                  onClick={() => changeTab(label)}
-                  title={isSidebarCollapsed ? label : undefined}
-                  className={`group relative flex w-full items-center rounded-xl py-2.5 text-sm font-bold transition-all cursor-pointer ${isSidebarCollapsed ? "justify-start gap-3 px-4 lg:justify-center lg:px-2" : "gap-3 px-4"} ${activeTab === label ? "bg-gradient-to-r from-purple-600 to-violet-500 text-white shadow-lg shadow-purple-500/20" : "text-slate-600 hover:bg-purple-50 hover:text-purple-700"}`}
-                >
-                  <Icon className="h-5 w-5 shrink-0" />
-                  <span className={isSidebarCollapsed ? "lg:hidden" : ""}>
-                    {label}
-                  </span>
-                </button>
-              ))}
+              {group.items.map(({ label, icon: Icon }) => {
+                const badgeCount =
+                  label === "Hỗ trợ"
+                    ? actionBadges.openSupportTickets
+                    : label === "Giám sát sự cố"
+                      ? actionBadges.pendingIncidents
+                      : label === "Cảnh báo"
+                        ? actionBadges.activeAlerts
+                        : 0;
+                return (
+                  <button
+                    key={label}
+                    onClick={() => changeTab(label)}
+                    title={isSidebarCollapsed ? label : undefined}
+                    className={`group relative flex w-full items-center rounded-xl py-2.5 text-sm font-bold transition-all cursor-pointer ${isSidebarCollapsed ? "justify-start gap-3 px-4 lg:justify-center lg:px-2" : "gap-3 px-4"} ${activeTab === label ? "bg-gradient-to-r from-purple-600 to-violet-500 text-white shadow-lg shadow-purple-500/20" : "text-slate-600 hover:bg-purple-50 hover:text-purple-700"}`}
+                  >
+                    <Icon className="h-5 w-5 shrink-0" />
+                    <span
+                      className={`flex-1 truncate text-left ${isSidebarCollapsed ? "lg:hidden" : ""}`}
+                    >
+                      {label}
+                    </span>
+                    {badgeCount > 0 && (
+                      <>
+                        <span
+                          className={`min-w-[20px] h-[20px] px-1.5 rounded-full bg-red-500 text-white text-[11px] font-black flex items-center justify-center shadow-xs ${isSidebarCollapsed ? "lg:hidden" : ""}`}
+                        >
+                          {badgeCount > 99 ? "99+" : badgeCount}
+                        </span>
+                        {isSidebarCollapsed && (
+                          <span className="hidden lg:flex absolute top-0.5 right-1.5 min-w-[16px] h-[16px] px-1 rounded-full bg-red-500 text-white text-[9px] font-black items-center justify-center shadow-xs">
+                            {badgeCount > 99 ? "99+" : badgeCount}
+                          </span>
+                        )}
+                      </>
+                    )}
+                  </button>
+                );
+              })}
             </div>
           ))}
           <div className="space-y-1 pt-2 border-t border-slate-100">
@@ -526,6 +556,8 @@ export default function AdminDashboard() {
                 changeTab("Trang trại");
               } else if (tab === "Quản lý Ao/Vụ") {
                 changeTab("Ao & Mùa vụ", { farmId: config?.farmId });
+              } else if (tab === "Hỗ trợ") {
+                changeTab("Hỗ trợ");
               }
             }}
           />
@@ -1443,6 +1475,25 @@ function WorkspacesView({ initialStatus = "" }: { initialStatus?: string }) {
     }
   };
 
+  const filteredItems = items.filter((workspace) => {
+    if (statusFilter && workspace.status !== statusFilter) return false;
+    const keyword = search.trim().toLowerCase();
+    if (!keyword) return true;
+    const ownerName = workspace.members
+      .map((m) => m.user.fullName)
+      .join(" ")
+      .toLowerCase();
+    const ownerEmail = workspace.members
+      .map((m) => m.user.email)
+      .join(" ")
+      .toLowerCase();
+    return (
+      workspace.name.toLowerCase().includes(keyword) ||
+      ownerName.includes(keyword) ||
+      ownerEmail.includes(keyword)
+    );
+  });
+
   if (error)
     return (
       <ErrorState
@@ -1547,26 +1598,7 @@ function WorkspacesView({ initialStatus = "" }: { initialStatus?: string }) {
         </div>
       </div>
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-        {items
-          .filter((workspace) => {
-            if (statusFilter && workspace.status !== statusFilter) return false;
-            const keyword = search.trim().toLowerCase();
-            if (!keyword) return true;
-            const ownerName = workspace.members
-              .map((m) => m.user.fullName)
-              .join(" ")
-              .toLowerCase();
-            const ownerEmail = workspace.members
-              .map((m) => m.user.email)
-              .join(" ")
-              .toLowerCase();
-            return (
-              workspace.name.toLowerCase().includes(keyword) ||
-              ownerName.includes(keyword) ||
-              ownerEmail.includes(keyword)
-            );
-          })
-          .map((workspace) => (
+        {filteredItems.map((workspace) => (
             <article
               key={workspace.id}
               className="rounded-3xl border bg-white p-6 shadow-sm"
@@ -1644,10 +1676,30 @@ function WorkspacesView({ initialStatus = "" }: { initialStatus?: string }) {
               </div>
             </article>
           ))}
-        {!items.length && (
-          <div className="col-span-full rounded-3xl border bg-white p-12 text-center text-slate-500">
-            Chưa có tổ chức khách hàng. Hãy tạo tổ chức mới hoặc chuyển các
-            trang trại cũ vào workspace.
+        {!filteredItems.length && (
+          <div className="col-span-full rounded-3xl border border-dashed border-slate-200 bg-white p-12 text-center text-slate-500">
+            {items.length ? (
+              <>
+                <p className="font-bold text-slate-700">
+                  Không có tổ chức nào phù hợp bộ lọc.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearch("");
+                    setStatusFilter("");
+                  }}
+                  className="mt-3 rounded-xl border border-slate-200 px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                >
+                  Đặt lại bộ lọc
+                </button>
+              </>
+            ) : (
+              <>
+                Chưa có tổ chức khách hàng. Hãy tạo tổ chức mới hoặc chuyển các
+                trang trại cũ vào workspace.
+              </>
+            )}
           </div>
         )}
       </div>
@@ -1848,6 +1900,7 @@ function WorkspaceMembers({
   const [userId, setUserId] = useState("");
   const [email, setEmail] = useState("");
   const [userQuery, setUserQuery] = useState("");
+  const [busy, setBusy] = useState(false);
   // Chỉ tài khoản Quản lý trang trại mới làm đồng quản lý được
   const managerUsers = users.filter(
     (user) =>
@@ -1900,34 +1953,72 @@ function WorkspaceMembers({
     };
   }, [workspace.id, membersTick]);
   const add = async (payload: { userId?: string; email?: string }) => {
-    const response = await apiFetch(`/api/workspaces/${workspace.id}/members`, {
-      method: "POST",
-      body: JSON.stringify(payload),
-    });
-    if (!response.ok)
-      throw new Error(
-        await responseError(response, "Không thể thêm đồng quản lý"),
-      );
-    const body = (await response.json().catch(() => ({}))) as {
-      message?: string;
-    };
-    toast.success(body.message || "Đã thêm đồng quản lý");
-    setUserId("");
-    setEmail("");
-    await load();
-    changed();
+    setBusy(true);
+    try {
+      const response = await apiFetch(`/api/workspaces/${workspace.id}/members`, {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+      if (!response.ok)
+        throw new Error(
+          await responseError(response, "Không thể thêm đồng quản lý"),
+        );
+      const body = (await response.json().catch(() => ({}))) as {
+        message?: string;
+      };
+      toast.success(body.message || "Đã thêm đồng quản lý");
+      setUserId("");
+      setEmail("");
+      await load();
+      changed();
+    } finally {
+      setBusy(false);
+    }
   };
   const toggle = async (member: WorkspaceMember) => {
-    const response = await apiFetch(
-      `/api/workspaces/${workspace.id}/members/${member.id}`,
-      { method: "PATCH", body: JSON.stringify({ isActive: !member.isActive }) },
-    );
-    if (!response.ok)
-      throw new Error(
-        await responseError(response, "Không thể cập nhật thành viên"),
+    setBusy(true);
+    try {
+      const response = await apiFetch(
+        `/api/workspaces/${workspace.id}/members/${member.id}`,
+        { method: "PATCH", body: JSON.stringify({ isActive: !member.isActive }) },
       );
-    await load();
-    changed();
+      if (!response.ok)
+        throw new Error(
+          await responseError(response, "Không thể cập nhật thành viên"),
+        );
+      toast.success(
+        member.isActive
+          ? `Đã vô hiệu hóa ${member.user.fullName}`
+          : `Đã kích hoạt lại ${member.user.fullName}`,
+      );
+      await load();
+      changed();
+    } finally {
+      setBusy(false);
+    }
+  };
+  const transferFounder = async (member: WorkspaceMember) => {
+    setBusy(true);
+    try {
+      const response = await apiFetch(
+        `/api/workspaces/${workspace.id}/founder`,
+        {
+          method: "PATCH",
+          body: JSON.stringify({ newFounderId: member.user.id }),
+        },
+      );
+      if (!response.ok)
+        throw new Error(
+          await responseError(response, "Không thể chuyển quyền người tạo"),
+        );
+      toast.success(
+        `Đã chuyển quyền người tạo cho ${member.user.fullName}`,
+      );
+      await load();
+      changed();
+    } finally {
+      setBusy(false);
+    }
   };
   const reportError = (fallback: string) => (reason: unknown) =>
     toast.error(reason instanceof Error ? reason.message : fallback);
@@ -1987,15 +2078,15 @@ function WorkspaceMembers({
               ))}
             </select>
             <button
-              disabled={!userId}
+              disabled={busy || !userId}
               onClick={() =>
                 void add({ userId }).catch(
                   reportError("Không thể thêm đồng quản lý"),
                 )
               }
-              className="rounded-xl bg-purple-600 px-4 py-2.5 font-bold text-white disabled:opacity-50"
+              className="rounded-xl bg-purple-600 px-4 py-2.5 font-bold text-white disabled:opacity-50 cursor-pointer"
             >
-              Thêm
+              {busy ? "Đang xử lý..." : "Thêm"}
             </button>
           </div>
           <div className="flex flex-col gap-2 sm:flex-row">
@@ -2007,13 +2098,13 @@ function WorkspaceMembers({
               className="min-w-0 flex-1 rounded-xl border bg-white p-2.5 text-sm"
             />
             <button
-              disabled={!email.trim()}
+              disabled={busy || !email.trim()}
               onClick={() =>
                 void add({ email: email.trim() }).catch(
                   reportError("Không thể thêm đồng quản lý"),
                 )
               }
-              className="rounded-xl border border-purple-300 bg-white px-4 py-2.5 font-bold text-purple-700 disabled:opacity-50"
+              className="rounded-xl border border-purple-300 bg-white px-4 py-2.5 font-bold text-purple-700 disabled:opacity-50 cursor-pointer"
             >
               Thêm / Mời
             </button>
@@ -2027,31 +2118,61 @@ function WorkspaceMembers({
                   {group.label} ({group.rows.length})
                 </p>
                 <div className="mt-1 divide-y">
-                  {group.rows.map((member) => (
-                    <div
-                      key={member.id}
-                      className="flex items-center justify-between gap-3 py-3"
-                    >
-                      <div>
-                        <p className="text-sm font-black">
-                          {member.user.fullName}
-                        </p>
-                        <p className="text-xs text-slate-500">
-                          {member.user.email} · {roles[member.user.role]}
-                        </p>
-                      </div>
-                      <button
-                        onClick={() =>
-                          void toggle(member).catch(
-                            reportError("Không thể cập nhật thành viên"),
-                          )
-                        }
-                        className="rounded-lg border px-3 py-1.5 text-xs font-bold"
+                  {group.rows.map((member) => {
+                    const isFounder = member.role === "OWNER";
+                    const canPromoteFounder =
+                      member.isActive &&
+                      member.user.role === "FARM_MANAGER" &&
+                      !isFounder;
+                    return (
+                      <div
+                        key={member.id}
+                        className="flex flex-wrap items-center justify-between gap-3 py-3"
                       >
-                        {member.isActive ? "Vô hiệu hóa" : "Kích hoạt"}
-                      </button>
-                    </div>
-                  ))}
+                        <div>
+                          <p className="text-sm font-black">
+                            {member.user.fullName}
+                            {isFounder && (
+                              <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-700">
+                                Người tạo
+                              </span>
+                            )}
+                          </p>
+                          <p className="text-xs text-slate-500">
+                            {member.user.email} · {roles[member.user.role]}
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          {canPromoteFounder && (
+                            <button
+                              disabled={busy}
+                              onClick={() =>
+                                void transferFounder(member).catch(
+                                  reportError(
+                                    "Không thể chuyển quyền người tạo",
+                                  ),
+                                )
+                              }
+                              className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-bold text-amber-800 hover:bg-amber-100 disabled:opacity-40 cursor-pointer"
+                            >
+                              Đặt làm người tạo
+                            </button>
+                          )}
+                          <button
+                            disabled={busy}
+                            onClick={() =>
+                              void toggle(member).catch(
+                                reportError("Không thể cập nhật thành viên"),
+                              )
+                            }
+                            className="rounded-lg border px-3 py-1.5 text-xs font-bold disabled:opacity-40 cursor-pointer"
+                          >
+                            {member.isActive ? "Vô hiệu hóa" : "Kích hoạt"}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             ),
@@ -2082,21 +2203,27 @@ function SupportView({
   const [priorityFilter, setPriorityFilter] = useState(initialPriority);
   const [scopeFilter, setScopeFilter] = useState("");
   const [workspaceFilter, setWorkspaceFilter] = useState("");
+  const [searchQuery, setSearchQuery] = useState("");
   const [workspaces, setWorkspaces] = useState<
     Array<{ id: string; name: string }>
   >([]);
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
+  const [revision, setRevision] = useState(0);
+
   useEffect(() => {
     setStatusFilter(initialStatus);
     setPriorityFilter(initialPriority);
     setPage(1);
   }, [initialPriority, initialStatus]);
+
   useEffect(() => {
     let cancelled = false;
-    const params = new URLSearchParams({ page: String(page), pageSize: "20" });
-    if (statusFilter) params.set("status", statusFilter);
-    if (priorityFilter) params.set("priority", priorityFilter);
+    setLoading(true);
+    const params = new URLSearchParams({
+      page: String(page),
+      pageSize: "100",
+    });
     if (scopeFilter) params.set("scope", scopeFilter);
     if (workspaceFilter) params.set("workspaceId", workspaceFilter);
     void apiFetch(`/api/support-tickets?${params.toString()}`)
@@ -2130,7 +2257,8 @@ function SupportView({
     return () => {
       cancelled = true;
     };
-  }, [page, priorityFilter, scopeFilter, statusFilter, workspaceFilter]);
+  }, [page, scopeFilter, workspaceFilter, revision]);
+
   useEffect(() => {
     void apiFetch("/api/workspaces")
       .then((response) => (response.ok ? response.json() : []))
@@ -2138,6 +2266,7 @@ function SupportView({
         setWorkspaces(value),
       );
   }, []);
+
   useEffect(() => {
     const token = localStorage.getItem("accessToken");
     if (!token) return;
@@ -2145,17 +2274,15 @@ function SupportView({
       transports: ["websocket", "polling"],
       reconnectionAttempts: 10,
     });
-    const matchesFilters = (ticket: SupportTicket) =>
-      (!statusFilter || ticket.status === statusFilter) &&
-      (!priorityFilter || ticket.priority === priorityFilter) &&
+    const matchesServerScope = (ticket: SupportTicket) =>
       (!scopeFilter || ticket.scope === scopeFilter) &&
       (!workspaceFilter || ticket.workspaceId === workspaceFilter);
     const handleCreated = (ticket: SupportTicket) => {
-      if (page !== 1 || !matchesFilters(ticket)) return;
+      if (page !== 1 || !matchesServerScope(ticket)) return;
       setItems((current) =>
         [ticket, ...current.filter((item) => item.id !== ticket.id)].slice(
           0,
-          20,
+          100,
         ),
       );
     };
@@ -2163,11 +2290,9 @@ function SupportView({
       updated: Partial<SupportTicket> & Pick<SupportTicket, "id">,
     ) => {
       setItems((current) =>
-        current.flatMap((ticket) => {
-          if (ticket.id !== updated.id) return [ticket];
-          const merged = { ...ticket, ...updated };
-          return matchesFilters(merged) ? [merged] : [];
-        }),
+        current.map((ticket) =>
+          ticket.id === updated.id ? { ...ticket, ...updated } : ticket,
+        ),
       );
       setSelected((current) =>
         current?.id === updated.id ? { ...current, ...updated } : current,
@@ -2180,7 +2305,90 @@ function SupportView({
       socket.off("supportTicketUpdated", handleUpdated);
       socket.disconnect();
     };
-  }, [page, priorityFilter, scopeFilter, statusFilter, workspaceFilter]);
+  }, [page, scopeFilter, workspaceFilter]);
+
+  const stats = useMemo(() => {
+    const openCount = items.filter((t) => t.status === "OPEN").length;
+    const inProgressCount = items.filter(
+      (t) => t.status === "IN_PROGRESS",
+    ).length;
+    const resolvedCount = items.filter((t) => t.status === "RESOLVED").length;
+    const closedCount = items.filter((t) => t.status === "CLOSED").length;
+    const criticalCount = items.filter(
+      (t) =>
+        t.status !== "RESOLVED" &&
+        t.status !== "CLOSED" &&
+        (t.priority === "URGENT" || t.priority === "HIGH"),
+    ).length;
+    return {
+      openCount,
+      inProgressCount,
+      resolvedCount,
+      closedCount,
+      criticalCount,
+      total: items.length,
+    };
+  }, [items]);
+
+  const preStatusItems = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return items.filter((ticket) => {
+      if (priorityFilter === "CRITICAL") {
+        if (
+          ticket.status === "RESOLVED" ||
+          ticket.status === "CLOSED" ||
+          (ticket.priority !== "URGENT" && ticket.priority !== "HIGH")
+        ) {
+          return false;
+        }
+      } else if (priorityFilter && ticket.priority !== priorityFilter) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        ticket.subject.toLowerCase().includes(q) ||
+        ticket.description.toLowerCase().includes(q) ||
+        ticket.requester.fullName.toLowerCase().includes(q) ||
+        ticket.requester.email.toLowerCase().includes(q) ||
+        (ticket.workspace?.name || "hệ thống ssfm").toLowerCase().includes(q)
+      );
+    });
+  }, [items, priorityFilter, searchQuery]);
+
+  const tabCounts = useMemo(
+    () => ({
+      all: preStatusItems.length,
+      OPEN: preStatusItems.filter((t) => t.status === "OPEN").length,
+      IN_PROGRESS: preStatusItems.filter((t) => t.status === "IN_PROGRESS")
+        .length,
+      RESOLVED: preStatusItems.filter((t) => t.status === "RESOLVED").length,
+      CLOSED: preStatusItems.filter((t) => t.status === "CLOSED").length,
+    }),
+    [preStatusItems],
+  );
+
+  const visibleItems = useMemo(() => {
+    if (!statusFilter) return preStatusItems;
+    return preStatusItems.filter((t) => t.status === statusFilter);
+  }, [preStatusItems, statusFilter]);
+
+  const hasActiveFilters = Boolean(
+    statusFilter ||
+      priorityFilter ||
+      scopeFilter ||
+      workspaceFilter ||
+      searchQuery.trim(),
+  );
+
+  const resetFilters = () => {
+    setStatusFilter("");
+    setPriorityFilter("");
+    setScopeFilter("");
+    setWorkspaceFilter("");
+    setSearchQuery("");
+    setPage(1);
+  };
+
   const update = async (status: SupportTicket["status"]) => {
     if (!selected || updating) return;
     setUpdatingStatus(status);
@@ -2202,11 +2410,7 @@ function SupportView({
       const updated = (await response.json()) as Partial<SupportTicket>;
       const merged: SupportTicket = { ...selected, ...updated, status };
       setItems((current) =>
-        statusFilter && statusFilter !== status
-          ? current.filter((ticket) => ticket.id !== merged.id)
-          : current.map((ticket) =>
-            ticket.id === merged.id ? merged : ticket,
-          ),
+        current.map((ticket) => (ticket.id === merged.id ? merged : ticket)),
       );
       if (status === "CLOSED") setSelected(null);
       else setSelected(merged);
@@ -2225,7 +2429,8 @@ function SupportView({
       setUpdatingStatus(null);
     }
   };
-  if (loading)
+
+  if (loading && !items.length)
     return (
       <LoadingMotion
         mode="card"
@@ -2233,15 +2438,233 @@ function SupportView({
         color="purple"
       />
     );
+
   return (
     <div className="mx-auto max-w-7xl space-y-5">
-      <div className="rounded-3xl border bg-white p-6">
-        <h2 className="font-black">Trung tâm hỗ trợ khách hàng</h2>
-        <p className="text-xs text-slate-500">
-          Ticket gồm lỗi hệ thống và vấn đề thuộc từng workspace, đồng thời lưu
-          dấu thao tác xử lý.
-        </p>
-        <div className="mt-4 grid gap-3 md:grid-cols-4">
+      {/* Header + Stats Banner */}
+      <div className="rounded-3xl border border-slate-200/90 bg-white p-6 shadow-xs">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-center gap-3.5">
+            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-purple-600 text-white shadow-md shadow-purple-500/20">
+              <LifeBuoy className="h-6 w-6" />
+            </div>
+            <div>
+              <h2 className="text-xl font-black tracking-tight text-slate-900">
+                Trung tâm hỗ trợ khách hàng
+              </h2>
+              <p className="mt-0.5 text-xs text-slate-500 sm:text-sm">
+                Tiếp nhận và xử lý yêu cầu lỗi hệ thống hoặc vấn đề thuộc từng
+                workspace.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setRevision((value) => value + 1)}
+            disabled={loading}
+            title="Tải lại danh sách"
+            className="inline-flex h-10 items-center gap-2 self-start rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-xs font-bold text-slate-700 transition hover:bg-slate-100 sm:self-auto cursor-pointer"
+          >
+            <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
+            Làm mới
+          </button>
+        </div>
+
+        {/* 4 Clickable Stats Cards */}
+        <div className="mt-5 grid grid-cols-2 gap-3 border-t border-slate-100 pt-4 sm:grid-cols-4">
+          <button
+            type="button"
+            onClick={() => setStatusFilter(statusFilter === "OPEN" ? "" : "OPEN")}
+            className={`rounded-2xl border p-3.5 text-left transition cursor-pointer ${
+              statusFilter === "OPEN"
+                ? "border-amber-400 bg-amber-50/80 ring-2 ring-amber-400/20"
+                : "border-slate-200 bg-slate-50/60 hover:bg-white"
+            }`}
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold text-amber-900">
+                Chờ tiếp nhận
+              </span>
+              <span className="h-2 w-2 rounded-full bg-amber-500" />
+            </div>
+            <div className="mt-1 text-2xl font-black text-amber-800">
+              {stats.openCount}
+            </div>
+            <p className="mt-0.5 text-[11px] text-amber-700">
+              Ticket mới gửi lên
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              setStatusFilter(
+                statusFilter === "IN_PROGRESS" ? "" : "IN_PROGRESS",
+              )
+            }
+            className={`rounded-2xl border p-3.5 text-left transition cursor-pointer ${
+              statusFilter === "IN_PROGRESS"
+                ? "border-purple-400 bg-purple-50/80 ring-2 ring-purple-400/20"
+                : "border-slate-200 bg-slate-50/60 hover:bg-white"
+            }`}
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold text-purple-900">
+                Đang xử lý
+              </span>
+              <span className="h-2 w-2 rounded-full bg-purple-500" />
+            </div>
+            <div className="mt-1 text-2xl font-black text-purple-800">
+              {stats.inProgressCount}
+            </div>
+            <p className="mt-0.5 text-[11px] text-purple-700">
+              Đã tiếp nhận xử lý
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              setStatusFilter(statusFilter === "RESOLVED" ? "" : "RESOLVED")
+            }
+            className={`rounded-2xl border p-3.5 text-left transition cursor-pointer ${
+              statusFilter === "RESOLVED"
+                ? "border-emerald-400 bg-emerald-50/80 ring-2 ring-emerald-400/20"
+                : "border-slate-200 bg-slate-50/60 hover:bg-white"
+            }`}
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold text-emerald-900">
+                Đã xử lý
+              </span>
+              <span className="h-2 w-2 rounded-full bg-emerald-500" />
+            </div>
+            <div className="mt-1 text-2xl font-black text-emerald-800">
+              {stats.resolvedCount}
+            </div>
+            <p className="mt-0.5 text-[11px] text-emerald-700">
+              Đã có phản hồi xong
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setStatusFilter("");
+              setPriorityFilter(
+                priorityFilter === "CRITICAL" ? "" : "CRITICAL",
+              );
+            }}
+            className={`rounded-2xl border p-3.5 text-left transition cursor-pointer ${
+              priorityFilter === "CRITICAL"
+                ? "border-rose-400 bg-rose-50 ring-2 ring-rose-400/20"
+                : "border-rose-200 bg-rose-50/60 hover:bg-rose-50"
+            }`}
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold text-rose-900">
+                Khẩn cấp / Cao
+              </span>
+              {stats.criticalCount > 0 && (
+                <span className="h-2.5 w-2.5 animate-ping rounded-full bg-rose-600" />
+              )}
+            </div>
+            <div className="mt-1 text-2xl font-black text-rose-800">
+              {stats.criticalCount}
+            </div>
+            <p className="mt-0.5 text-[11px] text-rose-700">
+              Chưa xử lý, cần ưu tiên
+            </p>
+          </button>
+        </div>
+      </div>
+
+      {/* Filter & Status Tab Toolbar */}
+      <div className="space-y-3 rounded-3xl border border-slate-200/90 bg-white p-4 shadow-xs">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 lg:pb-0">
+            {(
+              [
+                {
+                  key: "",
+                  label: "Tất cả",
+                  count: tabCounts.all,
+                  activeClass: "bg-slate-900 text-white shadow-xs",
+                },
+                {
+                  key: "OPEN",
+                  label: "Chờ tiếp nhận",
+                  count: tabCounts.OPEN,
+                  activeClass: "bg-amber-500 text-white shadow-xs",
+                },
+                {
+                  key: "IN_PROGRESS",
+                  label: "Đang xử lý",
+                  count: tabCounts.IN_PROGRESS,
+                  activeClass: "bg-purple-600 text-white shadow-xs",
+                },
+                {
+                  key: "RESOLVED",
+                  label: "Đã xử lý",
+                  count: tabCounts.RESOLVED,
+                  activeClass: "bg-emerald-600 text-white shadow-xs",
+                },
+                {
+                  key: "CLOSED",
+                  label: "Đã đóng",
+                  count: tabCounts.CLOSED,
+                  activeClass: "bg-slate-700 text-white shadow-xs",
+                },
+              ] as const
+            ).map((item) => {
+              const active = statusFilter === item.key;
+              return (
+                <button
+                  key={item.key || "all"}
+                  type="button"
+                  onClick={() => setStatusFilter(item.key)}
+                  className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-xl px-3.5 py-2 text-xs font-bold transition cursor-pointer ${
+                    active
+                      ? item.activeClass
+                      : "text-slate-600 hover:bg-slate-100"
+                  }`}
+                >
+                  <span>{item.label}</span>
+                  <span
+                    className={`rounded-full px-1.5 py-0.2 text-[10px] ${
+                      active
+                        ? "bg-white/20 text-white"
+                        : "bg-slate-200 text-slate-700"
+                    }`}
+                  >
+                    {item.count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="relative w-full lg:w-72">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <input
+              value={searchQuery}
+              onChange={(event) => setSearchQuery(event.target.value)}
+              placeholder="Tìm tiêu đề, người gửi, workspace..."
+              className="w-full rounded-xl border border-slate-200 bg-slate-50/70 py-2 pl-9 pr-8 text-xs text-slate-700 outline-none transition placeholder:text-slate-400 focus:border-purple-400 focus:bg-white"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery("")}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5 border-t border-slate-100 pt-3">
           <select
             value={scopeFilter}
             onChange={(event) => {
@@ -2249,7 +2672,7 @@ function SupportView({
               setWorkspaceFilter("");
               setPage(1);
             }}
-            className="rounded-xl border p-2.5 text-sm"
+            className="rounded-xl border border-slate-200 bg-slate-50/60 px-3 py-2 text-xs font-semibold text-slate-700 outline-none focus:border-purple-400 focus:bg-white"
           >
             <option value="">Mọi phạm vi</option>
             <option value="SYSTEM">Hệ thống SSFM</option>
@@ -2263,7 +2686,7 @@ function SupportView({
               setScopeFilter(event.target.value ? "WORKSPACE" : scopeFilter);
               setPage(1);
             }}
-            className="rounded-xl border p-2.5 text-sm disabled:bg-slate-100"
+            className="rounded-xl border border-slate-200 bg-slate-50/60 px-3 py-2 text-xs font-semibold text-slate-700 outline-none focus:border-purple-400 focus:bg-white disabled:bg-slate-100 disabled:text-slate-400"
           >
             <option value="">Tất cả workspace</option>
             {workspaces.map((workspace) => (
@@ -2273,142 +2696,244 @@ function SupportView({
             ))}
           </select>
           <select
-            value={statusFilter}
-            onChange={(event) => {
-              setStatusFilter(event.target.value);
-              setPage(1);
-            }}
-            className="rounded-xl border p-2.5 text-sm"
-          >
-            <option value="">Tất cả trạng thái</option>
-            <option value="OPEN">Mới</option>
-            <option value="IN_PROGRESS">Đang xử lý</option>
-            <option value="RESOLVED">Đã xử lý</option>
-            <option value="CLOSED">Đã đóng</option>
-          </select>
-          <select
             value={priorityFilter}
-            onChange={(event) => {
-              setPriorityFilter(event.target.value);
-              setPage(1);
-            }}
-            className="rounded-xl border p-2.5 text-sm"
+            onChange={(event) => setPriorityFilter(event.target.value)}
+            className="rounded-xl border border-slate-200 bg-slate-50/60 px-3 py-2 text-xs font-semibold text-slate-700 outline-none focus:border-purple-400 focus:bg-white"
           >
             <option value="">Mọi mức ưu tiên</option>
+            <option value="CRITICAL">Khẩn cấp & Cao (chưa xử lý)</option>
             <option value="URGENT">Khẩn cấp</option>
             <option value="HIGH">Cao</option>
             <option value="MEDIUM">Trung bình</option>
             <option value="LOW">Thấp</option>
           </select>
+          {hasActiveFilters && (
+            <button
+              type="button"
+              onClick={resetFilters}
+              className="ml-auto inline-flex items-center gap-1 rounded-xl border border-slate-200 px-3 py-2 text-xs font-bold text-slate-600 transition hover:bg-slate-50 cursor-pointer"
+            >
+              <X className="h-3.5 w-3.5" />
+              Đặt lại bộ lọc
+            </button>
+          )}
         </div>
       </div>
+
+      {/* Ticket Grid */}
       <div className="grid gap-4 md:grid-cols-2">
-        {items.map((ticket) => (
+        {visibleItems.map((ticket) => (
           <button
             key={ticket.id}
+            type="button"
             onClick={() => {
               setSelected(ticket);
               setResolution(ticket.resolution || "");
             }}
-            className="rounded-3xl border bg-white p-6 text-left shadow-sm"
+            className="flex flex-col justify-between rounded-3xl border border-slate-200/90 bg-white p-5 text-left shadow-xs transition hover:border-purple-300 hover:shadow-md cursor-pointer"
           >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs font-black text-purple-700">
-                {ticket.workspace?.name ?? "Hệ thống SSFM"}
-              </span>
-              <div className="flex items-center gap-1.5">
-                <span
-                  className={`rounded-lg px-2 py-0.5 text-[11px] font-bold ${ticketPriorityColors[ticket.priority]}`}
-                >
-                  {ticketPriorityLabels[ticket.priority]}
+            <div>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 rounded-lg border border-purple-100 bg-purple-50/70 px-2.5 py-1 text-xs font-bold text-purple-700">
+                  {ticket.scope === "WORKSPACE" ? (
+                    <Building2 className="h-3.5 w-3.5" />
+                  ) : (
+                    <ShieldCheck className="h-3.5 w-3.5" />
+                  )}
+                  {ticket.workspace?.name ?? "Hệ thống SSFM"}
                 </span>
-                <span
-                  className={`rounded-lg px-2 py-0.5 text-[11px] font-bold ${ticketStatusColors[ticket.status]}`}
-                >
-                  {ticketStatusLabels[ticket.status]}
-                </span>
+                <div className="flex items-center gap-1.5">
+                  <span
+                    className={`rounded-lg px-2 py-0.5 text-[11px] font-bold ${ticketPriorityColors[ticket.priority]}`}
+                  >
+                    ● {ticketPriorityLabels[ticket.priority]}
+                  </span>
+                  <span
+                    className={`rounded-lg px-2 py-0.5 text-[11px] font-bold ${ticketStatusColors[ticket.status]}`}
+                  >
+                    {ticketStatusLabels[ticket.status]}
+                  </span>
+                </div>
               </div>
+              <h3 className="mt-3 text-base font-black text-slate-900">
+                {ticket.subject}
+              </h3>
+              <p className="mt-1.5 line-clamp-2 text-sm leading-5 text-slate-500">
+                {ticket.description}
+              </p>
+              {ticket.resolution && (
+                <div className="mt-3 rounded-xl border border-emerald-100 bg-emerald-50/80 px-3 py-2 text-xs text-emerald-800">
+                  <span className="font-bold text-emerald-700">Phản hồi: </span>
+                  <span className="line-clamp-1">{ticket.resolution}</span>
+                </div>
+              )}
             </div>
-            <h3 className="mt-3 font-black">{ticket.subject}</h3>
-            <p className="mt-2 line-clamp-2 text-sm text-slate-500">
-              {ticket.description}
-            </p>
-            <p className="mt-4 text-xs text-slate-400">
-              {ticket.requester.fullName} ·{" "}
-              {new Date(ticket.createdAt).toLocaleString("vi-VN")}
-            </p>
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3 text-xs text-slate-400">
+              <span className="font-medium text-slate-600">
+                {ticket.requester.fullName}
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <Clock className="h-3.5 w-3.5" />
+                {new Date(ticket.createdAt).toLocaleString("vi-VN", {
+                  dateStyle: "short",
+                  timeStyle: "short",
+                })}
+              </span>
+            </div>
           </button>
         ))}
       </div>
-      {!items.length && !loading && (
-        <div className="rounded-3xl border bg-white p-12 text-center text-slate-500">
-          Không có yêu cầu phù hợp bộ lọc.
+
+      {!visibleItems.length && !loading && (
+        <div className="rounded-3xl border border-dashed border-slate-200 bg-white p-12 text-center">
+          <LifeBuoy className="mx-auto h-9 w-9 text-slate-300" />
+          <p className="mt-3 text-sm font-bold text-slate-700">
+            Không có yêu cầu phù hợp bộ lọc
+          </p>
+          <p className="mt-1 text-xs text-slate-400">
+            Thử chuyển trạng thái hoặc xóa điều kiện tìm kiếm để xem thêm.
+          </p>
+          {hasActiveFilters && (
+            <button
+              type="button"
+              onClick={resetFilters}
+              className="mt-4 rounded-xl border border-slate-200 px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 cursor-pointer"
+            >
+              Đặt lại bộ lọc
+            </button>
+          )}
         </div>
       )}
-      <div className="flex items-center justify-end gap-3">
-        <button
-          disabled={page <= 1}
-          onClick={() => setPage((value) => value - 1)}
-          className="rounded-xl border px-4 py-2 text-sm font-bold disabled:opacity-40"
-        >
-          Trang trước
-        </button>
-        <span className="text-sm text-slate-500">
-          {page}/{totalPages}
-        </span>
-        <button
-          disabled={page >= totalPages}
-          onClick={() => setPage((value) => value + 1)}
-          className="rounded-xl border px-4 py-2 text-sm font-bold disabled:opacity-40"
-        >
-          Trang sau
-        </button>
-      </div>
+
+      {totalPages > 1 && (
+        <div className="flex items-center justify-end gap-3">
+          <button
+            disabled={page <= 1}
+            onClick={() => setPage((value) => value - 1)}
+            className="rounded-xl border px-4 py-2 text-sm font-bold disabled:opacity-40 cursor-pointer"
+          >
+            Trang trước
+          </button>
+          <span className="text-sm text-slate-500">
+            {page}/{totalPages}
+          </span>
+          <button
+            disabled={page >= totalPages}
+            onClick={() => setPage((value) => value + 1)}
+            className="rounded-xl border px-4 py-2 text-sm font-bold disabled:opacity-40 cursor-pointer"
+          >
+            Trang sau
+          </button>
+        </div>
+      )}
+
+      {/* Detail & Action Modal */}
       {selected && (
-        <div className="fixed inset-0 z-[220] flex items-center justify-center bg-slate-950/55 p-4">
-          <section className="w-full max-w-xl rounded-3xl bg-white p-6">
-            <div className="flex justify-between">
-              <div>
-                <h3 className="text-xl font-black">{selected.subject}</h3>
-                <p className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-slate-500">
-                  <span>{selected.workspace?.name ?? "Hệ thống SSFM"}</span>
-                  <span>·</span>
+        <div
+          className="fixed inset-0 z-[220] flex items-center justify-center bg-slate-950/55 p-4"
+          onClick={() => {
+            if (!updating) setSelected(null);
+          }}
+        >
+          <section
+            onClick={(event) => event.stopPropagation()}
+            className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-3xl bg-white p-6 shadow-2xl"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-1.5">
                   <span
-                    className={`rounded px-1.5 py-0.5 font-bold ${ticketStatusColors[selected.status]}`}
+                    className={`rounded-lg px-2 py-0.5 text-[11px] font-bold ${ticketStatusColors[selected.status]}`}
                   >
                     {ticketStatusLabels[selected.status]}
                   </span>
                   <span
-                    className={`rounded px-1.5 py-0.5 font-bold ${ticketPriorityColors[selected.priority]}`}
+                    className={`rounded-lg px-2 py-0.5 text-[11px] font-bold ${ticketPriorityColors[selected.priority]}`}
                   >
-                    {ticketPriorityLabels[selected.priority]}
+                    ● {ticketPriorityLabels[selected.priority]}
                   </span>
-                </p>
+                </div>
+                <h3 className="mt-2 text-xl font-black text-slate-900">
+                  {selected.subject}
+                </h3>
               </div>
               <button
                 disabled={updating}
                 onClick={() => setSelected(null)}
-                className="rounded-lg p-1 text-slate-500 transition hover:bg-slate-100 disabled:opacity-40"
+                className="rounded-lg p-1.5 text-slate-500 transition hover:bg-slate-100 disabled:opacity-40 cursor-pointer"
               >
-                <X />
+                <X className="h-5 w-5" />
               </button>
             </div>
-            <p className="mt-4 whitespace-pre-wrap rounded-2xl bg-slate-50 p-4 text-sm">
-              {selected.description}
-            </p>
+
+            <div className="mt-4 grid grid-cols-2 gap-3 rounded-2xl border border-slate-100 bg-slate-50/80 p-3.5 text-xs">
+              <div>
+                <span className="text-slate-400">Người gửi</span>
+                <p className="mt-0.5 font-semibold text-slate-800">
+                  {selected.requester.fullName}
+                </p>
+                <p className="truncate text-[11px] text-slate-500">
+                  {selected.requester.email}
+                </p>
+              </div>
+              <div>
+                <span className="text-slate-400">Phạm vi</span>
+                <p className="mt-0.5 font-semibold text-slate-800">
+                  {selected.workspace?.name ?? "Hệ thống SSFM"}
+                </p>
+              </div>
+              <div>
+                <span className="text-slate-400">Thời gian gửi</span>
+                <p className="mt-0.5 font-semibold text-slate-800">
+                  {new Date(selected.createdAt).toLocaleString("vi-VN", {
+                    dateStyle: "short",
+                    timeStyle: "short",
+                  })}
+                </p>
+              </div>
+              <div>
+                <span className="text-slate-400">Người phụ trách</span>
+                <p className="mt-0.5 font-semibold text-slate-800">
+                  {selected.assignedTo?.fullName ?? "Chưa phân công"}
+                </p>
+              </div>
+            </div>
+
+            <div className="mt-4">
+              <p className="text-xs font-bold uppercase tracking-wide text-slate-500">
+                Mô tả chi tiết
+              </p>
+              <p className="mt-1.5 whitespace-pre-wrap rounded-2xl border border-slate-100 bg-slate-50 p-4 text-sm leading-6 text-slate-700">
+                {selected.description}
+              </p>
+            </div>
+
+            {selected.resolution && selected.status !== "IN_PROGRESS" && (
+              <div className="mt-4">
+                <p className="text-xs font-bold uppercase tracking-wide text-emerald-700">
+                  Kết quả xử lý
+                </p>
+                <p className="mt-1.5 whitespace-pre-wrap rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-sm leading-6 text-emerald-900">
+                  {selected.resolution}
+                </p>
+              </div>
+            )}
+
             {selected.status === "IN_PROGRESS" && (
-              <label className="mt-4 block text-sm font-bold">
+              <label className="mt-4 block text-sm font-bold text-slate-800">
                 Kết quả xử lý
                 <textarea
                   disabled={updating}
                   value={resolution}
                   onChange={(event) => setResolution(event.target.value)}
                   rows={4}
-                  className="mt-2 w-full rounded-xl border p-3 disabled:bg-slate-50"
+                  placeholder="Nhập hướng dẫn khắc phục hoặc kết quả đã xử lý để gửi lại cho người dùng..."
+                  className="mt-1.5 w-full rounded-xl border border-slate-200 p-3 text-sm font-normal outline-none focus:border-purple-400 focus:ring-4 focus:ring-purple-100 disabled:bg-slate-50"
                 />
               </label>
             )}
-            <div className="mt-5 flex justify-end gap-2">
+
+            <div className="mt-5 flex flex-wrap justify-end gap-2 border-t border-slate-100 pt-4">
               {selected.status === "OPEN" && (
                 <button
                   disabled={updating}
@@ -2421,7 +2946,7 @@ function SupportView({
                       ),
                     )
                   }
-                  className="inline-flex min-w-28 items-center justify-center gap-2 rounded-xl bg-purple-600 px-4 py-2.5 font-black text-white disabled:cursor-wait disabled:opacity-60"
+                  className="inline-flex min-w-28 items-center justify-center gap-2 rounded-xl bg-purple-600 px-4 py-2.5 text-sm font-black text-white transition hover:bg-purple-700 disabled:cursor-wait disabled:opacity-60 cursor-pointer"
                 >
                   {updatingStatus === "IN_PROGRESS" && (
                     <Loader2 className="h-4 w-4 animate-spin" />
@@ -2443,7 +2968,7 @@ function SupportView({
                       ),
                     )
                   }
-                  className="inline-flex min-w-28 items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 font-black text-white disabled:cursor-not-allowed disabled:opacity-50"
+                  className="inline-flex min-w-28 items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-black text-white transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
                 >
                   {updatingStatus === "RESOLVED" && (
                     <Loader2 className="h-4 w-4 animate-spin" />
@@ -2464,7 +2989,7 @@ function SupportView({
                         ),
                       )
                     }
-                    className="inline-flex min-w-24 items-center justify-center gap-2 rounded-xl border px-4 py-2.5 font-bold disabled:cursor-wait disabled:opacity-50"
+                    className="inline-flex min-w-24 items-center justify-center gap-2 rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-bold text-slate-700 transition hover:bg-slate-50 disabled:cursor-wait disabled:opacity-50 cursor-pointer"
                   >
                     {updatingStatus === "IN_PROGRESS" && (
                       <Loader2 className="h-4 w-4 animate-spin" />
@@ -2484,7 +3009,7 @@ function SupportView({
                         ),
                       )
                     }
-                    className="inline-flex min-w-28 items-center justify-center gap-2 rounded-xl bg-slate-800 px-4 py-2.5 font-black text-white disabled:cursor-wait disabled:opacity-50"
+                    className="inline-flex min-w-28 items-center justify-center gap-2 rounded-xl bg-slate-800 px-4 py-2.5 text-sm font-black text-white transition hover:bg-slate-900 disabled:cursor-wait disabled:opacity-50 cursor-pointer"
                   >
                     {updatingStatus === "CLOSED" && (
                       <Loader2 className="h-4 w-4 animate-spin" />

@@ -11,6 +11,7 @@ import { type GrowthTabType } from '../features/growth/GrowthHeaderTabs';
 import LoadingMotion from '../components/LoadingMotion';
 import { logoutSession } from '../utils/api';
 import { useUnreadChatConversations } from '../hooks/useUnreadChatConversations';
+import { useActionBadgeCounts } from '../hooks/useActionBadgeCounts';
 
 const AccountSettings = lazy(() => import('../components/AccountSettings'));
 const FarmList = lazy(() => import('../features/farms/FarmList'));
@@ -39,6 +40,7 @@ export default function Dashboard() {
   const navigate = useNavigate();
   const [activeTab, setActiveTab] = useState('Dashboard');
   const unreadChatCount = useUnreadChatConversations(activeTab === 'Nhóm Chat');
+  const actionBadges = useActionBadgeCounts('FARM_MANAGER');
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(() => {
     return localStorage.getItem('sidebar_collapsed') === 'true';
   });
@@ -93,6 +95,16 @@ export default function Dashboard() {
     farmId?: string;
     pondId?: string;
   } | null>(null);
+  const [settingsTabRequest, setSettingsTabRequest] = useState<{
+    tab: 'profile' | 'support';
+    key: number;
+  }>({ tab: 'profile', key: 0 });
+
+  useEffect(() => {
+    if (activeTab !== 'Cài đặt' && settingsTabRequest.tab !== 'profile') {
+      setSettingsTabRequest({ tab: 'profile', key: 0 });
+    }
+  }, [activeTab, settingsTabRequest.tab]);
 
   const [healthConfig, setHealthConfig] = useState<{
     farmId?: string;
@@ -240,7 +252,12 @@ export default function Dashboard() {
           <nav className={isSidebarCollapsed ? 'space-y-1.5 flex flex-col items-center w-full' : 'space-y-1.5 w-full'}>
             {navItems.map((item) => {
               const isActive = activeTab === item.name;
-              const badgeCount = item.name === 'Nhóm Chat' ? unreadChatCount : 0;
+              const badgeCount =
+                item.name === 'Nhóm Chat'
+                  ? unreadChatCount
+                  : item.name === 'Sự cố trang trại'
+                    ? actionBadges.pendingIncidents
+                    : 0;
 
               if (isSidebarCollapsed) {
                 return (
@@ -438,6 +455,9 @@ export default function Dashboard() {
                     setGrowthSubTab('Theo dõi kích cỡ');
                   }
                   setActiveTab('Theo dõi tăng trưởng');
+                } else if (tab === 'Hỗ trợ') {
+                  setSettingsTabRequest({ tab: 'support', key: Date.now() });
+                  setActiveTab('Cài đặt');
                 } else {
                   setActiveTab(tab);
                 }
@@ -456,6 +476,9 @@ export default function Dashboard() {
                 if (tab === 'Sự cố & Điều trị') {
                   setHealthConfig(prev => ({ ...prev, subTab: 'incident' }));
                   setActiveTab('Sức khỏe tôm');
+                } else if (tab === 'Hỗ trợ') {
+                  setSettingsTabRequest({ tab: 'support', key: Date.now() });
+                  setActiveTab('Cài đặt');
                 } else {
                   setActiveTab(tab);
                 }
@@ -475,7 +498,10 @@ export default function Dashboard() {
             </div>
           }>
           {activeTab === 'Cài đặt' ? (
-            <AccountSettings />
+            <AccountSettings
+              initialTab={settingsTabRequest.tab}
+              tabRequestKey={settingsTabRequest.key}
+            />
           ) : activeTab === 'Quản lý Trang Trại' ? (
             <FarmList onNavigateToPonds={handleNavigateToPonds} />
           ) : activeTab === 'Quản lý Ao/Vụ' ? (

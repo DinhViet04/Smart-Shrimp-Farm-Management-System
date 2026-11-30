@@ -23,6 +23,7 @@ import { type GrowthTabType } from '../features/growth/GrowthHeaderTabs';
 import LoadingMotion from '../components/LoadingMotion';
 import { logoutSession } from '../utils/api';
 import { useUnreadChatConversations } from '../hooks/useUnreadChatConversations';
+import { useActionBadgeCounts } from '../hooks/useActionBadgeCounts';
 
 const AccountSettings = lazy(() => import('../components/AccountSettings'));
 const EnvironmentDashboard = lazy(() => import('../features/environment/EnvironmentDashboard'));
@@ -48,6 +49,7 @@ export default function TechnicianDashboard() {
   const navigate = useNavigate();
   const [activeTab, setActiveTab] = useState('Dashboard');
   const unreadChatCount = useUnreadChatConversations(activeTab === 'Nhóm Chat');
+  const actionBadges = useActionBadgeCounts('TECHNICIAN');
   const [growthSubTab, setGrowthSubTab] = useState<GrowthTabType>('Theo dõi kích cỡ');
   const [growthConfig, setGrowthConfig] = useState<{ farmId?: string; pondId?: string; cropId?: string } | null>(() => {
     const savedPondId = localStorage.getItem('growth_active_pond_id');
@@ -59,6 +61,13 @@ export default function TechnicianDashboard() {
   });
   const [envConfig, setEnvConfig] = useState<{ farmId?: string; pondId?: string } | null>(null);
   const [healthConfig, setHealthConfig] = useState<{ farmId?: string; pondId?: string; subTab?: 'record' | 'history' | 'incident' } | null>(null);
+  const [settingsTabRequest, setSettingsTabRequest] = useState<{ tab: 'profile' | 'support'; key: number }>({ tab: 'profile', key: 0 });
+
+  useEffect(() => {
+    if (activeTab !== 'Cài đặt' && settingsTabRequest.tab !== 'profile') {
+      setSettingsTabRequest({ tab: 'profile', key: 0 });
+    }
+  }, [activeTab, settingsTabRequest.tab]);
   const [currentUser] = useState<CurrentUser | null>(() => {
     const userStr = localStorage.getItem('user');
     if (userStr) {
@@ -183,7 +192,12 @@ export default function TechnicianDashboard() {
           <nav className={isSidebarCollapsed ? 'space-y-1.5 flex flex-col items-center w-full' : 'space-y-1.5 w-full'}>
             {navItems.map((item) => {
               const isActive = activeTab === item.name;
-              const badgeCount = item.name === 'Nhóm Chat' ? unreadChatCount : 0;
+              const badgeCount =
+                item.name === 'Nhóm Chat'
+                  ? unreadChatCount
+                  : item.name === 'Báo cáo sự cố'
+                    ? actionBadges.pendingIncidents
+                    : 0;
 
               if (isSidebarCollapsed) {
                 return (
@@ -385,6 +399,9 @@ export default function TechnicianDashboard() {
                     setGrowthSubTab('Theo dõi kích cỡ');
                   }
                   setActiveTab('Theo dõi tăng trưởng');
+                } else if (tab === 'Hỗ trợ') {
+                  setSettingsTabRequest({ tab: 'support', key: Date.now() });
+                  setActiveTab('Cài đặt');
                 } else {
                   setActiveTab(tab);
                 }
@@ -410,7 +427,10 @@ export default function TechnicianDashboard() {
           }>
           {activeTab === 'Cài đặt' ? (
             <div className="w-full max-w-7xl mx-auto">
-              <AccountSettings />
+              <AccountSettings
+                initialTab={settingsTabRequest.tab}
+                tabRequestKey={settingsTabRequest.key}
+              />
             </div>
           ) : activeTab === 'Môi trường nước' ? (
             <EnvironmentDashboard 

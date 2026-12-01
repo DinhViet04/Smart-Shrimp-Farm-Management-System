@@ -251,6 +251,14 @@ export interface Crop {
     actualHarvestProfit?: number | null;
     actualHarvestFcr?: number | null;
     actualHarvestSurvivalRate?: number | null;
+    harvestFeedCost?: number | null;
+    harvestMedicineCost?: number | null;
+    harvestChemicalCost?: number | null;
+    harvestLaborCost?: number | null;
+    harvestSeedCost?: number | null;
+    harvestElectricityCost?: number | null;
+    harvestOtherCost?: number | null;
+    harvestFeedKg?: number | null;
     expectedHarvestDate?: string | null;
     expectedDurationDays?: number | null;
     targetHarvestSize?: number | null;
@@ -680,6 +688,72 @@ export interface ManagerHarvestSummary {
   }>;
 }
 
+export interface CycleClosureCommercialPond {
+  cropId: string;
+  pondId: string;
+  pondName: string;
+  areaSize: number;
+  status: string;
+  initialShrimpCount: number;
+  startDate: string;
+  actualHarvestDate?: string | null;
+  actualHarvestKg: number;
+  actualHarvestSize: number;
+  actualHarvestCount: number;
+  actualHarvestFcr: number | null;
+  actualHarvestSurvivalRate: number | null;
+  harvestFeedKg: number;
+  revenue: number;
+  feedCost: number;
+  medicineCost: number;
+  chemicalCost: number;
+  laborCost: number;
+  pondTotalCost: number;
+  pondProfit: number;
+}
+
+export interface CycleClosureSummaryResponse {
+  rootCrop: Crop;
+  isHighTech: boolean;
+  canClose: boolean;
+  isClosed: boolean;
+  seedSummary: {
+    initialShrimpCount: number;
+    seedUnitPrice: number;
+    seedCost: number;
+    seedType: string;
+    seedSource: string;
+  };
+  nurserySummary: {
+    totalFeedKg: number;
+    feedCost: number;
+    medicineCost: number;
+    chemicalCost: number;
+    totalCost: number;
+    feedLogs: MaterialUsageItem[];
+    medicineLogs: MaterialUsageItem[];
+    chemicalLogs: MaterialUsageItem[];
+  };
+  commercialPonds: CycleClosureCommercialPond[];
+  existingClosure: {
+    closeDate: string;
+    electricityCost: number;
+    otherCost: number;
+    closeNote: string;
+  };
+}
+
+export interface CloseCyclePayload {
+  closeDate?: string;
+  seedCost?: number;
+  nurseryFeedCost?: number;
+  nurseryMedicineCost?: number;
+  nurseryChemicalCost?: number;
+  electricityCost?: number;
+  otherCost?: number;
+  closeNote?: string;
+}
+
 export const cropService = {
   /**
    * GET /api/crops
@@ -804,6 +878,56 @@ export const cropService = {
       throw new Error(data?.message || 'Không thể tải báo cáo chi tiết vụ nuôi');
     }
     return data as CropDetailedReportResponse;
+  },
+
+  /**
+   * GET /api/crops/:id/cycle-closure-summary
+   */
+  getCycleClosureSummary: async (id: string): Promise<CycleClosureSummaryResponse> => {
+    const response = await apiFetch(`${apiUrl}/api/crops/${id}/cycle-closure-summary`);
+    const data = await response.json();
+    if (!response.ok) {
+      throw new Error(data?.message || 'Không thể tải thông tin tổng kết đóng vụ');
+    }
+    return data as CycleClosureSummaryResponse;
+  },
+
+  /**
+   * POST /api/crops/:id/close-cycle
+   */
+  closeCycle: async (
+    id: string,
+    payload: CloseCyclePayload,
+  ): Promise<{
+    message: string;
+    totals: {
+      totalRevenue: number;
+      totalCommercialCost: number;
+      totalNurseryCost: number;
+      seedCost: number;
+      electricityCost: number;
+      otherCost: number;
+      totalCycleCost: number;
+      totalCycleProfit: number;
+      totalHarvestKg: number;
+      overallSurvivalRate: number | null;
+      overallFcr: number | null;
+    };
+  }> => {
+    const response = await apiFetch(`${apiUrl}/api/crops/${id}/close-cycle`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    const data = await response.json();
+    if (!response.ok) {
+      throw new Error(
+        Array.isArray(data?.message)
+          ? data.message.join(', ')
+          : data?.message || 'Không thể đóng vụ nuôi',
+      );
+    }
+    invalidatePondOverviewCache();
+    return data;
   },
 
   getManagerSummary: async (filters: { farmId?: string; year?: number; quarter?: number } = {}): Promise<ManagerHarvestSummary> => {

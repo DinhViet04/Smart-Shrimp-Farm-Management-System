@@ -84,7 +84,7 @@ describe('CropsService harvest summary', () => {
     };
   }
 
-  it('recalculates revenue, total cost, profit, FCR and survival rate on the server', async () => {
+  it('recalculates revenue, total cost, profit, FCR and survival rate on the server (pond-level costs only)', async () => {
     const { service, prisma } = createHarvestService();
 
     await service.harvest(user, 'crop-id', {
@@ -95,10 +95,7 @@ describe('CropsService harvest summary', () => {
       harvestFeedCost: 90_000_000,
       harvestMedicineCost: 5_000_000,
       harvestChemicalCost: 3_000_000,
-      harvestSeedCost: 12_000_000,
-      harvestElectricityCost: 8_000_000,
       harvestLaborCost: 6_000_000,
-      harvestOtherCost: 1_000_000,
       actualHarvestDate: '2026-06-01T00:00:00.000Z',
     });
 
@@ -107,8 +104,11 @@ describe('CropsService harvest summary', () => {
         data: expect.objectContaining({
           actualHarvestCount: 80_000,
           actualHarvestRevenue: 240_000_000,
-          actualHarvestCost: 125_000_000,
-          actualHarvestProfit: 115_000_000,
+          actualHarvestCost: 104_000_000,
+          actualHarvestProfit: 136_000_000,
+          harvestSeedCost: null,
+          harvestElectricityCost: null,
+          harvestOtherCost: null,
           actualHarvestFcr: 1.3,
           actualHarvestSurvivalRate: 80,
           harvestEvaluation: expect.stringContaining('2.000 kg'),
@@ -134,16 +134,14 @@ describe('CropsService harvest summary', () => {
     ).rejects.toBeInstanceOf(BadRequestException);
   });
 
-  it('auto-calculates labor cost at 7% of net profit when profitable and 45M when at a loss', async () => {
+  it('auto-calculates labor cost at 7% of pre-labor profit when profitable and 45M when at a loss', async () => {
     const { service, prisma } = createHarvestService();
 
     await service.harvest(user, 'crop-id', {
       actualHarvestKg: 2_000,
       actualHarvestSize: 40,
       actualHarvestPricePerKg: 410_000,
-      harvestSeedCost: 17_500_000,
-      harvestElectricityCost: 6_000_000,
-      harvestOtherCost: 4_000_000,
+      harvestFeedCost: 17_500_000,
       actualHarvestDate: '2026-06-01T00:00:00.000Z',
     });
 
@@ -151,9 +149,9 @@ describe('CropsService harvest summary', () => {
       expect.objectContaining({
         data: expect.objectContaining({
           actualHarvestRevenue: 820_000_000,
-          harvestLaborCost: 52_500_000,
-          actualHarvestCost: 80_000_000,
-          actualHarvestProfit: 740_000_000,
+          harvestLaborCost: 56_175_000,
+          actualHarvestCost: 73_675_000,
+          actualHarvestProfit: 746_325_000,
         }),
       }),
     );
@@ -482,5 +480,221 @@ describe('CropsService detailed report', () => {
     expect(report.growth.samples.length).toBe(1);
     expect(report.health.summary.normal).toBe(1);
     expect(report.treatmentsAndSupplies.totalChemicalCost).toBe(400_000);
+    expect(report.financial.costs.seed).toBe(0);
+    expect(report.financial.costs.electricity).toBe(0);
+    expect(report.financial.costs.other).toBe(0);
+  });
+});
+
+describe('CropsService split and cycle closure', () => {
+  const user = { userId: 'manager-id', role: 'FARM_MANAGER' };
+
+  it('creates baseline growth sample and omits seed cost on split child crops', async () => {
+    const nurseryCrop = {
+      id: 'nursery-1',
+      pondId: 'pond-1',
+      startDate: new Date('2026-01-01T00:00:00.000Z'),
+      initialShrimpCount: 500_000,
+      seedUnitPrice: 70,
+      seedCost: 35_000_000,
+      status: 'ACTIVE',
+      stage: 'NURSERY',
+      pond: {
+        id: 'pond-1',
+        name: 'Ao 1',
+        areaSize: 2000,
+        farmId: 'farm-1',
+        farm: { id: 'farm-1', name: 'Trại A', farmingModel: 'HIGH_TECH' },
+      },
+    };
+    const tx = {
+      crop: {
+        update: jest.fn().mockResolvedValue({
+          ...nurseryCrop,
+          status: 'HARVESTED',
+          actualNurseryHarvest: 490_000,
+          nurserySurvivalRate: 98,
+          transferSize: 1000,
+        }),
+        create: jest.fn().mockImplementation(({ data }) =>
+          Promise.resolve({ id: `child-${data.pondId}`, ...data }),
+        ),
+      },
+      shrimpSizeSample: {
+        create: jest.fn().mockResolvedValue({ id: 'sample-init' }),
+      },
+    };
+    const prisma = {
+      crop: {
+        findUnique: jest.fn().mockResolvedValue(nurseryCrop),
+        findMany: jest.fn().mockResolvedValue([]),
+      },
+      pond: {
+        findMany: jest.fn().mockResolvedValue([
+          { id: 'pond-1', name: 'Ao 1', areaSize: 2000, farmId: 'farm-1' },
+          { id: 'pond-2', name: 'Ao 2', areaSize: 2000, farmId: 'farm-1' },
+        ]),
+      },
+      $transaction: jest.fn().mockImplementation((cb) => cb(tx)),
+    };
+    const farmAccess = {
+      assertCanAccessFarm: jest.fn().mockResolvedValue(undefined),
+    };
+    const service = new CropsService(
+      prisma as any,
+      farmAccess as any,
+      {} as any,
+    );
+
+    const res = await service.splitCrop(user, 'nursery-1', {
+      transferDate: '2026-01-15',
+      actualNurseryHarvest: 490_000,
+      transferSize: 1000,
+      destinations: [
+        { pondId: 'pond-1', shrimpCount: 245_000 },
+        { pondId: 'pond-2', shrimpCount: 245_000 },
+      ],
+    });
+
+    expect(res.newCrops).toHaveLength(2);
+    expect(tx.crop.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          seedCost: null,
+          seedUnitPrice: null,
+          harvestSeedCost: null,
+        }),
+      }),
+    );
+    expect(tx.shrimpSizeSample.create).toHaveBeenCalledTimes(2);
+    expect(tx.shrimpSizeSample.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          sizePerKg: 1000,
+          estimatedTotalShrimp: 245_000,
+          estimatedBiomassKg: 245,
+        }),
+      }),
+    );
+  });
+
+  it('closes cycle using original initial seed cost regardless of nursery mortality', async () => {
+    const rootCrop = {
+      id: 'nursery-1',
+      pondId: 'pond-1',
+      startDate: new Date('2026-01-01T00:00:00.000Z'),
+      transferDate: new Date('2026-01-15T00:00:00.000Z'),
+      initialShrimpCount: 500_000,
+      seedUnitPrice: 70,
+      seedCost: 35_000_000,
+      status: 'HARVESTED',
+      stage: 'NURSERY',
+      parentCropId: null,
+      actualHarvestDate: null,
+      harvestFeedCost: null,
+      harvestMedicineCost: null,
+      harvestChemicalCost: null,
+      harvestSeedCost: null,
+      harvestElectricityCost: null,
+      harvestOtherCost: null,
+      pond: {
+        id: 'pond-1',
+        name: 'Ao 1',
+        farmId: 'farm-1',
+        farm: { id: 'farm-1', name: 'Trại A', farmingModel: 'HIGH_TECH' },
+      },
+      childCrops: [
+        {
+          id: 'child-1',
+          pondId: 'pond-1',
+          status: 'HARVESTED',
+          initialShrimpCount: 245_000,
+          startDate: new Date('2026-01-15T00:00:00.000Z'),
+          actualHarvestDate: new Date('2026-03-20T00:00:00.000Z'),
+          actualHarvestKg: 5_000,
+          actualHarvestSize: 40,
+          actualHarvestCount: 200_000,
+          actualHarvestRevenue: 600_000_000,
+          harvestFeedCost: 200_000_000,
+          harvestMedicineCost: 10_000_000,
+          harvestChemicalCost: 10_000_000,
+          harvestLaborCost: 25_000_000,
+          harvestFeedKg: 6_000,
+          pond: { id: 'pond-1', name: 'Ao 1', areaSize: 2000 },
+        },
+        {
+          id: 'child-2',
+          pondId: 'pond-2',
+          status: 'HARVESTED',
+          initialShrimpCount: 245_000,
+          startDate: new Date('2026-01-15T00:00:00.000Z'),
+          actualHarvestDate: new Date('2026-03-20T00:00:00.000Z'),
+          actualHarvestKg: 5_000,
+          actualHarvestSize: 40,
+          actualHarvestCount: 200_000,
+          actualHarvestRevenue: 600_000_000,
+          harvestFeedCost: 200_000_000,
+          harvestMedicineCost: 10_000_000,
+          harvestChemicalCost: 10_000_000,
+          harvestLaborCost: 25_000_000,
+          harvestFeedKg: 6_000,
+          pond: { id: 'pond-2', name: 'Ao 2', areaSize: 2000 },
+        },
+      ],
+    };
+
+    const prisma = {
+      crop: {
+        findUnique: jest.fn().mockResolvedValue({
+          ...rootCrop,
+          feedingLogs: [],
+        }),
+        update: jest.fn().mockResolvedValue({}),
+      },
+      inventoryUsageLog: {
+        findMany: jest.fn().mockResolvedValue([]),
+      },
+      inventory: {
+        findMany: jest.fn().mockResolvedValue([]),
+      },
+    };
+    const farmAccess = {
+      assertCanAccessFarm: jest.fn().mockResolvedValue(undefined),
+    };
+    const service = new CropsService(
+      prisma as any,
+      farmAccess as any,
+      {} as any,
+    );
+
+    const res = await service.closeCycle(user, 'nursery-1', {
+      closeDate: '2026-03-25',
+      nurseryFeedCost: 12_000_000,
+      nurseryMedicineCost: 3_000_000,
+      nurseryChemicalCost: 2_000_000,
+      electricityCost: 40_000_000,
+      otherCost: 8_000_000,
+      closeNote: 'Tổng kết vụ thắng lợi',
+    });
+
+    expect(res.totals.seedCost).toBe(35_000_000);
+    expect(res.totals.totalNurseryCost).toBe(17_000_000);
+    expect(res.totals.totalCommercialCost).toBe(490_000_000);
+    expect(res.totals.totalCycleCost).toBe(590_000_000);
+    expect(res.totals.totalRevenue).toBe(1_200_000_000);
+    expect(res.totals.totalCycleProfit).toBe(610_000_000);
+    expect(prisma.crop.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 'nursery-1' },
+        data: expect.objectContaining({
+          harvestSeedCost: 35_000_000,
+          harvestElectricityCost: 40_000_000,
+          harvestOtherCost: 8_000_000,
+          actualHarvestRevenue: 0,
+          actualHarvestCost: 100_000_000,
+          actualHarvestProfit: -100_000_000,
+        }),
+      }),
+    );
   });
 });

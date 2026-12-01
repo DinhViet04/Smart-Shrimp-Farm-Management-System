@@ -44,7 +44,8 @@ const formatDate = (dateStr?: string | null): string => {
 
 const STATUS_STYLE: Record<CropCycle['status'], { label: string; pill: string; accent: string }> = {
   IN_PROGRESS: { label: 'Đang nuôi', pill: 'bg-amber-50 text-amber-700 ring-amber-200', accent: 'from-amber-400 to-orange-400' },
-  COMPLETED: { label: 'Đã thu hoạch', pill: 'bg-emerald-50 text-emerald-700 ring-emerald-200', accent: 'from-emerald-500 to-teal-500' },
+  READY_TO_CLOSE: { label: 'Chờ đóng vụ', pill: 'bg-indigo-50 text-indigo-700 ring-indigo-200', accent: 'from-indigo-500 to-purple-500' },
+  COMPLETED: { label: 'Đã đóng vụ', pill: 'bg-emerald-50 text-emerald-700 ring-emerald-200', accent: 'from-emerald-500 to-teal-500' },
   FAILED: { label: 'Đóng vụ sớm', pill: 'bg-rose-50 text-rose-700 ring-rose-200', accent: 'from-rose-500 to-red-500' },
 };
 
@@ -60,6 +61,7 @@ export default function CropCycleCard({
   onOpenPondReport,
 }: CropCycleCardProps) {
   const isOngoing = cycle.status === 'IN_PROGRESS';
+  const isReadyToClose = cycle.status === 'READY_TO_CLOSE';
   const isProfitPositive = cycle.totals.totalProfit >= 0;
   const style = STATUS_STYLE[cycle.status] ?? STATUS_STYLE.IN_PROGRESS;
   const activePonds = cycle.allCrops.filter((c) => c.status === 'ACTIVE').length;
@@ -101,6 +103,8 @@ export default function CropCycleCard({
           <span className={`shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold ring-1 whitespace-nowrap ${style.pill}`}>
             {cycle.status === 'COMPLETED' ? (
               <CheckCircle2 className="w-3.5 h-3.5" />
+            ) : cycle.status === 'READY_TO_CLOSE' ? (
+              <span className="w-1.5 h-1.5 rounded-full bg-indigo-600 animate-pulse" />
             ) : cycle.status === 'FAILED' ? (
               <AlertTriangle className="w-3.5 h-3.5" />
             ) : (
@@ -170,6 +174,16 @@ export default function CropCycleCard({
                 <TrendingUp className="w-3 h-3" /> Lợi nhuận
               </p>
               <p className="text-sm font-semibold text-slate-400 mt-1">Chưa thu hoạch</p>
+            </div>
+          ) : isReadyToClose ? (
+            <div className="rounded-xl bg-indigo-50/80 px-3 py-2.5">
+              <p className="text-[11px] font-medium text-indigo-700 flex items-center gap-1">
+                <TrendingUp className="w-3 h-3" /> Doanh thu ao
+              </p>
+              <p className="text-sm font-bold text-indigo-800 mt-0.5 truncate">
+                {formatVND(cycle.totals.totalRevenue)}
+              </p>
+              <p className="text-[10px] font-semibold text-indigo-600">Chờ đóng vụ</p>
             </div>
           ) : (
             <div className={`rounded-xl px-3 py-2.5 ${isProfitPositive ? 'bg-emerald-50/80' : 'bg-rose-50/80'}`}>

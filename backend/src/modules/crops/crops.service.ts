@@ -13,6 +13,7 @@ import { CreateCropDto } from './dto/create-crop.dto.js';
 import { UpdateCropDto } from './dto/update-crop.dto.js';
 import { SplitCropDto } from './dto/split-crop.dto.js';
 import { HarvestCropDto } from './dto/harvest-crop.dto.js';
+import { CloseCycleDto } from './dto/close-cycle.dto.js';
 import { generateHarvestReview } from './crop-review.generator.js';
 
 export interface TrajectoryItem {
@@ -156,11 +157,20 @@ export class CropsService {
             actualHarvestKg: true,
             actualHarvestCount: true,
             actualHarvestSize: true,
+            actualHarvestPricePerKg: true,
             actualHarvestRevenue: true,
             actualHarvestCost: true,
             actualHarvestProfit: true,
             actualHarvestFcr: true,
             actualHarvestSurvivalRate: true,
+            harvestFeedCost: true,
+            harvestMedicineCost: true,
+            harvestChemicalCost: true,
+            harvestLaborCost: true,
+            harvestSeedCost: true,
+            harvestElectricityCost: true,
+            harvestOtherCost: true,
+            harvestFeedKg: true,
             expectedHarvestDate: true,
             expectedDurationDays: true,
             targetHarvestSize: true,
@@ -224,6 +234,7 @@ export class CropsService {
       select: {
         id: true,
         pondId: true,
+        stage: true,
         initialShrimpCount: true,
         targetSurvivalRate: true,
         targetHarvestSize: true,
@@ -260,6 +271,7 @@ export class CropsService {
     );
 
     const aggregate = (items: typeof harvested) => {
+      const pondItems = items.filter((crop: any) => crop.stage !== 'NURSERY');
       const revenue = items.reduce(
         (sum, crop) => sum + (crop.actualHarvestRevenue || 0),
         0,
@@ -272,19 +284,19 @@ export class CropsService {
         (sum, crop) => sum + (crop.actualHarvestProfit || 0),
         0,
       );
-      const harvestKg = items.reduce(
+      const harvestKg = pondItems.reduce(
         (sum, crop) => sum + (crop.actualHarvestKg || 0),
         0,
       );
-      const fcrValues = items.flatMap((crop) =>
+      const fcrValues = pondItems.flatMap((crop) =>
         crop.actualHarvestFcr === null ? [] : [crop.actualHarvestFcr],
       );
-      const survivalValues = items.flatMap((crop) =>
+      const survivalValues = pondItems.flatMap((crop) =>
         crop.actualHarvestSurvivalRate === null
           ? []
           : [crop.actualHarvestSurvivalRate],
       );
-      const targetMet = items.filter((crop) => {
+      const targetMet = pondItems.filter((crop) => {
         if (
           !crop.actualHarvestKg ||
           !crop.targetSurvivalRate ||
@@ -297,7 +309,7 @@ export class CropsService {
         return crop.actualHarvestKg >= targetKg;
       }).length;
       return {
-        harvestedCrops: items.length,
+        harvestedCrops: pondItems.length,
         revenue: Math.round(revenue),
         cost: Math.round(cost),
         profit: Math.round(profit),
@@ -348,13 +360,23 @@ export class CropsService {
           farmId,
           farmName: farmCrops[0].pond.farm.name,
           totals: aggregate(farmCrops),
-          ponds: [...pondGroups.entries()].map(([pondId, pondCrops]) => ({
-            pondId,
-            pondName: pondCrops[0].pond.name,
-            totals: aggregate(pondCrops),
-          })),
+          ponds: [...pondGroups.entries()]
+            .filter(([, pondCrops]) =>
+              pondCrops.some((crop: any) => crop.stage !== 'NURSERY'),
+            )
+            .map(([pondId, pondCrops]) => ({
+              pondId,
+              pondName: pondCrops[0].pond.name,
+              totals: aggregate(
+                pondCrops.filter((crop: any) => crop.stage !== 'NURSERY'),
+              ),
+            })),
         };
       },
+    );
+
+    const recentPondHarvests = current.filter(
+      (crop: any) => crop.stage !== 'NURSERY',
     );
 
     return {
@@ -370,7 +392,7 @@ export class CropsService {
         ),
       },
       farmSummaries,
-      recentHarvests: current.slice(0, 5).map((crop) => {
+      recentHarvests: recentPondHarvests.slice(0, 5).map((crop) => {
         let targetMet: boolean | null = null;
         if (
           crop.actualHarvestKg &&
@@ -557,11 +579,7 @@ export class CropsService {
             : null),
         seedType: dto.seedType || 'Tôm thẻ chân trắng Post 10',
         seedSource: dto.seedSource || 'tepbac.com',
-        harvestSeedCost:
-          dto.seedCost ??
-          (dto.seedUnitPrice && dto.initialShrimpCount
-            ? dto.seedUnitPrice * dto.initialShrimpCount
-            : undefined),
+        harvestSeedCost: null,
       },
       include: {
         pond: {
@@ -1336,49 +1354,65 @@ export class CropsService {
           : null,
     };
 
-    // ── 8. Financial Summary ──
+    // ── 8. Financial Summary (Chi phí riêng của ao: Thức ăn, Thuốc, Hóa chất, Nhân công; bỏ giống & chi phí phát sinh) ──
+    const isNurseryStage = crop.stage === 'NURSERY';
     const actualKg = crop.actualHarvestKg || 0;
     const actualSize = crop.actualHarvestSize || 0;
-    const actualRevenue = crop.actualHarvestRevenue || 0;
+    const actualRevenue = isNurseryStage ? 0 : crop.actualHarvestRevenue || 0;
     const finalFeedCost = crop.harvestFeedCost || totalFeedCost;
     const finalMedicineCost = crop.harvestMedicineCost || totalMedicineCost;
     const finalChemicalCost = crop.harvestChemicalCost || totalChemicalCost;
-    const seedCost = crop.harvestSeedCost ?? crop.seedCost ?? 0;
-    const electricityCost = crop.harvestElectricityCost || 0;
-    const laborCost = crop.harvestLaborCost || 0;
-    const otherCost = crop.harvestOtherCost || 0;
+    const laborCost = isNurseryStage ? 0 : crop.harvestLaborCost || 0;
 
     const totalOperationalCost =
-      crop.actualHarvestCost ||
-      finalFeedCost +
-        finalMedicineCost +
-        finalChemicalCost +
-        seedCost +
-        electricityCost +
-        laborCost +
-        otherCost;
-    const profit =
-      crop.actualHarvestProfit !== null &&
-      crop.actualHarvestProfit !== undefined
-        ? crop.actualHarvestProfit
-        : actualRevenue > 0
-          ? actualRevenue - totalOperationalCost
-          : 0;
+      finalFeedCost + finalMedicineCost + finalChemicalCost + laborCost;
+    const profit = isNurseryStage
+      ? 0
+      : actualRevenue > 0
+        ? actualRevenue - totalOperationalCost
+        : 0;
 
     const fcr =
       crop.actualHarvestFcr ||
       (actualKg > 0 && totalFeedKg > 0
         ? Number((totalFeedKg / actualKg).toFixed(2))
         : null);
-    const survivalRate =
-      crop.actualHarvestSurvivalRate ||
-      (crop.initialShrimpCount > 0 && crop.actualHarvestCount
-        ? Number(
-            ((crop.actualHarvestCount / crop.initialShrimpCount) * 100).toFixed(
-              1,
-            ),
-          )
-        : null);
+    const liveEstimatedCount = latestSample?.estimatedTotalShrimp
+      ? Number(latestSample.estimatedTotalShrimp)
+      : crop.initialShrimpCount > 0 && totalDeadShrimp > 0
+        ? Math.max(0, crop.initialShrimpCount - totalDeadShrimp)
+        : null;
+    const survivalRate = isNurseryStage
+      ? (crop.nurserySurvivalRate ??
+        (crop.initialShrimpCount > 0 && liveEstimatedCount !== null
+          ? Math.min(
+              100,
+              Number(
+                ((liveEstimatedCount / crop.initialShrimpCount) * 100).toFixed(
+                  1,
+                ),
+              ),
+            )
+          : null))
+      : (crop.actualHarvestSurvivalRate ??
+        (crop.initialShrimpCount > 0 && crop.actualHarvestCount
+          ? Number(
+              (
+                (crop.actualHarvestCount / crop.initialShrimpCount) *
+                100
+              ).toFixed(1),
+            )
+          : crop.initialShrimpCount > 0 && liveEstimatedCount !== null
+            ? Math.min(
+                100,
+                Number(
+                  (
+                    (liveEstimatedCount / crop.initialShrimpCount) *
+                    100
+                  ).toFixed(1),
+                ),
+              )
+            : null));
 
     return {
       crop,
@@ -1440,10 +1474,10 @@ export class CropsService {
           feed: finalFeedCost,
           medicine: finalMedicineCost,
           chemical: finalChemicalCost,
-          seed: seedCost,
-          electricity: electricityCost,
+          seed: 0,
+          electricity: 0,
           labor: laborCost,
-          other: otherCost,
+          other: 0,
           total: totalOperationalCost,
         },
         profit,
@@ -1475,9 +1509,23 @@ export class CropsService {
       ? new Date(dto.actualHarvestDate)
       : crop.actualHarvestDate || new Date();
     const startDate = new Date(crop.startDate);
+    const harvestDay = new Date(
+      Date.UTC(
+        harvestDate.getUTCFullYear(),
+        harvestDate.getUTCMonth(),
+        harvestDate.getUTCDate(),
+      ),
+    );
+    const startDay = new Date(
+      Date.UTC(
+        startDate.getUTCFullYear(),
+        startDate.getUTCMonth(),
+        startDate.getUTCDate(),
+      ),
+    );
     const tomorrow = new Date();
     tomorrow.setHours(23, 59, 59, 999);
-    if (harvestDate < startDate) {
+    if (harvestDay < startDay) {
       throw new BadRequestException(
         'Ngày thu hoạch không được trước ngày bắt đầu vụ nuôi',
       );
@@ -1504,26 +1552,19 @@ export class CropsService {
     const feedCost = dto.harvestFeedCost || 0;
     const medicineCost = dto.harvestMedicineCost || 0;
     const chemicalCost = dto.harvestChemicalCost || 0;
-    const seedCost = dto.harvestSeedCost !== undefined && dto.harvestSeedCost !== null ? dto.harvestSeedCost : (crop.seedCost || 0);
-    const electricityCost = dto.harvestElectricityCost || 0;
-    const otherCost = dto.harvestOtherCost || 0;
-    const baseCoreCost =
-      feedCost +
-      medicineCost +
-      chemicalCost +
-      seedCost;
-    const profitBeforeExtraAndLabor = actualHarvestRevenue - baseCoreCost;
+    // Thu hoạch từng ao chỉ tính chi phí vật tư của ao (Thức ăn, Thuốc, Hóa chất) + Nhân công ao;
+    // Chi phí con giống và chi phí phát sinh (điện nước, khác) được hạch toán tập trung khi Đóng vụ.
+    const baseCoreCost = feedCost + medicineCost + chemicalCost;
+    const profitBeforeLabor = actualHarvestRevenue - baseCoreCost;
     const defaultLaborCost =
-      profitBeforeExtraAndLabor > 0
-        ? profitBeforeExtraAndLabor - Math.round(profitBeforeExtraAndLabor / 1.07)
+      profitBeforeLabor > 0
+        ? Math.round(profitBeforeLabor * 0.07)
         : 45_000_000;
     const laborCost =
       dto.harvestLaborCost !== undefined && dto.harvestLaborCost !== null
         ? dto.harvestLaborCost
         : defaultLaborCost;
-    const actualHarvestCost = Math.round(
-      baseCoreCost + laborCost + electricityCost + otherCost,
-    );
+    const actualHarvestCost = Math.round(baseCoreCost + laborCost);
     const actualHarvestProfit = actualHarvestRevenue - actualHarvestCost;
     const actualHarvestFcr = dto.harvestFeedKg
       ? Number((dto.harvestFeedKg / dto.actualHarvestKg).toFixed(2))
@@ -1576,10 +1617,10 @@ export class CropsService {
         harvestFeedCost: feedCost,
         harvestMedicineCost: medicineCost,
         harvestChemicalCost: chemicalCost,
-        harvestSeedCost: seedCost,
-        harvestElectricityCost: electricityCost,
+        harvestSeedCost: null,
+        harvestElectricityCost: null,
         harvestLaborCost: laborCost,
-        harvestOtherCost: otherCost,
+        harvestOtherCost: null,
         harvestFeedKg: dto.harvestFeedKg || 0,
         harvestNote: dto.harvestNote,
         harvestEvaluation: generatedReview.evaluation,
@@ -1714,10 +1755,15 @@ export class CropsService {
       }
     }
 
-    const transferDate = new Date(dto.transferDate);
-    if (isNaN(transferDate.getTime())) {
+    const rawTransferDate = new Date(dto.transferDate);
+    if (isNaN(rawTransferDate.getTime())) {
       throw new BadRequestException('Ngày tách ao không hợp lệ.');
     }
+    const now = new Date();
+    const isDateOnlyToday =
+      dto.transferDate.length === 10 &&
+      dto.transferDate === now.toISOString().slice(0, 10);
+    const transferDate = isDateOnlyToday ? now : rawTransferDate;
 
     const nurserySurvivalRate =
       crop.initialShrimpCount > 0
@@ -1744,7 +1790,7 @@ export class CropsService {
         },
       });
 
-      // Create new commercial crops for each destination
+      // Create new commercial crops for each destination (không gán seedCost lên ao con; con giống tính chung khi Đóng vụ)
       const createdCrops = [];
       for (const dest of dto.destinations) {
         let expectedHarvestDate: Date | undefined = undefined;
@@ -1769,6 +1815,9 @@ export class CropsService {
             status: 'ACTIVE',
             stage: 'COMMERCIAL',
             parentCropId: crop.id,
+            seedUnitPrice: null,
+            seedCost: null,
+            harvestSeedCost: null,
             targetHarvestSize: dest.targetHarvestSize,
             targetSurvivalRate: dest.targetSurvivalRate,
             targetTotalFeedKg: dest.targetTotalFeedKg,
@@ -1789,6 +1838,34 @@ export class CropsService {
           },
         });
         createdCrops.push(newCrop);
+
+        // Link với Theo dõi tăng trưởng (Kích cỡ, Sinh khối, Tỷ lệ sống, ADG):
+        // Tạo mốc mẫu khởi đầu cho ao thương phẩm từ số liệu Nghiệm thu ao ương
+        if (dto.transferSize && dto.transferSize > 0 && tx.shrimpSizeSample) {
+          const abwGram = Number((1000 / dto.transferSize).toFixed(2));
+          const sampleCount = Math.min(100, dest.shrimpCount);
+          const sampleWeightGram = Number((sampleCount * abwGram).toFixed(2));
+          const estimatedBiomassKg = Number(
+            (dest.shrimpCount / dto.transferSize).toFixed(2),
+          );
+          await tx.shrimpSizeSample.create({
+            data: {
+              pondId: dest.pondId,
+              samplingDate: transferDate,
+              doc: 1,
+              sampleCount,
+              sampleWeightGram,
+              abwGram,
+              sizePerKg: Number(dto.transferSize.toFixed(2)),
+              adgGramPerDay: null,
+              netAreaSqM: null,
+              estimatedTotalShrimp: dest.shrimpCount,
+              estimatedBiomassKg,
+              notes: `[TÁCH AO] Nghiệm thu chuyển từ ${crop.pond.name} (${dest.shrimpCount.toLocaleString('vi-VN')} con, size ${dto.transferSize} con/kg)`,
+              createdBy: user.userId,
+            },
+          });
+        }
       }
 
       return {
@@ -1797,6 +1874,346 @@ export class CropsService {
         newCrops: createdCrops,
       };
     });
+  }
+
+  private async resolveRootCrop(id: string) {
+    let curr: any = await (this.prisma.crop as any).findUnique({
+      where: { id },
+      include: {
+        pond: { include: { farm: true } },
+        childCrops: {
+          include: { pond: true },
+          orderBy: { startDate: 'asc' },
+        },
+      },
+    });
+    if (!curr) {
+      throw new NotFoundException('Không tìm thấy vụ nuôi');
+    }
+    const visited = new Set<string>([curr.id]);
+    while (curr.parentCropId && !visited.has(curr.parentCropId)) {
+      visited.add(curr.parentCropId);
+      const parent: any = await (this.prisma.crop as any).findUnique({
+        where: { id: curr.parentCropId },
+        include: {
+          pond: { include: { farm: true } },
+          childCrops: {
+            include: { pond: true },
+            orderBy: { startDate: 'asc' },
+          },
+        },
+      });
+      if (!parent) break;
+      curr = parent;
+    }
+    return curr;
+  }
+
+  async getCycleClosureSummary(user: AuthUser, id: string) {
+    const rootCrop = await this.resolveRootCrop(id);
+    await this.farmAccess.assertCanAccessFarm(user, rootCrop.pond.farmId);
+
+    const isNurseryRoot = rootCrop.stage === 'NURSERY';
+    const childCrops: any[] = rootCrop.childCrops || [];
+    const hasChildren = childCrops.length > 0;
+    const isLegacyContinued =
+      hasChildren &&
+      rootCrop.stage !== 'NURSERY' &&
+      (!!rootCrop.actualHarvestKg || rootCrop.status === 'ACTIVE');
+
+    const commercialCrops: any[] = isNurseryRoot
+      ? childCrops
+      : isLegacyContinued
+        ? [rootCrop, ...childCrops]
+        : [rootCrop];
+
+    const allCropsInCycle = [rootCrop, ...childCrops];
+    const anyActive = allCropsInCycle.some((c) => c.status === 'ACTIVE');
+    const canClose =
+      !anyActive &&
+      commercialCrops.length > 0 &&
+      commercialCrops.every((c) => c.status === 'HARVESTED');
+
+    // Nursery costs (Ao ương)
+    let nurserySummary = {
+      totalFeedKg: 0,
+      feedCost: 0,
+      medicineCost: 0,
+      chemicalCost: 0,
+      totalCost: 0,
+      feedLogs: [] as any[],
+      medicineLogs: [] as any[],
+      chemicalLogs: [] as any[],
+    };
+
+    if (isNurseryRoot) {
+      const hs = await this.getHarvestSummary(user, rootCrop.id);
+      const feedCost =
+        rootCrop.harvestFeedCost !== null &&
+        rootCrop.harvestFeedCost !== undefined
+          ? rootCrop.harvestFeedCost
+          : hs.summary.totalFeedCost;
+      const medicineCost =
+        rootCrop.harvestMedicineCost !== null &&
+        rootCrop.harvestMedicineCost !== undefined
+          ? rootCrop.harvestMedicineCost
+          : hs.summary.totalMedicineCost;
+      const chemicalCost =
+        rootCrop.harvestChemicalCost !== null &&
+        rootCrop.harvestChemicalCost !== undefined
+          ? rootCrop.harvestChemicalCost
+          : hs.summary.totalChemicalCost;
+      const totalFeedKg =
+        rootCrop.harvestFeedKg !== null && rootCrop.harvestFeedKg !== undefined
+          ? rootCrop.harvestFeedKg
+          : hs.summary.totalFeedKg;
+
+      nurserySummary = {
+        totalFeedKg,
+        feedCost,
+        medicineCost,
+        chemicalCost,
+        totalCost: feedCost + medicineCost + chemicalCost,
+        feedLogs: hs.summary.feedLogs,
+        medicineLogs: hs.summary.medicineLogs,
+        chemicalLogs: hs.summary.chemicalLogs,
+      };
+    }
+
+    // Seed cost (Chi phí con giống ban đầu)
+    const seedUnitPrice = rootCrop.seedUnitPrice ?? 70;
+    const defaultSeedCost =
+      rootCrop.seedCost ??
+      (rootCrop.initialShrimpCount
+        ? Math.round(rootCrop.initialShrimpCount * seedUnitPrice)
+        : 0);
+    const seedCost = rootCrop.harvestSeedCost ?? defaultSeedCost;
+
+    // Commercial ponds breakdown
+    const commercialPonds = commercialCrops.map((c) => {
+      const feedCost = c.harvestFeedCost || 0;
+      const medicineCost = c.harvestMedicineCost || 0;
+      const chemicalCost = c.harvestChemicalCost || 0;
+      const laborCost = c.harvestLaborCost || 0;
+      const pondTotalCost = feedCost + medicineCost + chemicalCost + laborCost;
+      const revenue = c.actualHarvestRevenue || 0;
+      const pondProfit = revenue - pondTotalCost;
+      return {
+        cropId: c.id,
+        pondId: c.pondId,
+        pondName: c.pond?.name || 'Ao nuôi',
+        areaSize: c.pond?.areaSize || 0,
+        status: c.status,
+        initialShrimpCount: c.initialShrimpCount,
+        startDate: c.startDate,
+        actualHarvestDate: c.actualHarvestDate,
+        actualHarvestKg: c.actualHarvestKg || 0,
+        actualHarvestSize: c.actualHarvestSize || 0,
+        actualHarvestCount:
+          c.actualHarvestCount ||
+          (c.actualHarvestKg && c.actualHarvestSize
+            ? Math.round(c.actualHarvestKg * c.actualHarvestSize)
+            : 0),
+        actualHarvestFcr: c.actualHarvestFcr ?? null,
+        actualHarvestSurvivalRate: c.actualHarvestSurvivalRate ?? null,
+        harvestFeedKg: c.harvestFeedKg || 0,
+        revenue,
+        feedCost,
+        medicineCost,
+        chemicalCost,
+        laborCost,
+        pondTotalCost,
+        pondProfit,
+      };
+    });
+
+    const isClosed = isNurseryRoot
+      ? Boolean(rootCrop.actualHarvestDate)
+      : rootCrop.harvestElectricityCost !== null &&
+        rootCrop.harvestElectricityCost !== undefined &&
+        rootCrop.harvestOtherCost !== null &&
+        rootCrop.harvestOtherCost !== undefined;
+
+    return {
+      rootCrop,
+      isHighTech: isNurseryRoot || hasChildren,
+      canClose,
+      isClosed,
+      seedSummary: {
+        initialShrimpCount: rootCrop.initialShrimpCount,
+        seedUnitPrice,
+        seedCost,
+        seedType: rootCrop.seedType || 'Tôm thẻ chân trắng Post 10',
+        seedSource: rootCrop.seedSource || 'tepbac.com',
+      },
+      nurserySummary,
+      commercialPonds,
+      existingClosure: {
+        closeDate:
+          rootCrop.actualHarvestDate ||
+          commercialPonds
+            .map((p) => p.actualHarvestDate)
+            .filter(Boolean)
+            .sort()
+            .pop() ||
+          new Date().toISOString(),
+        electricityCost: rootCrop.harvestElectricityCost ?? 0,
+        otherCost: rootCrop.harvestOtherCost ?? 0,
+        closeNote: rootCrop.harvestNote || '',
+      },
+    };
+  }
+
+  async closeCycle(user: AuthUser, id: string, dto: CloseCycleDto) {
+    const summary = await this.getCycleClosureSummary(user, id);
+    const { rootCrop, canClose, seedSummary, nurserySummary, commercialPonds } =
+      summary;
+
+    if (!canClose) {
+      throw new BadRequestException(
+        'Chỉ có thể đóng vụ khi tất cả các ao nuôi thuộc vụ này đã thu hoạch xong.',
+      );
+    }
+
+    const closeDate = dto.closeDate ? new Date(dto.closeDate) : new Date();
+    if (isNaN(closeDate.getTime())) {
+      throw new BadRequestException('Ngày đóng vụ không hợp lệ.');
+    }
+
+    const isNurseryRoot = rootCrop.stage === 'NURSERY';
+    const seedCost =
+      dto.seedCost !== undefined && dto.seedCost !== null
+        ? Math.round(dto.seedCost)
+        : seedSummary.seedCost;
+    const nurseryFeedCost = isNurseryRoot
+      ? Math.round(dto.nurseryFeedCost ?? nurserySummary.feedCost)
+      : 0;
+    const nurseryMedicineCost = isNurseryRoot
+      ? Math.round(dto.nurseryMedicineCost ?? nurserySummary.medicineCost)
+      : 0;
+    const nurseryChemicalCost = isNurseryRoot
+      ? Math.round(dto.nurseryChemicalCost ?? nurserySummary.chemicalCost)
+      : 0;
+    const totalNurseryCost =
+      nurseryFeedCost + nurseryMedicineCost + nurseryChemicalCost;
+
+    const electricityCost = Math.round(dto.electricityCost ?? 0);
+    const otherCost = Math.round(dto.otherCost ?? 0);
+
+    const totalRevenue = commercialPonds.reduce((s, p) => s + p.revenue, 0);
+    const totalCommercialCost = commercialPonds.reduce(
+      (s, p) => s + p.pondTotalCost,
+      0,
+    );
+    const totalHarvestKg = commercialPonds.reduce(
+      (s, p) => s + p.actualHarvestKg,
+      0,
+    );
+    const totalHarvestCount = commercialPonds.reduce(
+      (s, p) => s + p.actualHarvestCount,
+      0,
+    );
+    const totalFeedKg =
+      (isNurseryRoot ? nurserySummary.totalFeedKg : 0) +
+      commercialPonds.reduce((s, p) => s + p.harvestFeedKg, 0);
+
+    const totalCycleCost = Math.round(
+      totalCommercialCost +
+        totalNurseryCost +
+        seedCost +
+        electricityCost +
+        otherCost,
+    );
+    const totalCycleProfit = totalRevenue - totalCycleCost;
+    const overallSurvivalRate =
+      rootCrop.initialShrimpCount > 0
+        ? Number(
+            ((totalHarvestCount / rootCrop.initialShrimpCount) * 100).toFixed(2),
+          )
+        : null;
+    const overallFcr =
+      totalHarvestKg > 0 && totalFeedKg > 0
+        ? Number((totalFeedKg / totalHarvestKg).toFixed(2))
+        : null;
+
+    const generatedReview = generateHarvestReview(
+      {
+        initialShrimpCount: rootCrop.initialShrimpCount,
+        targetHarvestSize: rootCrop.targetHarvestSize,
+        targetSurvivalRate: rootCrop.targetSurvivalRate,
+        actualHarvestKg: totalHarvestKg,
+        actualHarvestRevenue: totalRevenue,
+        actualHarvestCost: totalCycleCost,
+        actualHarvestProfit: totalCycleProfit,
+        actualHarvestFcr: overallFcr,
+        actualHarvestSurvivalRate: overallSurvivalRate ?? 0,
+      },
+      null,
+    );
+
+    if (isNurseryRoot) {
+      const rootOverheadCost =
+        totalNurseryCost + seedCost + electricityCost + otherCost;
+      await this.prisma.crop.update({
+        where: { id: rootCrop.id },
+        data: {
+          actualHarvestDate: closeDate,
+          harvestFeedKg: nurserySummary.totalFeedKg,
+          harvestFeedCost: nurseryFeedCost,
+          harvestMedicineCost: nurseryMedicineCost,
+          harvestChemicalCost: nurseryChemicalCost,
+          harvestSeedCost: seedCost,
+          harvestElectricityCost: electricityCost,
+          harvestOtherCost: otherCost,
+          harvestLaborCost: 0,
+          actualHarvestRevenue: 0,
+          actualHarvestCost: rootOverheadCost,
+          actualHarvestProfit: -rootOverheadCost,
+          harvestNote: dto.closeNote?.trim() || rootCrop.harvestNote,
+          harvestEvaluation: generatedReview.evaluation,
+          harvestLessonsLearned: generatedReview.lessonsLearned,
+          harvestNextRecommendation: generatedReview.nextRecommendation,
+        },
+      });
+    } else {
+      // Mô hình truyền thống (1 giai đoạn): cập nhật tổng chi phí gồm giống + điện nước + chi phí khác
+      const pond = commercialPonds[0];
+      const pondOnlyCost = pond ? pond.pondTotalCost : 0;
+      const traditionalTotalCost =
+        pondOnlyCost + seedCost + electricityCost + otherCost;
+      const traditionalProfit = totalRevenue - traditionalTotalCost;
+      await this.prisma.crop.update({
+        where: { id: rootCrop.id },
+        data: {
+          harvestSeedCost: seedCost,
+          harvestElectricityCost: electricityCost,
+          harvestOtherCost: otherCost,
+          actualHarvestCost: traditionalTotalCost,
+          actualHarvestProfit: traditionalProfit,
+          harvestNote: dto.closeNote?.trim() || rootCrop.harvestNote,
+          harvestEvaluation: generatedReview.evaluation,
+          harvestLessonsLearned: generatedReview.lessonsLearned,
+          harvestNextRecommendation: generatedReview.nextRecommendation,
+        },
+      });
+    }
+
+    return {
+      message: 'Đóng vụ nuôi và tổng kết tài chính thành công!',
+      totals: {
+        totalRevenue,
+        totalCommercialCost,
+        totalNurseryCost,
+        seedCost,
+        electricityCost,
+        otherCost,
+        totalCycleCost,
+        totalCycleProfit,
+        totalHarvestKg,
+        overallSurvivalRate,
+        overallFcr,
+      },
+    };
   }
 
   /**

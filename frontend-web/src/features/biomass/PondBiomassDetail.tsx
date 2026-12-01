@@ -116,10 +116,10 @@ export default function PondBiomassDetail({
     };
   }, [pondId, realtimeTick]);
 
-  // Lọc ra các mẫu có đo sinh khối (có netAreaSqM)
+  // Lọc ra các mẫu có dữ liệu sinh khối (chài mẫu hoặc mốc nghiệm thu tách ao)
   const safeSamples = Array.isArray(samples) ? samples : [];
   const biomassSamples = safeSamples.filter(
-    (s) => s.netAreaSqM && s.estimatedTotalShrimp !== null && s.estimatedBiomassKg !== null
+    (s) => s.estimatedTotalShrimp !== null && s.estimatedBiomassKg !== null
   );
 
   const latestSample = biomassSamples.length > 0 ? biomassSamples[biomassSamples.length - 1] : null;
@@ -424,7 +424,13 @@ export default function PondBiomassDetail({
                             </span>
                           ) : '--'}
                         </td>
-                        <td className="px-6 py-4">{sample.netAreaSqM} m²</td>
+                        <td className="px-6 py-4">
+                          {sample.netAreaSqM ? `${sample.netAreaSqM} m²` : (
+                            <span className="text-xs font-semibold text-purple-700 bg-purple-50 px-2 py-0.5 rounded-md border border-purple-100">
+                              Tách ao (Cân đếm)
+                            </span>
+                          )}
+                        </td>
                         <td className="px-6 py-4">{sample.sampleCount} con</td>
                         <td className="px-6 py-4 font-bold">{Number(sample.abwGram).toFixed(2)} g</td>
                         <td className="px-6 py-4 font-black text-blue-700">

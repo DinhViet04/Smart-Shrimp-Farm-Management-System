@@ -158,9 +158,7 @@ export const buildCropWorkbook = (
     ['Thời gian nuôi thực tế (DOC):', `${doc} ngày`],
     ['Giống tôm thả:', crop.seedType || 'Tôm thẻ chân trắng'],
     ['Nguồn giống tham chiếu:', crop.seedSource || 'tepbac.com'],
-    ['Số lượng giống thả (con):', crop.initialShrimpCount],
-    ['Đơn giá con giống (đ/con):', crop.seedUnitPrice || 0],
-    ['Tổng chi phí con giống (đ):', crop.harvestSeedCost ?? crop.seedCost ?? 0],
+    ['Số lượng giống thả/nhận (con):', crop.initialShrimpCount],
     [],
     ['2. KẾT QUẢ THU HOẠCH & CHỈ TIÊU KỸ THUẬT'],
     ['Chỉ tiêu', 'Thực tế đạt được', 'Mục tiêu kế hoạch', 'Đánh giá / Chênh lệch'],
@@ -197,13 +195,10 @@ export const buildCropWorkbook = (
     ['Ao nuôi:', crop.pond?.name || '--', 'Ngày kết toán:', formatDateVi(crop.actualHarvestDate || new Date())],
     [],
     ['STT', 'Hạng mục chi phí', 'Thành tiền (VNĐ)', 'Tỷ trọng chi phí (%)', 'Ghi chú'],
-    [1, 'Chi phí con giống ban đầu', financial.costs.seed, financial.costs.total > 0 ? `${((financial.costs.seed / financial.costs.total) * 100).toFixed(1)}%` : '0%', `${crop.initialShrimpCount} con @ ${formatVND(crop.seedUnitPrice)}`],
-    [2, 'Chi phí thức ăn nuôi tôm', financial.costs.feed, financial.costs.total > 0 ? `${((financial.costs.feed / financial.costs.total) * 100).toFixed(1)}%` : '0%', `Tổng ${formatNumber(feeding.totalFeedKg, 1)} kg`],
-    [3, 'Chi phí thuốc thú y & men vi sinh', financial.costs.medicine, financial.costs.total > 0 ? `${((financial.costs.medicine / financial.costs.total) * 100).toFixed(1)}%` : '0%', 'Phòng ngừa & điều trị'],
-    [4, 'Chi phí hóa chất & xử lý nước', financial.costs.chemical, financial.costs.total > 0 ? `${((financial.costs.chemical / financial.costs.total) * 100).toFixed(1)}%` : '0%', 'Cải tạo ao & ổn định kiềm'],
-    [5, 'Chi phí điện năng & dầu máy', financial.costs.electricity, financial.costs.total > 0 ? `${((financial.costs.electricity / financial.costs.total) * 100).toFixed(1)}%` : '0%', 'Quạt nước & sục khí oxy'],
-    [6, 'Chi phí nhân công chăm sóc', financial.costs.labor, financial.costs.total > 0 ? `${((financial.costs.labor / financial.costs.total) * 100).toFixed(1)}%` : '0%', 'Vận hành ao & cho ăn'],
-    [7, 'Chi phí vận hành khác', financial.costs.other, financial.costs.total > 0 ? `${((financial.costs.other / financial.costs.total) * 100).toFixed(1)}%` : '0%', 'Khấu hao, dụng cụ, kiểm nghiệm'],
+    [1, 'Chi phí thức ăn nuôi tôm', financial.costs.feed, financial.costs.total > 0 ? `${((financial.costs.feed / financial.costs.total) * 100).toFixed(1)}%` : '0%', `Tổng ${formatNumber(feeding.totalFeedKg, 1)} kg`],
+    [2, 'Chi phí thuốc thú y & men vi sinh', financial.costs.medicine, financial.costs.total > 0 ? `${((financial.costs.medicine / financial.costs.total) * 100).toFixed(1)}%` : '0%', 'Phòng ngừa & điều trị'],
+    [3, 'Chi phí hóa chất & xử lý nước', financial.costs.chemical, financial.costs.total > 0 ? `${((financial.costs.chemical / financial.costs.total) * 100).toFixed(1)}%` : '0%', 'Cải tạo ao & ổn định kiềm'],
+    ...(crop.stage === 'NURSERY' ? [] : [[4, 'Chi phí nhân công ao', financial.costs.labor, financial.costs.total > 0 ? `${((financial.costs.labor / financial.costs.total) * 100).toFixed(1)}%` : '0%', 'Vận hành ao & thu hoạch']]),
     [],
     ['', 'TỔNG CỘNG CHI PHÍ HOẠT ĐỘNG', financial.costs.total, '100.0%', ''],
     ['', 'TỔNG DOANH THU BÁN TÔM', financial.actualRevenue, '', `Giá bán bình quân: ${formatVND(crop.actualHarvestPricePerKg)}/kg`],
@@ -836,13 +831,10 @@ export const buildCropDocxDocument = (
                   createCell('Tỷ trọng / Chi tiết', true, true),
                 ],
               }),
-              new TableRow({ children: [createCell('1. Chi phí con giống'), createCell(formatVND(financial.costs.seed), false, false, AlignmentType.RIGHT), createCell(`${((financial.costs.seed / Math.max(1, financial.costs.total)) * 100).toFixed(1)}%`)] }),
-              new TableRow({ children: [createCell('2. Chi phí thức ăn'), createCell(formatVND(financial.costs.feed), false, false, AlignmentType.RIGHT), createCell(`${((financial.costs.feed / Math.max(1, financial.costs.total)) * 100).toFixed(1)}%`)] }),
-              new TableRow({ children: [createCell('3. Chi phí thuốc & men vi sinh'), createCell(formatVND(financial.costs.medicine), false, false, AlignmentType.RIGHT), createCell(`${((financial.costs.medicine / Math.max(1, financial.costs.total)) * 100).toFixed(1)}%`)] }),
-              new TableRow({ children: [createCell('4. Chi phí hóa chất xử lý nước'), createCell(formatVND(financial.costs.chemical), false, false, AlignmentType.RIGHT), createCell(`${((financial.costs.chemical / Math.max(1, financial.costs.total)) * 100).toFixed(1)}%`)] }),
-              new TableRow({ children: [createCell('5. Chi phí điện & dầu máy'), createCell(formatVND(financial.costs.electricity), false, false, AlignmentType.RIGHT), createCell(`${((financial.costs.electricity / Math.max(1, financial.costs.total)) * 100).toFixed(1)}%`)] }),
-              new TableRow({ children: [createCell('6. Chi phí nhân công'), createCell(formatVND(financial.costs.labor), false, false, AlignmentType.RIGHT), createCell(`${((financial.costs.labor / Math.max(1, financial.costs.total)) * 100).toFixed(1)}%`)] }),
-              new TableRow({ children: [createCell('7. Chi phí khác'), createCell(formatVND(financial.costs.other), false, false, AlignmentType.RIGHT), createCell(`${((financial.costs.other / Math.max(1, financial.costs.total)) * 100).toFixed(1)}%`)] }),
+              new TableRow({ children: [createCell('1. Chi phí thức ăn'), createCell(formatVND(financial.costs.feed), false, false, AlignmentType.RIGHT), createCell(`${((financial.costs.feed / Math.max(1, financial.costs.total)) * 100).toFixed(1)}%`)] }),
+              new TableRow({ children: [createCell('2. Chi phí thuốc & men vi sinh'), createCell(formatVND(financial.costs.medicine), false, false, AlignmentType.RIGHT), createCell(`${((financial.costs.medicine / Math.max(1, financial.costs.total)) * 100).toFixed(1)}%`)] }),
+              new TableRow({ children: [createCell('3. Chi phí hóa chất xử lý nước'), createCell(formatVND(financial.costs.chemical), false, false, AlignmentType.RIGHT), createCell(`${((financial.costs.chemical / Math.max(1, financial.costs.total)) * 100).toFixed(1)}%`)] }),
+              ...(crop.stage === 'NURSERY' ? [] : [new TableRow({ children: [createCell('4. Chi phí nhân công ao'), createCell(formatVND(financial.costs.labor), false, false, AlignmentType.RIGHT), createCell(`${((financial.costs.labor / Math.max(1, financial.costs.total)) * 100).toFixed(1)}%`)] })]),
               new TableRow({ children: [createCell('TỔNG CHI PHÍ VỤ NUÔI', true), createCell(formatVND(financial.costs.total), true, false, AlignmentType.RIGHT), createCell('100.0%', true)] }),
               new TableRow({ children: [createCell('TỔNG DOANH THU BÁN TÔM', true), createCell(formatVND(financial.actualRevenue), true, false, AlignmentType.RIGHT), createCell(`Đơn giá: ${formatVND(crop.actualHarvestPricePerKg)}/kg`, true)] }),
               new TableRow({ children: [createCell('LỢI NHUẬN RÒNG (LÃI / LỖ)', true), createCell(formatVND(financial.profit), true, false, AlignmentType.RIGHT), createCell(financial.profit >= 0 ? 'Có lãi' : 'Bị lỗ', true)] }),
@@ -1166,13 +1158,10 @@ export const buildCropPdfDocument = (
   pdf.text('1. BANG HACH TOAN CHI PHI & DOANH THU', 15, currentY);
 
   const costItems = [
-    ['1. Chi phi con giong ban dau', formatVND(financial.costs.seed), `${crop.initialShrimpCount} con`],
-    ['2. Chi phi thuc an nuoi tom', formatVND(financial.costs.feed), `${formatNumber(feeding.totalFeedKg, 1)} kg`],
-    ['3. Chi phi thuoc thu y & men vi sinh', formatVND(financial.costs.medicine), 'Phong ngua & dieu tri'],
-    ['4. Chi phi hoa chat & xu ly nuoc', formatVND(financial.costs.chemical), 'Cai tao ao dinh ky'],
-    ['5. Chi phi dien & nhien lieu', formatVND(financial.costs.electricity), 'Quat khi & bom nuoc'],
-    ['6. Chi phi nhan cong cham soc', formatVND(financial.costs.labor), 'Van hanh ao'],
-    ['7. Chi phi quan ly & chi phi khac', formatVND(financial.costs.other), 'Khau hao & phan tich'],
+    ['1. Chi phi thuc an nuoi tom', formatVND(financial.costs.feed), `${formatNumber(feeding.totalFeedKg, 1)} kg`],
+    ['2. Chi phi thuoc thu y & men vi sinh', formatVND(financial.costs.medicine), 'Phong ngua & dieu tri'],
+    ['3. Chi phi hoa chat & xu ly nuoc', formatVND(financial.costs.chemical), 'Cai tao ao dinh ky'],
+    ...(crop.stage === 'NURSERY' ? [] : [['4. Chi phi nhan cong ao', formatVND(financial.costs.labor), 'Van hanh ao']]),
   ];
 
   currentY += 4;
@@ -1580,13 +1569,10 @@ export const exportCropToPdfPrint = (
     <table>
       <thead><tr><th>STT</th><th>Khoản mục chi phí hoạt động</th><th class="text-right">Số tiền (VNĐ)</th><th class="text-right">Tỷ trọng chi phí</th><th>Ghi chú</th></tr></thead>
       <tbody>
-        <tr><td class="text-center">1</td><td>Chi phí con giống ban đầu</td><td class="text-right">${formatVND(financial.costs.seed)}</td><td class="text-right">${financial.costs.total > 0 ? ((financial.costs.seed / financial.costs.total) * 100).toFixed(1) + '%' : '--'}</td><td>Đơn giá: ${formatVND(crop.seedUnitPrice)}/con</td></tr>
-        <tr><td class="text-center">2</td><td>Chi phí thức ăn nuôi tôm</td><td class="text-right">${formatVND(financial.costs.feed)}</td><td class="text-right">${financial.costs.total > 0 ? ((financial.costs.feed / financial.costs.total) * 100).toFixed(1) + '%' : '--'}</td><td>Tổng: ${formatNumber(feeding.totalFeedKg, 1)} kg</td></tr>
-        <tr><td class="text-center">3</td><td>Chi phí thuốc thú y & men vi sinh</td><td class="text-right">${formatVND(financial.costs.medicine)}</td><td class="text-right">${financial.costs.total > 0 ? ((financial.costs.medicine / financial.costs.total) * 100).toFixed(1) + '%' : '--'}</td><td>Phòng ngừa & điều trị</td></tr>
-        <tr><td class="text-center">4</td><td>Chi phí hóa chất & xử lý nước</td><td class="text-right">${formatVND(financial.costs.chemical)}</td><td class="text-right">${financial.costs.total > 0 ? ((financial.costs.chemical / financial.costs.total) * 100).toFixed(1) + '%' : '--'}</td><td>Cải tạo ao định kỳ</td></tr>
-        <tr><td class="text-center">5</td><td>Chi phí điện & nhiên liệu</td><td class="text-right">${formatVND(financial.costs.electricity)}</td><td class="text-right">${financial.costs.total > 0 ? ((financial.costs.electricity / financial.costs.total) * 100).toFixed(1) + '%' : '--'}</td><td>Quạt khí & bơm nước</td></tr>
-        <tr><td class="text-center">6</td><td>Chi phí nhân công chăm sóc</td><td class="text-right">${formatVND(financial.costs.labor)}</td><td class="text-right">${financial.costs.total > 0 ? ((financial.costs.labor / financial.costs.total) * 100).toFixed(1) + '%' : '--'}</td><td>Vận hành ao</td></tr>
-        <tr><td class="text-center">7</td><td>Chi phí khác</td><td class="text-right">${formatVND(financial.costs.other)}</td><td class="text-right">${financial.costs.other > 0 && financial.costs.total > 0 ? ((financial.costs.other / financial.costs.total) * 100).toFixed(1) + '%' : '--'}</td><td>Khấu hao, xét nghiệm</td></tr>
+        <tr><td class="text-center">1</td><td>Chi phí thức ăn nuôi tôm</td><td class="text-right">${formatVND(financial.costs.feed)}</td><td class="text-right">${financial.costs.total > 0 ? ((financial.costs.feed / financial.costs.total) * 100).toFixed(1) + '%' : '--'}</td><td>Tổng: ${formatNumber(feeding.totalFeedKg, 1)} kg</td></tr>
+        <tr><td class="text-center">2</td><td>Chi phí thuốc thú y & men vi sinh</td><td class="text-right">${formatVND(financial.costs.medicine)}</td><td class="text-right">${financial.costs.total > 0 ? ((financial.costs.medicine / financial.costs.total) * 100).toFixed(1) + '%' : '--'}</td><td>Phòng ngừa & điều trị</td></tr>
+        <tr><td class="text-center">3</td><td>Chi phí hóa chất & xử lý nước</td><td class="text-right">${formatVND(financial.costs.chemical)}</td><td class="text-right">${financial.costs.total > 0 ? ((financial.costs.chemical / financial.costs.total) * 100).toFixed(1) + '%' : '--'}</td><td>Cải tạo ao định kỳ</td></tr>
+        ${crop.stage === 'NURSERY' ? '' : `<tr><td class="text-center">4</td><td>Chi phí nhân công ao</td><td class="text-right">${formatVND(financial.costs.labor)}</td><td class="text-right">${financial.costs.total > 0 ? ((financial.costs.labor / financial.costs.total) * 100).toFixed(1) + '%' : '--'}</td><td>Vận hành ao</td></tr>`}
         <tr class="highlight-row"><td colspan="2" class="font-bold">TỔNG CỘNG CHI PHÍ HOẠT ĐỘNG</td><td class="text-right font-bold">${formatVND(financial.costs.total)}</td><td class="text-right font-bold">100.0%</td><td></td></tr>
         <tr class="highlight-row"><td colspan="2" class="font-bold">TỔNG DOANH THU THU HOẠCH</td><td class="text-right font-bold" style="color: #2563eb;">${formatVND(financial.actualRevenue)}</td><td colspan="2">Đơn giá bán: ${formatVND(crop.actualHarvestPricePerKg)} / kg</td></tr>
         <tr class="profit-row"><td colspan="2" class="font-bold">LỢI NHUẬN RÒNG ĐẠT ĐƯỢC (LÃI / LỖ)</td><td class="text-right font-bold">${formatVND(financial.profit)}</td><td colspan="2">Biên lợi nhuận: ${financial.actualRevenue > 0 ? ((financial.profit / financial.actualRevenue) * 100).toFixed(1) + '%' : '--'}</td></tr>

@@ -16,7 +16,6 @@ import {
   X,
   Users,
   Clock,
-  History,
   RefreshCw,
   AlertCircle,
   Building2,
@@ -40,6 +39,7 @@ import {
   ArrowUpDown,
   ArrowUp,
   ArrowDown,
+  Lock,
 } from 'lucide-react';
 import LoadingMotion from './LoadingMotion';
 import { pondService } from '../services/pond.service';
@@ -47,9 +47,10 @@ import { cropService, type Crop, type SeedMarketPrice } from '../services/crop.s
 import SplitCropModal from './SplitCropModal';
 import HarvestCropModal from './HarvestCropModal';
 import CropDetailReportModal from './CropDetailReportModal';
+import CloseCycleModal from './CloseCycleModal';
 import CropCycleCard from './CropCycleCard';
 import CropCycleDetailModal from './CropCycleDetailModal';
-import { groupCropsIntoCycles, type CropCycle } from '../utils/cropCycleGrouping';
+import { groupCropsIntoCycles } from '../utils/cropCycleGrouping';
 import { GitFork, Layers } from 'lucide-react';
 import { analyzeCropHistory, type HistoryMetricKey } from '../utils/cropHistoryAnalysis';
 import { scrollToTop } from '../utils/scrollHelper';
@@ -135,7 +136,7 @@ interface CropManagementProps {
 }
 
 export default function CropManagement({
-  initialView = 'active',
+  initialView,
   initialFilterFarmId = '',
   initialFilterPondId = '',
   initialFilterYear = '',
@@ -150,10 +151,9 @@ export default function CropManagement({
   const [farms, setFarms] = useState<Farm[]>([]);
   const [ponds, setPonds] = useState<Pond[]>([]);
   const [loading, setLoading] = useState(true);
-  const [activeView, setActiveView] = useState<'active' | 'history'>(initialView);
 
   // ── Filters ─────────────────────────────────────────────────────────────────
-  const [filterStatus, setFilterStatus] = useState('');
+  const [filterStatus, setFilterStatus] = useState(() => (initialView === 'history' ? 'COMPLETED' : ''));
   const [search, setSearch] = useState('');
   const [filterYear, setFilterYear] = useState(initialFilterYear);
   const [filterQuarter, setFilterQuarter] = useState(initialFilterQuarter);
@@ -168,7 +168,7 @@ export default function CropManagement({
     }
     return 'cycle';
   });
-  // Ghi nhớ kiểu xem lịch sử người dùng đã chọn
+  // Ghi nhớ kiểu xem danh sách người dùng đã chọn
   const setHistoryDisplayMode = (mode: 'cycle' | 'grid' | 'table') => {
     setHistoryDisplayModeState(mode);
     try {
@@ -179,8 +179,9 @@ export default function CropManagement({
   };
   const [historySort, setHistorySort] = useState<{ key: HistorySortKey; dir: 'asc' | 'desc' }>({ key: 'date', dir: 'desc' });
   const [harvestDetailCrop, setHarvestDetailCrop] = useState<Crop | null>(null);
-  const [selectedCycleForDetail, setSelectedCycleForDetail] = useState<CropCycle | null>(null);
-  const [previousCycle, setPreviousCycle] = useState<CropCycle | null>(null);
+  const [selectedCycleId, setSelectedCycleId] = useState<string | null>(null);
+  const [closeCycleId, setCloseCycleId] = useState<string | null>(null);
+  const [returnToCycleId, setReturnToCycleId] = useState<string | null>(null);
 
   // ── Modal State ─────────────────────────────────────────────────────────────
   const [showModal, setShowModal] = useState(false);
@@ -225,10 +226,10 @@ export default function CropManagement({
 
   // Tự động cuộn lên đầu trang khi chuyển sang bất kỳ page view chức năng nào
   useEffect(() => {
-    if (showModal || harvestCrop || splitCropTarget || harvestDetailCrop || selectedCycleForDetail) {
+    if (showModal || harvestCrop || splitCropTarget || harvestDetailCrop || selectedCycleId || closeCycleId) {
       scrollToTop();
     }
-  }, [showModal, harvestCrop, splitCropTarget, harvestDetailCrop, selectedCycleForDetail]);
+  }, [showModal, harvestCrop, splitCropTarget, harvestDetailCrop, selectedCycleId, closeCycleId]);
 
   const canSplitCrop = useCallback(
     (crop: Crop) => {
@@ -399,20 +400,12 @@ export default function CropManagement({
   }, [formData.startDate, formData.expectedTransferDate]);
 
   // ── Fetch Initial Data ───────────────────────────────────────────────────────
-  const [prevViewFilters, setPrevViewFilters] = useState({ activeView, filterStatus });
-  if (prevViewFilters.activeView !== activeView || prevViewFilters.filterStatus !== filterStatus) {
-    setPrevViewFilters({ activeView, filterStatus });
-    setLoading(true);
-  }
-
   const fetchData = useCallback(async (silent?: unknown) => {
     if (silent !== true) setLoading(true);
     try {
       const [overview, cropsData] = await Promise.all([
         pondService.getOverview(),
-        cropService.getAll({
-          status: activeView === 'active' ? 'ACTIVE' : filterStatus || undefined,
-        }),
+        cropService.getAll({}),
       ]);
       setFarms(overview.farms);
       setPonds(overview.ponds);
@@ -422,10 +415,10 @@ export default function CropManagement({
     } finally {
       setLoading(false);
     }
-  }, [activeView, filterStatus]);
+  }, []);
 
   // Realtime: tự tải lại khi dữ liệu liên quan thay đổi trên server
-  // Mọi thao tác lưu vụ nuôi trên màn hình này (kể cả thu hoạch / tách vụ) đều tự gọi fetchData()
+  // Mọi thao tác lưu vụ nuôi trên màn hình này (kể cả thu hoạch / tách vụ / đóng vụ) đều tự gọi fetchData()
   useRealtimeRefresh(['farms', 'ponds', 'crops', 'incidents', 'shrimp-size', 'survival-rate', 'feeding-logs', 'environment', 'water-quality'], () => {
     void fetchData(true);
   }, { skipOwnChanges: ['crops'] });
@@ -434,9 +427,7 @@ export default function CropManagement({
     let isMounted = true;
     Promise.all([
       pondService.getOverview(),
-      cropService.getAll({
-        status: activeView === 'active' ? 'ACTIVE' : filterStatus || undefined,
-      }),
+      cropService.getAll({}),
     ])
       .then(([overview, cropsData]) => {
         if (!isMounted) return;
@@ -457,7 +448,7 @@ export default function CropManagement({
     return () => {
       isMounted = false;
     };
-  }, [activeView, filterStatus]);
+  }, []);
 
   // Tự động tải giá tôm giống thị trường từ Tép Bạc (tepbac.com)
   useEffect(() => {
@@ -504,9 +495,24 @@ export default function CropManagement({
     return groupCropsIntoCycles(crops, farms, ponds);
   }, [crops, farms, ponds]);
 
+  const selectedCycleForDetail = useMemo(
+    () => (selectedCycleId ? allCropCycles.find((c) => c.id === selectedCycleId) || null : null),
+    [allCropCycles, selectedCycleId],
+  );
+
+  const closeCycleTarget = useMemo(
+    () => (closeCycleId ? allCropCycles.find((c) => c.id === closeCycleId) || null : null),
+    [allCropCycles, closeCycleId],
+  );
+
   // ── Grouped Farms Calculation ──────────────────────────────────────────────
   const groupedFarms = useMemo(() => {
     const searchLower = search.trim().toLowerCase();
+    const readyToCloseCropIds = new Set(
+      allCropCycles
+        .filter((cycle) => cycle.status === 'READY_TO_CLOSE')
+        .flatMap((cycle) => cycle.allCrops.map((c) => c.id)),
+    );
 
     return farms
       .filter((farm) => {
@@ -523,9 +529,17 @@ export default function CropManagement({
           const isThisFarm = crop.pond?.farmId === farm.id || farmPondIds.has(crop.pondId);
           if (!isThisFarm) return false;
 
-          if (activeView === 'active' && crop.status !== 'ACTIVE') return false;
-          if (activeView === 'history' && crop.status === 'ACTIVE') return false;
-          if (filterStatus && crop.status !== filterStatus) return false;
+          if (filterStatus) {
+            if (filterStatus === 'IN_PROGRESS' || filterStatus === 'ACTIVE') {
+              if (crop.status !== 'ACTIVE') return false;
+            } else if (filterStatus === 'READY_TO_CLOSE') {
+              if (!readyToCloseCropIds.has(crop.id)) return false;
+            } else if (filterStatus === 'COMPLETED' || filterStatus === 'HARVESTED') {
+              if (crop.status !== 'HARVESTED') return false;
+            } else if (crop.status !== filterStatus) {
+              return false;
+            }
+          }
           if (filterPondId && crop.pondId !== filterPondId) return false;
 
           if (filterYear) {
@@ -565,6 +579,16 @@ export default function CropManagement({
 
         const farmCycles = allCropCycles.filter((cycle) => {
           if (cycle.farmId !== farm.id) return false;
+          if (filterStatus) {
+            if (filterStatus === 'ACTIVE') {
+              if (cycle.status !== 'IN_PROGRESS') return false;
+            } else if (filterStatus === 'HARVESTED') {
+              if (cycle.status !== 'COMPLETED' && cycle.status !== 'READY_TO_CLOSE') return false;
+            } else if (cycle.status !== filterStatus) {
+              return false;
+            }
+          }
+          if (filterPondId && !cycle.allCrops.some((c) => c.pondId === filterPondId)) return false;
           if (filterYear) {
             const startYear = cycle.startDate ? new Date(cycle.startDate).getFullYear().toString() : '';
             const harvestYear = cycle.endDate ? new Date(cycle.endDate).getFullYear().toString() : '';
@@ -579,7 +603,8 @@ export default function CropManagement({
             const matchName = cycle.name.toLowerCase().includes(searchLower);
             const matchCode = cycle.code.toLowerCase().includes(searchLower);
             const matchPonds = cycle.allCrops.some((c) => c.pond?.name?.toLowerCase().includes(searchLower));
-            if (!matchName && !matchCode && !matchPonds) return false;
+            const matchFarm = farm.name?.toLowerCase().includes(searchLower);
+            if (!matchName && !matchCode && !matchPonds && !matchFarm) return false;
           }
           return true;
         });
@@ -599,23 +624,27 @@ export default function CropManagement({
       // Trang trại có vụ lên trước, trang trại chưa có vụ xuống cuối (sort ổn định)
       .sort((a, b) => {
         const count = (g: { crops: Crop[]; cycles: unknown[] }) =>
-          activeView === 'history' && historyDisplayMode === 'cycle' ? g.cycles.length : g.crops.length;
+          historyDisplayMode === 'cycle' ? g.cycles.length : g.crops.length;
         return Number(count(b) > 0) - Number(count(a) > 0);
       });
-  }, [farms, ponds, crops, allCropCycles, activeView, historyDisplayMode, filterStatus, filterYear, filterQuarter, filterFarmId, filterPondId, search]);
+  }, [farms, ponds, crops, allCropCycles, historyDisplayMode, filterStatus, filterYear, filterQuarter, filterFarmId, filterPondId, search]);
 
-  // Flattened historical crops for Table view
+  // Flattened filtered crops & cycles
   const allFilteredHistoryCrops = useMemo(() => {
     return groupedFarms.flatMap((f) => f.crops);
   }, [groupedFarms]);
 
+  const allFilteredCycles = useMemo(() => {
+    return groupedFarms.flatMap((f) => f.cycles);
+  }, [groupedFarms]);
+
   const comparisonCrops = useMemo(() => {
-    if (activeView !== 'history' || !filterPondId) return [];
+    if (!filterPondId) return [];
     return crops
       .filter((crop) => crop.status === 'HARVESTED' && crop.pondId === filterPondId)
       .sort((a, b) => new Date(b.actualHarvestDate || b.startDate).getTime() - new Date(a.actualHarvestDate || a.startDate).getTime())
       .slice(0, 3);
-  }, [activeView, crops, filterPondId]);
+  }, [crops, filterPondId]);
 
   // History Statistics KPIs
   // Bảng lịch sử: sắp xếp theo cột người dùng chọn (mặc định vụ mới nhất trước)
@@ -651,6 +680,21 @@ export default function CropManagement({
     );
 
   const historyStats = useMemo(() => {
+    if (historyDisplayMode === 'cycle') {
+      const totalHarvestKg = allFilteredCycles.reduce((sum, c) => sum + c.totals.totalHarvestKg, 0);
+      const totalRevenue = allFilteredCycles.reduce((sum, c) => sum + c.totals.totalRevenue, 0);
+      const totalCost = allFilteredCycles.reduce((sum, c) => sum + c.totals.totalCost, 0);
+      const totalProfit = allFilteredCycles.reduce((sum, c) => sum + c.totals.totalProfit, 0);
+      return {
+        totalCount: allFilteredCycles.length,
+        totalHarvestKg,
+        totalHarvestTons: (totalHarvestKg / 1000).toFixed(2),
+        totalRevenue,
+        totalCost,
+        totalProfit,
+      };
+    }
+
     const list = allFilteredHistoryCrops;
     const totalHarvestKg = list.reduce((sum, c) => sum + (c.actualHarvestKg || 0), 0);
     const totalRevenue = list.reduce((sum, c) => sum + (c.actualHarvestRevenue || 0), 0);
@@ -672,7 +716,7 @@ export default function CropManagement({
       totalCost,
       totalProfit,
     };
-  }, [allFilteredHistoryCrops]);
+  }, [historyDisplayMode, allFilteredCycles, allFilteredHistoryCrops]);
 
   // Total Summary KPIs
   const activeCropsCount = useMemo(() => crops.filter((c) => c.status === 'ACTIVE').length, [crops]);
@@ -731,6 +775,14 @@ export default function CropManagement({
     setFormErrors({});
     scrollToTop();
     setShowModal(true);
+  };
+
+  const closeCropFormModal = () => {
+    setShowModal(false);
+    if (returnToCycleId) {
+      setSelectedCycleId(returnToCycleId);
+      setReturnToCycleId(null);
+    }
   };
 
   const openEditModal = (crop: Crop) => {
@@ -1004,7 +1056,7 @@ export default function CropManagement({
         showToast('Tạo vụ nuôi mới thành công!', 'success');
       }
 
-      setShowModal(false);
+      closeCropFormModal();
       fetchData();
     } catch (err: unknown) {
       showToast(err instanceof Error ? err.message : 'Lỗi khi lưu vụ nuôi', 'error');
@@ -1070,11 +1122,20 @@ export default function CropManagement({
           isOpen={true}
           asPage={true}
           crop={harvestCrop}
-          onClose={() => setHarvestCrop(null)}
+          onClose={() => {
+            setHarvestCrop(null);
+            if (returnToCycleId) {
+              setSelectedCycleId(returnToCycleId);
+              setReturnToCycleId(null);
+            }
+          }}
           onSuccess={(msg) => {
             showToast(msg, 'success');
             setHarvestCrop(null);
-            setActiveView('history');
+            if (returnToCycleId) {
+              setSelectedCycleId(returnToCycleId);
+              setReturnToCycleId(null);
+            }
             fetchData();
           }}
         />
@@ -1102,10 +1163,17 @@ export default function CropManagement({
           <div className="flex items-center gap-3">
             <button
               type="button"
-              onClick={() => setSplitCropTarget(null)}
+              onClick={() => {
+                setSplitCropTarget(null);
+                if (returnToCycleId) {
+                  setSelectedCycleId(returnToCycleId);
+                  setReturnToCycleId(null);
+                }
+              }}
               className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-bold shadow-2xs hover:border-slate-300 transition-all cursor-pointer"
             >
-              <ArrowLeft className="w-4 h-4 text-slate-500" /> Quay lại Quản lý Vụ Nuôi
+              <ArrowLeft className="w-4 h-4 text-slate-500" />
+              {returnToCycleId ? 'Quay lại chi tiết vụ nuôi' : 'Quay lại Quản lý Vụ Nuôi'}
             </button>
             <div className="h-4 w-px bg-slate-200" />
             <span className="text-xs font-semibold text-slate-400">Quản lý Ao/Vụ</span>
@@ -1118,10 +1186,85 @@ export default function CropManagement({
           allPonds={ponds}
           activeCrops={crops}
           asPage={true}
-          onClose={() => setSplitCropTarget(null)}
+          onClose={() => {
+            setSplitCropTarget(null);
+            if (returnToCycleId) {
+              setSelectedCycleId(returnToCycleId);
+              setReturnToCycleId(null);
+            }
+          }}
           onSuccess={(msg) => {
             showToast(msg, 'success');
             setSplitCropTarget(null);
+            if (returnToCycleId) {
+              setSelectedCycleId(returnToCycleId);
+              setReturnToCycleId(null);
+            }
+            fetchData();
+          }}
+        />
+      </div>
+    );
+  }
+
+  // ── 2b. Page View: Đóng Vụ Nuôi (Quyết toán toàn vụ) ────────────────
+  if (closeCycleTarget) {
+    return (
+      <div className="relative z-10 max-w-7xl mx-auto space-y-4 animate-in fade-in duration-200 pb-12">
+        <div id="crop-page-top" className="h-0 w-0 pointer-events-none opacity-0" />
+        {toast && (
+          <div
+            className={`fixed top-6 right-6 z-[100] px-4 py-3 rounded-2xl shadow-lg border flex items-center gap-3 animate-in slide-in-from-right-8 fade-in duration-300 ${toast.type === 'success'
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                : 'bg-red-50 border-red-200 text-red-700'
+              }`}
+          >
+            {toast.type === 'success' ? <CheckCircle2 className="w-5 h-5" /> : <AlertCircle className="w-5 h-5" />}
+            <p className="text-sm font-semibold">{toast.message}</p>
+          </div>
+        )}
+        <div className="flex items-center justify-between pb-3 border-b border-slate-200">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => {
+                setCloseCycleId(null);
+                if (returnToCycleId) {
+                  setSelectedCycleId(returnToCycleId);
+                  setReturnToCycleId(null);
+                }
+              }}
+              className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-bold shadow-2xs hover:border-slate-300 transition-all cursor-pointer"
+            >
+              <ArrowLeft className="w-4 h-4 text-slate-500" />
+              {returnToCycleId ? `Quay lại vụ ${closeCycleTarget.name}` : 'Quay lại Quản lý Vụ Nuôi'}
+            </button>
+            <div className="h-4 w-px bg-slate-200" />
+            <span className="text-xs font-semibold text-slate-400">Quản lý Ao/Vụ</span>
+            <span className="text-xs text-slate-300">/</span>
+            <span className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
+              <Lock className="w-3.5 h-3.5 text-amber-600" /> Đóng vụ ({closeCycleTarget.name})
+            </span>
+          </div>
+        </div>
+        <CloseCycleModal
+          isOpen={true}
+          asPage={true}
+          cycle={closeCycleTarget}
+          onClose={() => {
+            setCloseCycleId(null);
+            if (returnToCycleId) {
+              setSelectedCycleId(returnToCycleId);
+              setReturnToCycleId(null);
+            }
+          }}
+          onSuccess={(msg) => {
+            showToast(msg, 'success');
+            setCloseCycleId(null);
+            if (returnToCycleId) {
+              setSelectedCycleId(returnToCycleId);
+              setReturnToCycleId(null);
+            }
             fetchData();
           }}
         />
@@ -1131,6 +1274,7 @@ export default function CropManagement({
 
   // ── 3. Page View: Báo Cáo Chi Tiết Ao ────────────────────────────
   if (harvestDetailCrop) {
+    const returnCycleObj = returnToCycleId ? allCropCycles.find((c) => c.id === returnToCycleId) || null : null;
     return (
       <div className="relative z-10 max-w-7xl mx-auto space-y-4 animate-in fade-in duration-200 pb-12">
         <div id="crop-page-top" className="h-0 w-0 pointer-events-none opacity-0" />
@@ -1151,15 +1295,15 @@ export default function CropManagement({
               type="button"
               onClick={() => {
                 setHarvestDetailCrop(null);
-                if (previousCycle) {
-                  setSelectedCycleForDetail(previousCycle);
-                  setPreviousCycle(null);
+                if (returnToCycleId) {
+                  setSelectedCycleId(returnToCycleId);
+                  setReturnToCycleId(null);
                 }
               }}
               className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-bold shadow-2xs hover:border-slate-300 transition-all cursor-pointer"
             >
               <ArrowLeft className="w-4 h-4 text-slate-500" />
-              {previousCycle ? `Quay lại vụ ${previousCycle.name}` : 'Quay lại Quản lý Vụ Nuôi'}
+              {returnCycleObj ? `Quay lại vụ ${returnCycleObj.name}` : 'Quay lại Quản lý Vụ Nuôi'}
             </button>
             <div className="h-4 w-px bg-slate-200" />
             <span className="text-xs font-semibold text-slate-400">Quản lý Ao/Vụ</span>
@@ -1173,9 +1317,9 @@ export default function CropManagement({
           crop={harvestDetailCrop}
           onClose={() => {
             setHarvestDetailCrop(null);
-            if (previousCycle) {
-              setSelectedCycleForDetail(previousCycle);
-              setPreviousCycle(null);
+            if (returnToCycleId) {
+              setSelectedCycleId(returnToCycleId);
+              setReturnToCycleId(null);
             }
           }}
         />
@@ -1203,7 +1347,7 @@ export default function CropManagement({
           <div className="flex items-center gap-3">
             <button
               type="button"
-              onClick={() => setSelectedCycleForDetail(null)}
+              onClick={() => setSelectedCycleId(null)}
               className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-bold shadow-2xs hover:border-slate-300 transition-all cursor-pointer"
             >
               <ArrowLeft className="w-4 h-4 text-slate-500" /> Quay lại Quản lý Vụ Nuôi
@@ -1218,12 +1362,36 @@ export default function CropManagement({
           isOpen={true}
           asPage={true}
           cycle={selectedCycleForDetail}
-          onClose={() => setSelectedCycleForDetail(null)}
+          canManageCrop={canManageCrop}
+          canCloseCycle={currentUserRole === 'FARM_MANAGER'}
+          onClose={() => setSelectedCycleId(null)}
           onOpenCropReport={(crop) => {
-            setPreviousCycle(selectedCycleForDetail);
-            setSelectedCycleForDetail(null);
+            setReturnToCycleId(selectedCycleForDetail.id);
+            setSelectedCycleId(null);
             setHarvestDetailCrop(crop);
           }}
+          onSplitCrop={(crop) => {
+            setReturnToCycleId(selectedCycleForDetail.id);
+            setSelectedCycleId(null);
+            setSplitCropTarget(crop);
+          }}
+          onHarvestCrop={(crop) => {
+            setReturnToCycleId(selectedCycleForDetail.id);
+            setSelectedCycleId(null);
+            setHarvestCrop(crop);
+          }}
+          onCloseCycle={(cycle) => {
+            setReturnToCycleId(selectedCycleForDetail.id);
+            setSelectedCycleId(null);
+            setCloseCycleId(cycle.id);
+          }}
+          onNavigateToGrowth={onNavigateToGrowth}
+          onEditCrop={(crop) => {
+            setReturnToCycleId(selectedCycleForDetail.id);
+            setSelectedCycleId(null);
+            openEditModal(crop);
+          }}
+          onDeleteCrop={(crop) => setCropToDelete(crop)}
         />
       </div>
     );
@@ -1340,128 +1508,81 @@ export default function CropManagement({
       </div>
       )}
 
-      {/* Filter & View Switcher Bar */}
+      {/* Unified Filter & View Switcher Bar */}
       <div className="bg-white/80 backdrop-blur-md rounded-3xl p-4 sm:p-5 border border-white/60 shadow-xl shadow-blue-900/5 space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          {/* Tab switcher */}
-          {isFarmer ? (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 flex-1">
-              {(
-                [
-                  {
-                    id: 'active',
-                    label: 'Đang nuôi',
-                    value: `${activeCropsCount} vụ`,
-                    sub: `${totalActiveShrimp.toLocaleString('vi-VN')} con giống đang thả · ${activePondIds.size} ao`,
-                    icon: <Waves className="w-6 h-6" />,
-                    box: 'bg-blue-50 text-blue-600 border-blue-100',
-                    ring: 'border-blue-500 ring-4 ring-blue-500/10',
-                  },
-                  {
-                    id: 'history',
-                    label: 'Đã thu hoạch / kết thúc',
-                    value: `${allCropCycles.length} vụ`,
-                    sub: 'Xem lại kết quả các vụ trước',
-                    icon: <History className="w-6 h-6" />,
-                    box: 'bg-slate-100 text-slate-600 border-slate-200',
-                    ring: 'border-slate-500 ring-4 ring-slate-500/10',
-                  },
-                ] as const
-              ).map((tab) => {
-                const selected = activeView === tab.id;
-                return (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    onClick={() => setActiveView(tab.id)}
-                    aria-pressed={selected}
-                    className={`flex items-center gap-4 p-4 rounded-2xl border-2 bg-white text-left transition-all cursor-pointer hover:shadow-md ${
-                      selected ? tab.ring : 'border-slate-100 hover:border-slate-300'
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          {/* Quick status pills */}
+          <div className="flex flex-wrap items-center gap-2">
+            {[
+              { id: '', label: 'Tất cả vụ', count: allCropCycles.length },
+              { id: 'IN_PROGRESS', label: 'Đang nuôi', count: allCropCycles.filter((c) => c.status === 'IN_PROGRESS').length },
+              { id: 'READY_TO_CLOSE', label: 'Chờ đóng vụ', count: allCropCycles.filter((c) => c.status === 'READY_TO_CLOSE').length },
+              { id: 'COMPLETED', label: 'Đã đóng vụ', count: allCropCycles.filter((c) => c.status === 'COMPLETED').length },
+            ].map((pill) => {
+              const active = filterStatus === pill.id;
+              return (
+                <button
+                  key={pill.id || 'all'}
+                  type="button"
+                  onClick={() => setFilterStatus(pill.id)}
+                  className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer border ${
+                    active
+                      ? pill.id === 'READY_TO_CLOSE'
+                        ? 'bg-amber-600 text-white border-amber-600 shadow-sm'
+                        : 'bg-blue-600 text-white border-blue-600 shadow-sm'
+                      : 'bg-slate-100/80 text-slate-600 border-transparent hover:bg-slate-200/70'
+                  }`}
+                >
+                  <span>{pill.label}</span>
+                  <span
+                    className={`px-1.5 py-0.5 rounded-md text-[10px] font-black ${
+                      active ? 'bg-white/20 text-white' : 'bg-white text-slate-700'
                     }`}
                   >
-                    <div className={`w-12 h-12 rounded-2xl border flex items-center justify-center shrink-0 ${tab.box}`}>{tab.icon}</div>
-                    <div className="min-w-0">
-                      <p className="text-base font-bold text-slate-600">{tab.label}</p>
-                      <p className="text-2xl font-black text-slate-900 leading-tight">{tab.value}</p>
-                      <p className="text-sm text-slate-500 truncate">{tab.sub}</p>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          ) : (
-          <div className="flex bg-slate-100/80 p-1.5 rounded-2xl w-fit">
-            <button
-              onClick={() => setActiveView('active')}
-              className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer ${
-                activeView === 'active'
-                  ? 'bg-white text-blue-600 shadow-sm'
-                  : 'text-slate-500 hover:text-slate-800'
-              }`}
-            >
-              <Waves className="w-3.5 h-3.5" />
-              Đang nuôi (Active)
-              <span className="px-2 py-0.5 rounded-md bg-blue-50 text-[10px] text-blue-700 font-black border border-blue-100">
-                {activeCropsCount}
-              </span>
-            </button>
-
-            <button
-              onClick={() => setActiveView('history')}
-              className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer ${
-                activeView === 'history'
-                  ? 'bg-white text-slate-800 shadow-sm'
-                  : 'text-slate-500 hover:text-slate-800'
-              }`}
-            >
-              <History className="w-3.5 h-3.5" />
-              Lịch sử vụ nuôi
-              <span className="px-2 py-0.5 rounded-md bg-slate-200 text-[10px] text-slate-700 font-black">
-                {allCropCycles.length} vụ
-              </span>
-            </button>
+                    {pill.count}
+                  </span>
+                </button>
+              );
+            })}
           </div>
-          )}
 
           {/* Right controls */}
           <div className="flex items-center gap-3">
-            {activeView === 'history' && (
-              <div className="flex items-center bg-slate-100/80 p-1 rounded-xl">
-                <button
-                  onClick={() => setHistoryDisplayMode('cycle')}
-                  className={`p-1.5 px-2.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
-                    historyDisplayMode === 'cycle'
-                      ? 'bg-white text-blue-600 shadow-2xs'
-                      : 'text-slate-500 hover:text-slate-700'
-                  }`}
-                  title="Mỗi thẻ là 1 vụ nuôi, gom các ao ương & ao thương phẩm của cùng vụ"
-                >
-                  <Layers className="w-3.5 h-3.5" /> Theo vụ
-                </button>
-                <button
-                  onClick={() => setHistoryDisplayMode('grid')}
-                  className={`p-1.5 px-2.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
-                    historyDisplayMode === 'grid'
-                      ? 'bg-white text-blue-600 shadow-2xs'
-                      : 'text-slate-500 hover:text-slate-700'
-                  }`}
-                  title="Mỗi thẻ là kết quả của 1 ao trong 1 vụ"
-                >
-                  <LayoutGrid className="w-3.5 h-3.5" /> Theo ao
-                </button>
-                <button
-                  onClick={() => setHistoryDisplayMode('table')}
-                  className={`p-1.5 px-2.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
-                    historyDisplayMode === 'table'
-                      ? 'bg-white text-blue-600 shadow-2xs'
-                      : 'text-slate-500 hover:text-slate-700'
-                  }`}
-                  title="Bảng so sánh tất cả các vụ, bấm tiêu đề cột để sắp xếp"
-                >
-                  <TableIcon className="w-3.5 h-3.5" /> Bảng so sánh
-                </button>
-              </div>
-            )}
+            <div className="flex items-center bg-slate-100/80 p-1 rounded-xl">
+              <button
+                onClick={() => setHistoryDisplayMode('cycle')}
+                className={`p-1.5 px-2.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
+                  historyDisplayMode === 'cycle'
+                    ? 'bg-white text-blue-600 shadow-2xs'
+                    : 'text-slate-500 hover:text-slate-700'
+                }`}
+                title="Mỗi thẻ là 1 vụ nuôi, gom các ao ương & ao thương phẩm của cùng vụ"
+              >
+                <Layers className="w-3.5 h-3.5" /> Theo vụ
+              </button>
+              <button
+                onClick={() => setHistoryDisplayMode('grid')}
+                className={`p-1.5 px-2.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
+                  historyDisplayMode === 'grid'
+                    ? 'bg-white text-blue-600 shadow-2xs'
+                    : 'text-slate-500 hover:text-slate-700'
+                }`}
+                title="Mỗi thẻ là kết quả của 1 ao trong 1 vụ"
+              >
+                <LayoutGrid className="w-3.5 h-3.5" /> Theo ao
+              </button>
+              <button
+                onClick={() => setHistoryDisplayMode('table')}
+                className={`p-1.5 px-2.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
+                  historyDisplayMode === 'table'
+                    ? 'bg-white text-blue-600 shadow-2xs'
+                    : 'text-slate-500 hover:text-slate-700'
+                }`}
+                title="Bảng so sánh tất cả các vụ, bấm tiêu đề cột để sắp xếp"
+              >
+                <TableIcon className="w-3.5 h-3.5" /> Bảng so sánh
+              </button>
+            </div>
 
             <button
               onClick={fetchData}
@@ -1473,181 +1594,181 @@ export default function CropManagement({
           </div>
         </div>
 
-        {/* History Advanced Filter Bar */}
-        {activeView === 'history' && (
-          <div className="pt-3 border-t border-slate-100 space-y-3">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <div className="flex items-center gap-1.5 text-xs font-black text-slate-700 mr-1">
-                <Filter className="w-3.5 h-3.5 text-blue-600" />
-                Bộ lọc:
-              </div>
+        {/* Advanced Filter Bar */}
+        <div className="pt-3 border-t border-slate-100 space-y-3">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className="flex items-center gap-1.5 text-xs font-black text-slate-700 mr-1">
+              <Filter className="w-3.5 h-3.5 text-blue-600" />
+              Bộ lọc:
+            </div>
 
-              {/* 1. Filter Year */}
-              <div className="relative">
-                <select
-                  value={filterYear}
-                  onChange={(e) => setFilterYear(e.target.value)}
-                  className="pl-3 pr-7 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold text-slate-700 outline-none focus:bg-white focus:border-blue-500 appearance-none transition-all cursor-pointer shadow-2xs"
-                >
-                  <option value="">Tất cả các năm</option>
-                  {availableYears.map((yr) => (
-                    <option key={yr} value={yr}>
-                      Năm {yr}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none" />
-              </div>
+            {/* 1. Filter Year */}
+            <div className="relative">
+              <select
+                value={filterYear}
+                onChange={(e) => setFilterYear(e.target.value)}
+                className="pl-3 pr-7 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold text-slate-700 outline-none focus:bg-white focus:border-blue-500 appearance-none transition-all cursor-pointer shadow-2xs"
+              >
+                <option value="">Tất cả các năm</option>
+                {availableYears.map((yr) => (
+                  <option key={yr} value={yr}>
+                    Năm {yr}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+            </div>
 
-              <div className="relative">
-                <select
-                  value={filterQuarter}
-                  onChange={(e) => setFilterQuarter(e.target.value)}
-                  className="pl-3 pr-7 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold text-slate-700 outline-none focus:bg-white focus:border-blue-500 appearance-none transition-all cursor-pointer shadow-2xs"
-                >
-                  <option value="">Cả năm</option>
-                  {[1, 2, 3, 4].map((quarter) => <option key={quarter} value={quarter}>Quý {quarter}</option>)}
-                </select>
-                <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none" />
-              </div>
+            <div className="relative">
+              <select
+                value={filterQuarter}
+                onChange={(e) => setFilterQuarter(e.target.value)}
+                className="pl-3 pr-7 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold text-slate-700 outline-none focus:bg-white focus:border-blue-500 appearance-none transition-all cursor-pointer shadow-2xs"
+              >
+                <option value="">Cả năm</option>
+                {[1, 2, 3, 4].map((quarter) => <option key={quarter} value={quarter}>Quý {quarter}</option>)}
+              </select>
+              <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+            </div>
 
-              {/* 2. Filter Farm */}
-              <div className="relative">
-                <select
-                  value={filterFarmId}
-                  onChange={(e) => {
-                    setFilterFarmId(e.target.value);
-                    setFilterPondId('');
-                  }}
-                  className="pl-3 pr-7 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold text-slate-700 outline-none focus:bg-white focus:border-blue-500 appearance-none transition-all cursor-pointer shadow-2xs"
-                >
-                  <option value="">Tất cả trang trại</option>
-                  {farms.map((f) => (
-                    <option key={f.id} value={f.id}>
-                      {f.name}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none" />
-              </div>
+            {/* 2. Filter Farm */}
+            <div className="relative">
+              <select
+                value={filterFarmId}
+                onChange={(e) => {
+                  setFilterFarmId(e.target.value);
+                  setFilterPondId('');
+                }}
+                className="pl-3 pr-7 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold text-slate-700 outline-none focus:bg-white focus:border-blue-500 appearance-none transition-all cursor-pointer shadow-2xs"
+              >
+                <option value="">Tất cả trang trại</option>
+                {farms.map((f) => (
+                  <option key={f.id} value={f.id}>
+                    {f.name}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+            </div>
 
-              {/* 3. Filter Pond */}
-              <div className="relative">
-                <select
-                  value={filterPondId}
-                  onChange={(e) => setFilterPondId(e.target.value)}
-                  className="pl-3 pr-7 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold text-slate-700 outline-none focus:bg-white focus:border-blue-500 appearance-none transition-all cursor-pointer shadow-2xs"
-                >
-                  <option value="">Tất cả ao nuôi</option>
-                  {availableFilterPonds.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none" />
-              </div>
+            {/* 3. Filter Pond */}
+            <div className="relative">
+              <select
+                value={filterPondId}
+                onChange={(e) => setFilterPondId(e.target.value)}
+                className="pl-3 pr-7 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold text-slate-700 outline-none focus:bg-white focus:border-blue-500 appearance-none transition-all cursor-pointer shadow-2xs"
+              >
+                <option value="">Tất cả ao nuôi</option>
+                {availableFilterPonds.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+            </div>
 
-              {/* 4. Filter Status */}
-              <div className="relative">
-                <select
-                  value={filterStatus}
-                  onChange={(e) => setFilterStatus(e.target.value)}
-                  className="pl-3 pr-7 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold text-slate-700 outline-none focus:bg-white focus:border-blue-500 appearance-none transition-all cursor-pointer shadow-2xs"
-                >
-                  <option value="">Tất cả trạng thái</option>
-                  <option value="HARVESTED">Đã thu hoạch</option>
-                  <option value="FAILED">Thất thu</option>
-                </select>
-                <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none" />
-              </div>
+            {/* 4. Filter Status */}
+            <div className="relative">
+              <select
+                value={filterStatus}
+                onChange={(e) => setFilterStatus(e.target.value)}
+                className="pl-3 pr-7 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold text-slate-700 outline-none focus:bg-white focus:border-blue-500 appearance-none transition-all cursor-pointer shadow-2xs"
+              >
+                <option value="">Tất cả trạng thái</option>
+                <option value="IN_PROGRESS">Đang nuôi</option>
+                <option value="READY_TO_CLOSE">Chờ đóng vụ</option>
+                <option value="COMPLETED">Đã đóng vụ</option>
+                <option value="FAILED">Thất thu</option>
+              </select>
+              <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+            </div>
 
-              {/* Reset button */}
-              {(filterYear || filterQuarter || filterFarmId || filterPondId || filterStatus || search) && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setFilterYear('');
-                    setFilterQuarter('');
-                    setFilterFarmId('');
-                    setFilterPondId('');
-                    setFilterStatus('');
-                    setSearch('');
-                  }}
-                  className="px-2.5 py-1.5 rounded-xl text-xs font-bold text-rose-600 hover:bg-rose-50 border border-rose-200 flex items-center gap-1 transition-colors cursor-pointer"
-                  title="Xóa tất cả bộ lọc"
-                >
-                  <RotateCcw className="w-3 h-3" /> Xóa lọc
-                </button>
-              )}
+            {/* Reset button */}
+            {(filterYear || filterQuarter || filterFarmId || filterPondId || filterStatus || search) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setFilterYear('');
+                  setFilterQuarter('');
+                  setFilterFarmId('');
+                  setFilterPondId('');
+                  setFilterStatus('');
+                  setSearch('');
+                }}
+                className="px-2.5 py-1.5 rounded-xl text-xs font-bold text-rose-600 hover:bg-rose-50 border border-rose-200 flex items-center gap-1 transition-colors cursor-pointer"
+                title="Xóa tất cả bộ lọc"
+              >
+                <RotateCcw className="w-3 h-3" /> Xóa lọc
+              </button>
+            )}
 
-              <span className="ml-auto text-xs font-semibold text-slate-500 whitespace-nowrap">
-                Đang xem <strong className="text-slate-800">{historyStats.totalCount}</strong> vụ
+            <span className="ml-auto text-xs font-semibold text-slate-500 whitespace-nowrap">
+              Đang xem <strong className="text-slate-800">{historyStats.totalCount}</strong> {historyDisplayMode === 'cycle' ? 'vụ nuôi' : 'lượt ao'}
+            </span>
+          </div>
+
+          {/* KPI summary banner */}
+          <div className={`grid grid-cols-2 ${isFarmer ? '' : 'sm:grid-cols-5'} gap-2.5 pt-2 border-t border-slate-100`}>
+            <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-100">
+              <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
+                {historyDisplayMode === 'cycle' ? 'Tổng số vụ nuôi' : 'Tổng số ao'}
+              </span>
+              <span className="text-base font-black text-slate-800 mt-0.5 block">
+                {historyStats.totalCount} {historyDisplayMode === 'cycle' ? 'vụ' : 'ao'}
               </span>
             </div>
 
-            {/* History KPI summary banner */}
-            <div className={`grid grid-cols-2 ${isFarmer ? '' : 'sm:grid-cols-5'} gap-2.5 pt-2 border-t border-slate-100`}>
-              <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-100">
-                <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
-                  Số vụ lịch sử
-                </span>
-                <span className="text-base font-black text-slate-800 mt-0.5 block">
-                  {historyStats.totalCount} vụ
-                </span>
-              </div>
-
-              <div className="p-2.5 rounded-xl bg-blue-50/70 border border-blue-100">
-                <span className="text-[10px] font-bold text-blue-700 uppercase tracking-wider block">
-                  Tổng sản lượng thu
-                </span>
-                <span className="text-base font-black text-blue-900 mt-0.5 block">
-                  {historyStats.totalHarvestTons} tấn
-                </span>
-              </div>
-
-              {!isFarmer && (<>
-              <div className="p-2.5 rounded-xl bg-emerald-50/70 border border-emerald-100">
-                <span className="text-[10px] font-bold text-emerald-700 uppercase tracking-wider block">
-                  Tổng doanh thu
-                </span>
-                <span className="text-base font-black text-emerald-900 mt-0.5 block">
-                  {formatVND(historyStats.totalRevenue)} đ
-                </span>
-              </div>
-
-              <div className="p-2.5 rounded-xl bg-amber-50/70 border border-amber-100">
-                <span className="text-[10px] font-bold text-amber-700 uppercase tracking-wider block">
-                  Tổng chi phí
-                </span>
-                <span className="text-base font-black text-amber-900 mt-0.5 block">
-                  {formatVND(historyStats.totalCost)} đ
-                </span>
-              </div>
-
-              <div
-                className={`p-2.5 rounded-xl border col-span-2 sm:col-span-1 ${
-                  historyStats.totalProfit >= 0
-                    ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
-                    : 'bg-rose-50 border-rose-200 text-rose-900'
-                }`}
-              >
-                <span className="text-[10px] font-bold uppercase tracking-wider block opacity-75">
-                  {historyStats.totalProfit >= 0 ? 'Tổng tiền lời (+)' : 'Tổng tiền lỗ (-)'}
-                </span>
-                <span className="text-base font-black mt-0.5 block">
-                  {historyStats.totalProfit >= 0
-                    ? `+${formatVND(historyStats.totalProfit)} đ`
-                    : `${formatVND(historyStats.totalProfit)} đ`}
-                </span>
-              </div>
-              </>)}
+            <div className="p-2.5 rounded-xl bg-blue-50/70 border border-blue-100">
+              <span className="text-[10px] font-bold text-blue-700 uppercase tracking-wider block">
+                Tổng sản lượng thu
+              </span>
+              <span className="text-base font-black text-blue-900 mt-0.5 block">
+                {historyStats.totalHarvestTons} tấn
+              </span>
             </div>
+
+            {!isFarmer && (<>
+            <div className="p-2.5 rounded-xl bg-emerald-50/70 border border-emerald-100">
+              <span className="text-[10px] font-bold text-emerald-700 uppercase tracking-wider block">
+                Tổng doanh thu
+              </span>
+              <span className="text-base font-black text-emerald-900 mt-0.5 block">
+                {formatVND(historyStats.totalRevenue)} đ
+              </span>
+            </div>
+
+            <div className="p-2.5 rounded-xl bg-amber-50/70 border border-amber-100">
+              <span className="text-[10px] font-bold text-amber-700 uppercase tracking-wider block">
+                Tổng chi phí
+              </span>
+              <span className="text-base font-black text-amber-900 mt-0.5 block">
+                {formatVND(historyStats.totalCost)} đ
+              </span>
+            </div>
+
+            <div
+              className={`p-2.5 rounded-xl border col-span-2 sm:col-span-1 ${
+                historyStats.totalProfit >= 0
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                  : 'bg-rose-50 border-rose-200 text-rose-900'
+              }`}
+            >
+              <span className="text-[10px] font-bold uppercase tracking-wider block opacity-75">
+                {historyStats.totalProfit >= 0 ? 'Tổng tiền lời (+)' : 'Tổng tiền lỗ (-)'}
+              </span>
+              <span className="text-base font-black mt-0.5 block">
+                {historyStats.totalProfit >= 0
+                  ? `+${formatVND(historyStats.totalProfit)} đ`
+                  : `${formatVND(historyStats.totalProfit)} đ`}
+              </span>
+            </div>
+            </>)}
           </div>
-        )}
+        </div>
       </div>
 
-      {activeView === 'history' && filterPondId && (
+      {filterPondId && (
         <CropComparisonPanel crops={comparisonCrops} pondName={ponds.find((pond) => pond.id === filterPondId)?.name || 'Ao nuôi'} onOpen={setHarvestDetailCrop} />
       )}
 
@@ -1678,7 +1799,7 @@ export default function CropManagement({
           <h3 className="text-lg font-bold text-slate-700 mb-1">Không tìm thấy vụ nuôi phù hợp</h3>
           <p className="text-slate-500 text-sm">Không có kết quả nào khớp với từ khóa "{search}".</p>
         </div>
-      ) : activeView === 'history' && historyDisplayMode === 'table' ? (
+      ) : historyDisplayMode === 'table' ? (
         /* History Table View */
         <div className="bg-white/90 backdrop-blur-xl rounded-3xl border border-slate-200/80 shadow-xl shadow-blue-900/5 overflow-hidden">
           <div className="h-1.5 bg-gradient-to-r from-blue-600 via-indigo-500 to-cyan-400"></div>
@@ -1907,18 +2028,12 @@ export default function CropManagement({
                               >
                                 <Eye className="w-3.5 h-3.5" /> Báo cáo
                               </button>
-                              {canManageCrop && (
+                              {canManageCrop && !crop.parentCropId && crop.status === 'ACTIVE' && (
                                 <>
                                   <button
-                                    onClick={() => {
-                                      if (crop.status === 'HARVESTED' || crop.status !== 'ACTIVE') {
-                                        setHarvestCrop(crop);
-                                      } else {
-                                        openEditModal(crop);
-                                      }
-                                    }}
+                                    onClick={() => openEditModal(crop)}
                                     className="p-1.5 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-xl transition-colors cursor-pointer"
-                                    title={crop.status === 'HARVESTED' || crop.status !== 'ACTIVE' ? 'Chỉnh sửa form thu hoạch' : 'Chỉnh sửa'}
+                                    title="Chỉnh sửa"
                                   >
                                     <Edit2 className="w-3.5 h-3.5" />
                                   </button>
@@ -1961,15 +2076,15 @@ export default function CropManagement({
             )}
           </div>
         </div>
-      ) : activeView === 'history' &&
+      ) : (filterYear || filterQuarter || filterFarmId || filterPondId || filterStatus || search) &&
         groupedFarms.every((g) => (historyDisplayMode === 'cycle' ? g.cycles.length : g.crops.length) === 0) ? (
-        /* Lịch sử: không có vụ nào khớp bộ lọc */
+        /* Không có vụ nào khớp bộ lọc */
         <div className="flex flex-col items-center justify-center h-64 bg-white/90 rounded-3xl border border-slate-200/80 shadow-sm text-center px-6">
           <div className="w-14 h-14 bg-slate-100 text-slate-400 rounded-2xl flex items-center justify-center mb-3">
-            <History className="w-7 h-7" />
+            <Layers className="w-7 h-7" />
           </div>
-          <h3 className="text-base font-bold text-slate-700 mb-1">Chưa có vụ nuôi nào trong lịch sử</h3>
-          <p className="text-slate-500 text-sm">Thử đổi hoặc xóa bộ lọc. Vụ nuôi sau khi thu hoạch / kết thúc sẽ tự động xuất hiện ở đây.</p>
+          <h3 className="text-base font-bold text-slate-700 mb-1">Không có vụ nuôi nào khớp bộ lọc</h3>
+          <p className="text-slate-500 text-sm">Thử đổi hoặc xóa bộ lọc để xem toàn bộ vụ đang nuôi và lịch sử vụ nuôi.</p>
         </div>
       ) : (
         /* Grouped By Farm Sections */
@@ -1977,7 +2092,7 @@ export default function CropManagement({
           {groupedFarms
             .filter(
               (farmGroup) =>
-                activeView !== 'history' ||
+                (!filterYear && !filterQuarter && !filterFarmId && !filterPondId && !filterStatus && !search) ||
                 (historyDisplayMode === 'cycle' ? farmGroup.cycles.length : farmGroup.crops.length) > 0,
             )
             .map((farmGroup) => (
@@ -2038,46 +2153,46 @@ export default function CropManagement({
                         Quy mô: <strong className="text-slate-700 font-bold">{farmGroup.farmPonds?.length || 0} ao nuôi</strong>
                       </span>
                       <span>•</span>
-                      {activeView === 'history' && isFarmer ? (
-                        <span>
-                          Đã thu hoạch:{' '}
-                          <strong className="text-slate-700 font-bold">
-                            {farmGroup.crops.filter((c: Crop) => c.status === 'HARVESTED').length} vụ
-                          </strong>
-                        </span>
-                      ) : activeView === 'history' ? (
-                        (() => {
-                          const harvested = farmGroup.crops.filter((c: Crop) => c.status === 'HARVESTED');
-                          const farmProfit = harvested.reduce((sum: number, c: Crop) => sum + cropProfit(c), 0);
-                          if (harvested.length === 0) {
-                            return <span className="text-slate-400">Chưa có vụ thu hoạch</span>;
-                          }
-                          return (
-                            <span>
-                              Lời / lỗ các vụ đang xem:{' '}
-                              <strong className={`font-bold ${farmProfit >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
-                                {farmProfit >= 0 ? `+${formatVND(farmProfit)} đ` : `${formatVND(farmProfit)} đ`}
-                              </strong>
-                            </span>
-                          );
-                        })()
-                      ) : (
+                      {farmGroup.activeCropsCount > 0 ? (
                         <span>
                           Đang thả:{' '}
                           <strong className="text-blue-600 font-bold">
                             {farmGroup.totalFarmShrimp?.toLocaleString() || 0} con giống
                           </strong>
                         </span>
-                      )}
+                      ) : (() => {
+                        const harvested = farmGroup.crops.filter((c: Crop) => c.status === 'HARVESTED');
+                        if (harvested.length === 0) {
+                          return <span className="text-slate-400">Chưa có vụ nuôi hoạt động</span>;
+                        }
+                        if (isFarmer) {
+                          return (
+                            <span>
+                              Đã thu hoạch:{' '}
+                              <strong className="text-slate-700 font-bold">{harvested.length} lượt ao</strong>
+                            </span>
+                          );
+                        }
+                        const farmProfit = farmGroup.cycles.reduce((sum, cy) => sum + cy.totals.totalProfit, 0);
+                        return (
+                          <span>
+                            Lời / lỗ tổng hợp:{' '}
+                            <strong className={`font-bold ${farmProfit >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
+                              {farmProfit >= 0 ? `+${formatVND(farmProfit)} đ` : `${formatVND(farmProfit)} đ`}
+                            </strong>
+                          </span>
+                        );
+                      })()}
                     </div>
                   </div>
 
                   {/* Right side controls */}
                   <div className="flex items-center gap-3">
                     <span className="text-xs font-bold text-slate-600 bg-slate-50 px-3.5 py-2 rounded-xl border border-slate-200/60 shadow-inner">
-                      🌾 <strong>{activeView === 'history' && historyDisplayMode === 'cycle' ? farmGroup.cycles.length : farmGroup.crops.length}</strong> {activeView === 'history' && historyDisplayMode === 'cycle' ? 'vụ nuôi' : `vụ (${activeView === 'active' ? 'đang nuôi' : 'lịch sử'})`}
+                      🌾 <strong>{historyDisplayMode === 'cycle' ? farmGroup.cycles.length : farmGroup.crops.length}</strong>{' '}
+                      {historyDisplayMode === 'cycle' ? 'vụ nuôi' : 'lượt ao'}
                     </span>
-                    {canCreateCrop && activeView !== 'history' && (
+                    {canCreateCrop && (
                       <button
                         onClick={() => openAddModal(farmGroup.id)}
                         className="px-4 py-2 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white text-xs font-bold rounded-xl flex items-center gap-1.5 transition-all shadow-md shadow-blue-500/20 hover:shadow-blue-500/40 hover:-translate-y-0.5 whitespace-nowrap cursor-pointer"
@@ -2089,18 +2204,28 @@ export default function CropManagement({
                 </div>
 
                 {/* Crops / Cycles Grid for this farm */}
-                {activeView === 'history' && historyDisplayMode === 'cycle' ? (
+                {historyDisplayMode === 'cycle' ? (
                   farmGroup.cycles.length === 0 ? (
                     <div className="bg-slate-50/50 rounded-2xl border-2 border-dashed border-slate-200/80 p-8 text-center">
                       <div className="w-12 h-12 bg-white text-slate-400 rounded-2xl flex items-center justify-center mx-auto mb-2 border border-slate-100 shadow-sm">
                         <Layers className="w-6 h-6 text-indigo-400" />
                       </div>
                       <p className="text-sm font-bold text-slate-700 mb-1">
-                        Chưa có lịch sử chu kỳ vụ nuôi nào tại trang trại này
+                        Trang trại này chưa có vụ nuôi nào
                       </p>
-                      <p className="text-xs text-slate-400">
-                        Sau khi các ao hoàn tất vụ nuôi hoặc thu hoạch, toàn bộ dữ liệu ao ương và ao thương phẩm sẽ tự động được gom nhóm trực quan tại đây.
+                      <p className="text-xs text-slate-400 mb-4">
+                        {canCreateCrop
+                          ? 'Khởi tạo vụ nuôi mới để quản lý từ Ao ương (Giai đoạn 1) → Tách ao → Ao nuôi (Giai đoạn 2) → Đóng vụ.'
+                          : 'Vụ nuôi mới do Quản lý trang trại khởi tạo sẽ hiển thị tại đây.'}
                       </p>
+                      {canCreateCrop && (
+                        <button
+                          onClick={() => openAddModal(farmGroup.id)}
+                          className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-xl inline-flex items-center gap-1.5 shadow-sm transition-all hover:-translate-y-0.5 cursor-pointer"
+                        >
+                          <Plus className="w-3.5 h-3.5" /> Tạo vụ nuôi mới
+                        </button>
+                      )}
                     </div>
                   ) : (
                     <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
@@ -2108,7 +2233,7 @@ export default function CropManagement({
                         <CropCycleCard
                           key={cycle.id}
                           cycle={cycle}
-                          onOpenDetail={(c) => setSelectedCycleForDetail(c)}
+                          onOpenDetail={(c) => setSelectedCycleId(c.id)}
                           onOpenPondReport={(crop) => setHarvestDetailCrop(crop)}
                         />
                       ))}
@@ -2120,18 +2245,14 @@ export default function CropManagement({
                       <CalendarDays className="w-6 h-6 text-blue-400" />
                     </div>
                     <p className="text-sm font-bold text-slate-700 mb-1">
-                      {activeView === 'active'
-                        ? 'Trang trại này hiện chưa có vụ nuôi nào đang hoạt động'
-                        : 'Chưa có lịch sử vụ nuôi nào tại trang trại này'}
+                      Trang trại này chưa có lượt ao nào phù hợp
                     </p>
                     <p className="text-xs text-slate-400 mb-4">
-                      {activeView === 'active'
-                        ? canCreateCrop
-                          ? 'Bắt đầu khởi tạo vụ nuôi để kiểm soát mật độ giống, FCR và theo dõi tăng trưởng.'
-                          : 'Vụ nuôi mới do Quản lý trang trại tạo.'
-                        : 'Các vụ nuôi sau khi thu hoạch hoặc đóng lại sẽ được lưu trữ tại đây.'}
+                      {canCreateCrop
+                        ? 'Bắt đầu khởi tạo vụ nuôi để kiểm soát mật độ giống, FCR và theo dõi tăng trưởng.'
+                        : 'Vụ nuôi mới do Quản lý trang trại tạo.'}
                     </p>
-                    {activeView === 'active' && canCreateCrop && (
+                    {canCreateCrop && (
                       <button
                         onClick={() => openAddModal(farmGroup.id)}
                         className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-xl inline-flex items-center gap-1.5 shadow-sm transition-all hover:-translate-y-0.5 cursor-pointer"
@@ -2441,7 +2562,7 @@ export default function CropManagement({
                                             type="button"
                                             onClick={(e) => {
                                               e.stopPropagation();
-                                              setSelectedCycleForDetail(parentCycle);
+                                              setSelectedCycleId(parentCycle.id);
                                             }}
                                             className="px-2.5 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 rounded-xl transition-all text-xs font-bold flex items-center gap-1.5 cursor-pointer border border-indigo-200/80 shadow-2xs hover:scale-105"
                                             title="Xem toàn bộ vụ nuôi gom tất cả các ao liên quan"
@@ -2497,18 +2618,12 @@ export default function CropManagement({
                                   )}
                                 </div>
 
-                                {canManageCrop && (
+                                {canManageCrop && !crop.parentCropId && crop.status === 'ACTIVE' && (
                                   <div className="flex items-center gap-1 shrink-0">
                                     <button
-                                      onClick={() => {
-                                        if (crop.status === 'HARVESTED' || crop.status !== 'ACTIVE') {
-                                          setHarvestCrop(crop);
-                                        } else {
-                                          openEditModal(crop);
-                                        }
-                                      }}
+                                      onClick={() => openEditModal(crop)}
                                       className="p-1.5 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-xl transition-colors cursor-pointer"
-                                      title={crop.status === 'HARVESTED' || crop.status !== 'ACTIVE' ? 'Chỉnh sửa form thu hoạch' : 'Chỉnh sửa / Cập nhật mục tiêu'}
+                                      title="Chỉnh sửa / Cập nhật mục tiêu"
                                     >
                                       <Edit2 className="w-4 h-4" />
                                     </button>
@@ -2546,10 +2661,10 @@ export default function CropManagement({
             <div className="flex items-center gap-3">
               <button
                 type="button"
-                onClick={() => setShowModal(false)}
+                onClick={closeCropFormModal}
                 className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-bold shadow-2xs hover:border-slate-300 transition-all cursor-pointer"
               >
-                <ArrowLeft className="w-4 h-4 text-slate-500" /> Quay lại Quản lý Vụ Nuôi
+                <ArrowLeft className="w-4 h-4 text-slate-500" /> {returnToCycleId ? 'Quay lại chi tiết vụ nuôi' : 'Quay lại Quản lý Vụ Nuôi'}
               </button>
               <div className="h-4 w-px bg-slate-200" />
               <span className="text-xs font-semibold text-slate-400">Quản lý Ao/Vụ</span>
@@ -2591,7 +2706,7 @@ export default function CropManagement({
                     </div>
                     <button
                       type="button"
-                      onClick={() => setShowModal(false)}
+                      onClick={closeCropFormModal}
                       className="px-3.5 py-2 bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-xl transition-all text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-2xs hover:scale-105"
                       title="Quay lại"
                     >
@@ -2943,9 +3058,14 @@ export default function CropManagement({
                     <div className="flex items-center justify-between pb-2.5 border-b border-slate-100">
                       <div className="flex items-center gap-2">
                         <TrendingUp className={`w-4.5 h-4.5 ${formData.stage === 'NURSERY' ? 'text-purple-600' : 'text-emerald-600'}`} />
-                        <h4 className="text-sm font-bold text-slate-800 uppercase tracking-wide">
-                          Chỉ Tiêu & Dự Báo Kỹ Thuật
-                        </h4>
+                        <div>
+                          <h4 className="text-sm font-bold text-slate-800 uppercase tracking-wide">
+                            Chỉ Tiêu & Dự Báo Kỹ Thuật Toàn Vụ
+                          </h4>
+                          <p className="text-[11px] text-slate-400 font-medium">
+                            Mục tiêu cho cả chu kỳ vụ nuôi (đối chiếu khi thu hoạch hết các ao)
+                          </p>
+                        </div>
                       </div>
                       <span className="text-[10.5px] font-bold text-emerald-700 bg-emerald-50 px-2.5 py-0.5 rounded-full border border-emerald-200" title="Chỉ tiêu tính tự động cho vụ nuôi hoàn hảo với FCR = 1.1">
                         Chuẩn vụ hoàn hảo (FCR 1.1)
@@ -3109,7 +3229,7 @@ export default function CropManagement({
                       </div>
                       <div>
                         <span className="text-xs text-slate-400 block font-medium">
-                          {formData.stage === 'NURSERY' ? 'Sinh khối khi tách' : 'Sinh khối dự kiến'}
+                          Sinh khối mục tiêu toàn vụ
                         </span>
                         <span className="font-bold text-slate-800 text-sm mt-0.5 block">
                           {estimatedBiomassKg >= 1000 ? `~${(estimatedBiomassKg / 1000).toFixed(2)} tấn` : `~${estimatedBiomassKg.toLocaleString('vi-VN')} kg`}
@@ -3149,11 +3269,11 @@ export default function CropManagement({
                 <div className="px-7 py-4 border-t border-slate-100 flex items-center justify-end gap-3 bg-white flex-shrink-0">
                   <button
                     type="button"
-                    onClick={() => setShowModal(false)}
+                    onClick={closeCropFormModal}
                     disabled={saving}
                     className="px-5 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl text-sm transition-colors cursor-pointer"
                   >
-                    Quay lại danh sách vụ nuôi
+                    {returnToCycleId ? 'Quay lại chi tiết vụ nuôi' : 'Quay lại danh sách vụ nuôi'}
                   </button>
                   <button
                     type="submit"

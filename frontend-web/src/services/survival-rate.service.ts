@@ -7,6 +7,7 @@ export interface SurvivalRateStats {
   pondName: string;
   startDate: string;
   initialStocking: number;
+  currentShrimpCount?: number;
   harvestCount: number;
   totalDead?: number;
   survivalRate: number;

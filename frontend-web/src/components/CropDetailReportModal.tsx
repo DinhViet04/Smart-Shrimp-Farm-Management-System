@@ -309,21 +309,21 @@ export default function CropDetailReportModal({
           }`}>
             <div className="flex items-center justify-between">
               <span className={`text-[11px] font-bold uppercase tracking-wider ${
-                profit >= 0 ? 'text-emerald-700' : 'text-rose-700'
+                isNursery ? 'text-purple-700' : profit >= 0 ? 'text-emerald-700' : 'text-rose-700'
               }`}>
-                {isHarvested ? (profit >= 0 ? 'Tiền lời (+)' : 'Tiền lỗ (-)') : 'Tổng chi phí đầu tư'}
+                {isNursery ? 'Chi phí ao ương' : isHarvested ? (profit >= 0 ? 'Tiền lời (+)' : 'Tiền lỗ (-)') : 'Tổng chi phí ao'}
               </span>
-              <DollarSign className={`w-4 h-4 opacity-80 ${profit >= 0 ? 'text-emerald-600' : 'text-rose-600'}`} />
+              <DollarSign className={`w-4 h-4 opacity-80 ${isNursery ? 'text-purple-600' : profit >= 0 ? 'text-emerald-600' : 'text-rose-600'}`} />
             </div>
             <div className={`text-xl sm:text-2xl font-black mt-1 ${
-              profit >= 0 ? 'text-emerald-950' : 'text-rose-950'
+              isNursery ? 'text-purple-950' : profit >= 0 ? 'text-emerald-950' : 'text-rose-950'
             }`}>
-              {isHarvested
+              {!isNursery && isHarvested
                 ? `${profit >= 0 ? '+' : ''}${formatVND(profit)} đ`
                 : `${formatVND(totalCost)} đ`}
             </div>
             <div className="text-xs font-medium text-slate-500 mt-0.5">
-              {isHarvested ? (
+              {!isNursery && isHarvested ? (
                 <>Doanh thu: <strong className="text-slate-700">{formatVND(revenue)} đ</strong></>
               ) : (
                 <>Chi phí vật tư đã dùng: <strong className="text-slate-700">{formatVND(totalCost)} đ</strong></>
@@ -1199,60 +1199,73 @@ export default function CropDetailReportModal({
                     </div>
 
                     <div className="p-4 bg-white border border-slate-200 rounded-2xl shadow-xs">
-                      <span className="text-xs font-bold text-slate-500 uppercase block">Tổng Chi Phí Vụ</span>
+                      <span className="text-xs font-bold text-slate-500 uppercase block">
+                        {isNursery ? 'Tổng Chi Phí Ao Ương' : 'Tổng Chi Phí Ao'}
+                      </span>
                       <p className="text-2xl font-black text-rose-900 mt-1">{formatVND(totalCost)} đ</p>
-                      <span className="text-xs text-slate-400 mt-0.5 block">Bao gồm cám, thuốc, giống & vận hành</span>
+                      <span className="text-xs text-slate-400 mt-0.5 block">
+                        {isNursery ? 'Bao gồm thức ăn, thuốc và hóa chất ao ương' : 'Bao gồm thức ăn, thuốc, hóa chất & nhân công ao'}
+                      </span>
                     </div>
 
+                    {isNursery ? (
+                      <div className="p-4 border border-purple-200 bg-purple-50/70 rounded-2xl shadow-xs">
+                        <span className="text-xs font-bold uppercase block text-purple-700">
+                          Giai đoạn ương dưỡng
+                        </span>
+                        <p className="text-base font-black mt-1.5 text-purple-950">
+                          Chuyển giao sang Giai đoạn 2
+                        </p>
+                        <span className="text-xs font-medium text-purple-700/80 mt-1 block">
+                          Con giống & phát sinh hạch toán khi Đóng vụ
+                        </span>
+                      </div>
+                    ) : (
                     <div className={`p-4 border rounded-2xl shadow-xs ${
                       profit >= 0 ? 'bg-emerald-50 border-emerald-200' : 'bg-rose-50 border-rose-200'
                     }`}>
                       <span className={`text-xs font-bold uppercase block ${profit >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
-                        {profit >= 0 ? 'Lợi Nhuận Ròng (Lời)' : 'Lợi Nhuận Ròng (Lỗ)'}
+                        {profit >= 0 ? 'Lợi Nhuận Ao (Lời)' : 'Lợi Nhuận Ao (Lỗ)'}
                       </span>
                       <p className={`text-2xl font-black mt-1 ${profit >= 0 ? 'text-emerald-950' : 'text-rose-950'}`}>
                         {profit >= 0 ? '+' : ''}{formatVND(profit)} đ
                       </p>
                       <span className="text-xs font-bold text-slate-500 mt-0.5 block">
-                        Tỷ suất ROI: {totalCost > 0 ? `${((profit / totalCost) * 100).toFixed(1)}%` : '--'}
+                        Tỷ suất ROI ao: {totalCost > 0 ? `${((profit / totalCost) * 100).toFixed(1)}%` : '--'}
                       </span>
                     </div>
+                    )}
                   </div>
 
-                  {/* Cost Breakdown Details */}
+                  {/* Cost Breakdown Details (chỉ hiển thị chi phí thuộc về ao này) */}
                   <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
-                    <h4 className="text-xs font-black text-slate-700 uppercase tracking-wider mb-4">
-                      Phân bổ cơ cấu các khoản chi phí đầu tư trong vụ nuôi
-                    </h4>
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+                      <h4 className="text-xs font-black text-slate-700 uppercase tracking-wider">
+                        Phân bổ cơ cấu chi phí vận hành của {currentCrop.pond?.name}
+                      </h4>
+                      <span className="text-[11px] text-slate-400 font-medium">
+                        Con giống & chi phí phát sinh chung được tổng kết tại mục Đóng vụ
+                      </span>
+                    </div>
                     <div className="space-y-3 text-xs">
                       <div className="flex items-center justify-between p-2.5 bg-slate-50 rounded-xl">
                         <span className="font-semibold text-slate-700">1. Chi phí thức ăn tôm</span>
                         <strong className="text-slate-900 text-sm">{formatVND(report.financial.costs.feed)} đ</strong>
                       </div>
                       <div className="flex items-center justify-between p-2.5 bg-slate-50 rounded-xl">
-                        <span className="font-semibold text-slate-700">2. Chi phí con giống thả ban đầu</span>
-                        <strong className="text-slate-900 text-sm">{formatVND(report.financial.costs.seed)} đ</strong>
-                      </div>
-                      <div className="flex items-center justify-between p-2.5 bg-slate-50 rounded-xl">
-                        <span className="font-semibold text-slate-700">3. Chi phí khoáng chất & men vi sinh xử lý nước</span>
+                        <span className="font-semibold text-slate-700">2. Chi phí khoáng chất & men vi sinh xử lý nước</span>
                         <strong className="text-slate-900 text-sm">{formatVND(report.financial.costs.chemical)} đ</strong>
                       </div>
                       <div className="flex items-center justify-between p-2.5 bg-slate-50 rounded-xl">
-                        <span className="font-semibold text-slate-700">4. Chi phí thuốc thú y thủy sản</span>
+                        <span className="font-semibold text-slate-700">3. Chi phí thuốc thú y thủy sản</span>
                         <strong className="text-slate-900 text-sm">{formatVND(report.financial.costs.medicine)} đ</strong>
                       </div>
-                      <div className="flex items-center justify-between p-2.5 bg-slate-50 rounded-xl">
-                        <span className="font-semibold text-slate-700">5. Chi phí điện và nước</span>
-                        <strong className="text-slate-900 text-sm">{formatVND(report.financial.costs.electricity)} đ</strong>
-                      </div>
-                      <div className="flex items-center justify-between p-2.5 bg-slate-50 rounded-xl">
-                        <span className="font-semibold text-slate-700">6. Chi phí nhân công</span>
-                        <strong className="text-slate-900 text-sm">{formatVND(report.financial.costs.labor)} đ</strong>
-                      </div>
-                      <div className="flex items-center justify-between p-2.5 bg-slate-50 rounded-xl">
-                        <span className="font-semibold text-slate-700">7. Chi phí khác</span>
-                        <strong className="text-slate-900 text-sm">{formatVND(report.financial.costs.other)} đ</strong>
-                      </div>
+                      {!isNursery && (
+                        <div className="flex items-center justify-between p-2.5 bg-slate-50 rounded-xl">
+                          <span className="font-semibold text-slate-700">4. Chi phí nhân công ao</span>
+                          <strong className="text-slate-900 text-sm">{formatVND(report.financial.costs.labor)} đ</strong>
+                        </div>
+                      )}
                     </div>
                   </div>
                 </div>

@@ -18,6 +18,7 @@ import { CreateCropDto } from './dto/create-crop.dto.js';
 import { UpdateCropDto } from './dto/update-crop.dto.js';
 import { SplitCropDto } from './dto/split-crop.dto.js';
 import { HarvestCropDto } from './dto/harvest-crop.dto.js';
+import { CloseCycleDto } from './dto/close-cycle.dto.js';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard.js';
 import { RolesGuard } from '../auth/guards/roles.guard.js';
 import { Roles } from '../auth/decorators/roles.decorator.js';
@@ -76,6 +77,35 @@ export class CropsController {
     });
   }
 
+  @Get(':id/harvest-summary')
+  @Roles('FARM_MANAGER', 'ADMIN', 'FARMER')
+  getHarvestSummary(@Request() req: any, @Param('id') id: string) {
+    return this.cropsService.getHarvestSummary(req.user, id);
+  }
+
+  @Get(':id/detailed-report')
+  @Roles('FARM_MANAGER', 'ADMIN', 'FARMER', 'TECHNICIAN')
+  getDetailedReport(@Request() req: any, @Param('id') id: string) {
+    return this.cropsService.getDetailedReport(req.user, id);
+  }
+
+  @Get(':id/cycle-closure-summary')
+  @Roles('FARM_MANAGER', 'ADMIN', 'FARMER')
+  getCycleClosureSummary(@Request() req: any, @Param('id') id: string) {
+    return this.cropsService.getCycleClosureSummary(req.user, id);
+  }
+
+  @Post(':id/close-cycle')
+  @Roles('FARM_MANAGER')
+  @HttpCode(HttpStatus.OK)
+  closeCycle(
+    @Request() req: any,
+    @Param('id') id: string,
+    @Body() dto: CloseCycleDto,
+  ) {
+    return this.cropsService.closeCycle(req.user, id, dto);
+  }
+
   @Get(':id')
   @Roles('FARM_MANAGER', 'FARMER', 'TECHNICIAN', 'ADMIN')
   findOne(@Request() req: any, @Param('id') id: string) {
@@ -108,18 +138,6 @@ export class CropsController {
     @Body() dto: SplitCropDto,
   ) {
     return this.cropsService.splitCrop(req.user, id, dto);
-  }
-
-  @Get(':id/harvest-summary')
-  @Roles('FARM_MANAGER', 'ADMIN', 'FARMER')
-  getHarvestSummary(@Request() req: any, @Param('id') id: string) {
-    return this.cropsService.getHarvestSummary(req.user, id);
-  }
-
-  @Get(':id/detailed-report')
-  @Roles('FARM_MANAGER', 'ADMIN', 'FARMER', 'TECHNICIAN')
-  getDetailedReport(@Request() req: any, @Param('id') id: string) {
-    return this.cropsService.getDetailedReport(req.user, id);
   }
 
   @Patch(':id/harvest')

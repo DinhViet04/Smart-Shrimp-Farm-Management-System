@@ -12,12 +12,16 @@ import {
   ShieldCheck,
   Waves,
   ArrowLeft,
+  RefreshCw,
+  TrendingUp,
 } from 'lucide-react';
 import {
   cropService,
   type Crop,
   type SplitCropPayload,
 } from '../services/crop.service';
+import { shrimpSizeService } from '../services/shrimpSizeService';
+import { survivalRateService } from '../services/survival-rate.service';
 import { scrollToTop } from '../utils/scrollHelper';
 import { getErrorMessage } from '../utils/errors';
 
@@ -122,16 +126,26 @@ export default function SplitCropModal({
   const [transferSize, setTransferSize] = useState<string>('1000');
   const [splitNote, setSplitNote] = useState<string>('');
 
+  // Tính lượng thức ăn dự kiến theo chuẩn FCR 1.1 dựa trên số tôm nhận, tỷ lệ sống và Target size của ao đó
+  const calcProportionalFeedKg = (count: number, size: number, survival: number): string => {
+    if (count <= 0 || size <= 0 || survival <= 0) return '';
+    const targetBiomass = ((count * survival) / 100) / size;
+    return String(Math.round(targetBiomass * 1.1));
+  };
+
   // Initial destination rows
   const [destinations, setDestinations] = useState<SplitDestinationForm[]>(() => {
     const initialPond = currentNurseryPond?.id || otherEmptyPonds[0]?.id || '';
+    const defaultCount = Math.round(crop.initialShrimpCount * 0.9);
+    const defaultSize = crop.targetHarvestSize || 30;
+    const defaultSurvival = crop.targetSurvivalRate || 85;
     return [
       {
         pondId: initialPond,
-        shrimpCount: String(Math.round(crop.initialShrimpCount * 0.9)),
-        targetHarvestSize: '30',
-        targetSurvivalRate: '85',
-        targetTotalFeedKg: '3200',
+        shrimpCount: String(defaultCount),
+        targetHarvestSize: String(defaultSize),
+        targetSurvivalRate: String(defaultSurvival),
+        targetTotalFeedKg: calcProportionalFeedKg(defaultCount, defaultSize, defaultSurvival),
         expectedHarvestDate: '',
         expectedDurationDays: '75',
       },
@@ -140,6 +154,109 @@ export default function SplitCropModal({
 
   const [submitting, setSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  // Dữ liệu đồng bộ từ Theo dõi tăng trưởng (Kích cỡ, Sinh khối, Tỷ lệ sống)
+  const [growthSync, setGrowthSync] = useState<{
+    loading: boolean;
+    hasSample: boolean;
+    doc: number | null;
+    samplingDate: string | null;
+    sizePerKg: number | null;
+    estimatedTotalShrimp: number | null;
+    estimatedBiomassKg: number | null;
+    survivalRate: number | null;
+  }>({
+    loading: true,
+    hasSample: false,
+    doc: null,
+    samplingDate: null,
+    sizePerKg: null,
+    estimatedTotalShrimp: null,
+    estimatedBiomassKg: null,
+    survivalRate: null,
+  });
+
+  useEffect(() => {
+    let isMounted = true;
+    const startMs = crop.startDate ? new Date(crop.startDate).getTime() : 0;
+
+    Promise.all([
+      shrimpSizeService.getSamplesByPond(crop.pondId).catch(() => []),
+      survivalRateService.getSurvivalRate(crop.id).catch(() => null),
+    ])
+      .then(([samplesRaw, survivalStats]) => {
+        if (!isMounted) return;
+        const validSamples = (Array.isArray(samplesRaw) ? samplesRaw : []).filter(
+          (s: any) => !startMs || new Date(s.samplingDate).getTime() >= startMs,
+        );
+        const latestSample =
+          validSamples.length > 0 ? validSamples[validSamples.length - 1] : null;
+
+        const sampleSize = latestSample?.sizePerKg
+          ? Math.round(Number(latestSample.sizePerKg))
+          : null;
+        const sampleCount = latestSample?.estimatedTotalShrimp
+          ? Math.min(crop.initialShrimpCount, Math.round(Number(latestSample.estimatedTotalShrimp)))
+          : null;
+        const survivalCount =
+          survivalStats?.currentShrimpCount ?? survivalStats?.harvestCount ?? null;
+        const syncedCount =
+          sampleCount ??
+          (survivalCount && survivalCount > 0
+            ? Math.min(crop.initialShrimpCount, Math.round(survivalCount))
+            : null);
+        const syncedRate =
+          syncedCount && crop.initialShrimpCount > 0
+            ? Number(((syncedCount / crop.initialShrimpCount) * 100).toFixed(1))
+            : survivalStats?.survivalRate ?? null;
+
+        setGrowthSync({
+          loading: false,
+          hasSample: Boolean(latestSample),
+          doc: latestSample?.doc ?? null,
+          samplingDate: latestSample?.samplingDate ?? null,
+          sizePerKg: sampleSize,
+          estimatedTotalShrimp: syncedCount,
+          estimatedBiomassKg: latestSample?.estimatedBiomassKg
+            ? Number(latestSample.estimatedBiomassKg)
+            : null,
+          survivalRate: syncedRate,
+        });
+
+        if (syncedCount && syncedCount > 0) {
+          setActualHarvestCount(String(syncedCount));
+          setDestinations((prev) =>
+            prev.length === 1
+              ? [{ ...prev[0], shrimpCount: String(syncedCount) }]
+              : prev,
+          );
+        }
+        if (sampleSize && sampleSize > 0) {
+          setTransferSize(String(sampleSize));
+        }
+      })
+      .catch(() => {
+        if (isMounted) {
+          setGrowthSync((prev) => ({ ...prev, loading: false }));
+        }
+      });
+
+    return () => {
+      isMounted = false;
+    };
+  }, [crop.id, crop.pondId, crop.startDate, crop.initialShrimpCount]);
+
+  const handleApplyGrowthSync = () => {
+    if (growthSync.estimatedTotalShrimp && growthSync.estimatedTotalShrimp > 0) {
+      setActualHarvestCount(String(growthSync.estimatedTotalShrimp));
+      if (destinations.length === 1) {
+        setDestinations((prev) => [{ ...prev[0], shrimpCount: String(growthSync.estimatedTotalShrimp) }]);
+      }
+    }
+    if (growthSync.sizePerKg && growthSync.sizePerKg > 0) {
+      setTransferSize(String(growthSync.sizePerKg));
+    }
+  };
 
   // Tính toán nghiệm thu
   const actualHarvestNumber = parseFloat(actualHarvestCount) || 0;
@@ -174,16 +291,19 @@ export default function SplitCropModal({
       nextPondId = nextAvail?.id || '';
     }
 
-    const defaultCount = remainingShrimp > 0 ? String(remainingShrimp) : '0';
+    const defaultCountNum = remainingShrimp > 0 ? remainingShrimp : 0;
+    const defaultCount = String(defaultCountNum);
+    const defaultSize = crop.targetHarvestSize || 30;
+    const defaultSurvival = crop.targetSurvivalRate || 85;
 
     setDestinations((prev) => [
       ...prev,
       {
         pondId: nextPondId,
         shrimpCount: defaultCount,
-        targetHarvestSize: '30',
-        targetSurvivalRate: '85',
-        targetTotalFeedKg: '3000',
+        targetHarvestSize: String(defaultSize),
+        targetSurvivalRate: String(defaultSurvival),
+        targetTotalFeedKg: calcProportionalFeedKg(defaultCountNum, defaultSize, defaultSurvival),
         expectedHarvestDate: '',
         expectedDurationDays: '75',
       },
@@ -196,14 +316,24 @@ export default function SplitCropModal({
     setDestinations((prev) => prev.filter((_, i) => i !== index));
   };
 
-  // Sửa thông tin ao nhận
+  // Sửa thông tin ao nhận và tự động cập nhật định mức thức ăn theo FCR 1.1
   const handleDestinationChange = (
     index: number,
     field: keyof SplitDestinationForm,
     value: string,
   ) => {
     setDestinations((prev) =>
-      prev.map((item, i) => (i === index ? { ...item, [field]: value } : item)),
+      prev.map((item, i) => {
+        if (i !== index) return item;
+        const updated = { ...item, [field]: value };
+        if (field === 'shrimpCount' || field === 'targetHarvestSize' || field === 'targetSurvivalRate') {
+          const cnt = parseFloat(updated.shrimpCount) || 0;
+          const sz = parseFloat(updated.targetHarvestSize) || 30;
+          const surv = parseFloat(updated.targetSurvivalRate) || 85;
+          updated.targetTotalFeedKg = calcProportionalFeedKg(cnt, sz, surv);
+        }
+        return updated;
+      }),
     );
   };
 
@@ -281,12 +411,17 @@ export default function SplitCropModal({
             expectedHarvestDate = hDate.toISOString().slice(0, 10);
           }
 
+      const finalTargetSize = d.targetHarvestSize ? parseFloat(d.targetHarvestSize) : (crop.targetHarvestSize || 30);
+      const finalTargetSurvival = d.targetSurvivalRate ? parseFloat(d.targetSurvivalRate) : (crop.targetSurvivalRate || 85);
+      const countNum = Math.round(parseFloat(d.shrimpCount));
+      const proportionalFeedKg = calcProportionalFeedKg(countNum, finalTargetSize, finalTargetSurvival);
+
           return {
             pondId: d.pondId,
-            shrimpCount: Math.round(parseFloat(d.shrimpCount)),
-            targetHarvestSize: d.targetHarvestSize ? parseFloat(d.targetHarvestSize) : undefined,
-            targetSurvivalRate: d.targetSurvivalRate ? parseFloat(d.targetSurvivalRate) : undefined,
-            targetTotalFeedKg: d.targetTotalFeedKg ? parseFloat(d.targetTotalFeedKg) : undefined,
+            shrimpCount: countNum,
+            targetHarvestSize: finalTargetSize,
+            targetSurvivalRate: finalTargetSurvival,
+            targetTotalFeedKg: proportionalFeedKg ? parseFloat(proportionalFeedKg) : undefined,
             expectedHarvestDate,
             expectedDurationDays: d.expectedDurationDays ? parseInt(d.expectedDurationDays) : undefined,
           };
@@ -394,6 +529,44 @@ export default function SplitCropModal({
                 </span>
                 <span className="text-[10px] text-slate-400">(-{mortalityCount.toLocaleString()} con)</span>
               </div>
+            </div>
+
+            {/* Banner đồng bộ Theo dõi tăng trưởng (Kích cỡ, Sinh khối, Tỷ lệ sống) */}
+            <div className={`px-3 py-2 rounded-xl border text-[11px] flex flex-wrap items-center justify-between gap-2 ${
+              growthSync.hasSample || growthSync.estimatedTotalShrimp
+                ? 'bg-emerald-50/70 border-emerald-200/80 text-emerald-900'
+                : 'bg-slate-50 border-slate-200/80 text-slate-600'
+            }`}>
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <TrendingUp className={`w-3.5 h-3.5 shrink-0 ${
+                  growthSync.hasSample || growthSync.estimatedTotalShrimp ? 'text-emerald-600' : 'text-slate-400'
+                }`} />
+                {growthSync.loading ? (
+                  <span>Đang đồng bộ số liệu từ Theo dõi tăng trưởng...</span>
+                ) : growthSync.hasSample ? (
+                  <span>
+                    Liên kết <strong>Theo dõi tăng trưởng</strong>
+                    {growthSync.doc ? ` (DOC ${growthSync.doc})` : ''}:{' '}
+                    Size <strong>{growthSync.sizePerKg ?? '--'} con/kg</strong> •{' '}
+                    Sinh khối <strong>{growthSync.estimatedBiomassKg ? `${Math.round(growthSync.estimatedBiomassKg).toLocaleString()} kg` : '--'}</strong> •{' '}
+                    Ước tính <strong>{growthSync.estimatedTotalShrimp?.toLocaleString() ?? '--'} con</strong>{' '}
+                    ({growthSync.survivalRate ?? '--'}%)
+                  </span>
+                ) : (
+                  <span>
+                    Chưa có mẫu đo tăng trưởng cho ao ương này — có thể nhập trực tiếp số liệu nghiệm thu thực tế. Khi xác nhận tách ao, hệ thống sẽ tự tạo mốc tăng trưởng ban đầu cho các ao nhận.
+                  </span>
+                )}
+              </div>
+              {(growthSync.hasSample || growthSync.estimatedTotalShrimp) && (
+                <button
+                  type="button"
+                  onClick={handleApplyGrowthSync}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white hover:bg-emerald-100/70 text-emerald-700 border border-emerald-200 font-bold transition-colors cursor-pointer shrink-0"
+                >
+                  <RefreshCw className="w-3 h-3" /> Áp dụng số liệu tăng trưởng
+                </button>
+              )}
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -651,6 +824,24 @@ export default function SplitCropModal({
                         />
                       </div>
                     </div>
+
+                    {/* Preview chỉ tiêu ao tự động tính với FCR 1.1 */}
+                    {count > 0 && parseFloat(dest.targetHarvestSize) > 0 && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-emerald-50/70 border border-emerald-200/70 text-[11px] text-emerald-900">
+                        <span>
+                          Dự kiến thu ({dest.targetSurvivalRate || 85}% sống):{' '}
+                          <strong>
+                            ~{Math.round(((count * (parseFloat(dest.targetSurvivalRate) || 85)) / 100) / parseFloat(dest.targetHarvestSize)).toLocaleString('vi-VN')} kg
+                          </strong>
+                        </span>
+                        <span>
+                          Thức ăn chuẩn (FCR 1.1):{' '}
+                          <strong>
+                            ~{Number(calcProportionalFeedKg(count, parseFloat(dest.targetHarvestSize), parseFloat(dest.targetSurvivalRate) || 85) || 0).toLocaleString('vi-VN')} kg
+                          </strong>
+                        </span>
+                      </div>
+                    )}
                   </div>
                 );
               })}

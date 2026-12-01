@@ -257,7 +257,7 @@ export default function HarvestDetailModal({
                       {formatVND(actualCost)} đ
                     </span>
                     <span className="text-[11px] font-medium text-amber-900/75 mt-1 block">
-                      Vật tư + Giống + Nhân công + Khác
+                      Vật tư kho + Nhân công ao
                     </span>
                   </div>
 

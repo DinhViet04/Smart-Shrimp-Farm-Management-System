@@ -24,8 +24,6 @@ import {
   ArrowLeft,
   AlertCircle,
   Loader2,
-  ChevronDown,
-  ChevronUp,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import {
@@ -86,10 +84,6 @@ export default function HarvestCropModal({
   const [loadingMarketSizes, setLoadingMarketSizes] = useState(false);
   const [harvestDate, setHarvestDate] = useState<string>(new Date().toISOString().slice(0, 10));
   const [harvestNote, setHarvestNote] = useState<string>('');
-  const [seedCost, setSeedCost] = useState<string>('');
-  const [electricityCost, setElectricityCost] = useState<string>('');
-  const [otherCost, setOtherCost] = useState<string>('');
-  const [showExtraOperatingCosts, setShowExtraOperatingCosts] = useState(false);
 
   // Material usage lists (editable)
   const [feedItems, setFeedItems] = useState<MaterialUsageItem[]>([]);
@@ -125,12 +119,6 @@ export default function HarvestCropModal({
       setMarketPriceInfo(null);
     }
     setHarvestNote(crop.harvestNote || '');
-    const calculatedSeedCost = crop.seedCost ?? (crop.initialShrimpCount ? crop.initialShrimpCount * (crop.seedUnitPrice || 70) : 0);
-    const initialSeed = crop.harvestSeedCost ?? (calculatedSeedCost || '');
-    setSeedCost(initialSeed ? initialSeed.toString() : '');
-    setElectricityCost(crop.harvestElectricityCost ? crop.harvestElectricityCost.toString() : '');
-    setOtherCost(crop.harvestOtherCost ? crop.harvestOtherCost.toString() : '');
-    setShowExtraOperatingCosts(Boolean(crop.harvestElectricityCost || crop.harvestOtherCost));
     setHarvestDate(
       crop.actualHarvestDate
         ? new Date(crop.actualHarvestDate).toISOString().slice(0, 10)
@@ -291,9 +279,6 @@ export default function HarvestCropModal({
   const numKg = parseFloat(harvestKg) || 0;
   const numSize = parseFloat(harvestSize) || 0;
   const numPrice = parseFloat(pricePerKg) || 0;
-  const numSeedCost = parseFloat(seedCost) || 0;
-  const numElectricityCost = parseFloat(electricityCost) || 0;
-  const numOtherCost = parseFloat(otherCost) || 0;
   const hasRevenueInputs = numKg > 0 && numPrice > 0;
 
   // 1. Tấn quy đổi
@@ -348,67 +333,59 @@ export default function HarvestCropModal({
     return feedCostTotal + medicineCostTotal + chemicalCostTotal;
   }, [feedCostTotal, medicineCostTotal, chemicalCostTotal]);
 
-  const coreCostBeforeExtraAndLabor = useMemo(() => {
-    return totalMaterialCost + numSeedCost;
-  }, [totalMaterialCost, numSeedCost]);
-
-  const extraOptionalCost = useMemo(() => {
-    return numElectricityCost + numOtherCost;
-  }, [numElectricityCost, numOtherCost]);
+  const coreCostBeforeLabor = useMemo(() => {
+    return totalMaterialCost;
+  }, [totalMaterialCost]);
 
   // 8. Doanh thu = kg * giá 1kg
   const totalRevenue = useMemo(() => {
     return Math.round(numKg * numPrice);
   }, [numKg, numPrice]);
 
-  const profitBeforeExtraAndLabor = useMemo(() => {
-    return totalRevenue - coreCostBeforeExtraAndLabor;
-  }, [totalRevenue, coreCostBeforeExtraAndLabor]);
+  const profitBeforeLabor = useMemo(() => {
+    return totalRevenue - coreCostBeforeLabor;
+  }, [totalRevenue, coreCostBeforeLabor]);
 
-  // 9. Chi phí nhân công tự động:
-  // - Tính dựa trên doanh thu trừ vật tư kho & con giống (không bị ảnh hưởng bởi điện nước / chi phí khác)
-  // - Có lãi: 7% trên Lợi nhuận ròng (LN_ròng_cơ_bản = LN_trước_NC / 1.07; Nhân công = LN_trước_NC - LN_ròng_cơ_bản)
+  // 9. Chi phí nhân công tự động theo từng ao:
+  // - Có lãi: 7% trên Lợi nhuận trước nhân công (Doanh thu - Chi phí vật tư ao)
   // - Lỗ: mặc định 45.000.000 VNĐ
-  // - Điện nước & Chi phí khác nhập tùy chọn sẽ trừ thẳng vào Lợi nhuận ròng cuối cùng
   const laborSummary = useMemo(() => {
     if (!hasRevenueInputs) {
       return {
         laborCost: 0,
         status: 'pending' as const,
-        netProfitBeforeExtra: 0,
         netProfit: 0,
       };
     }
 
-    if (profitBeforeExtraAndLabor > 0) {
-      const baseNetProfit = Math.round(profitBeforeExtraAndLabor / (1 + PROFITABLE_LABOR_RATE));
-      const calculatedLaborCost = profitBeforeExtraAndLabor - baseNetProfit;
+    if (profitBeforeLabor > 0) {
+      const calculatedLaborCost = Math.round(profitBeforeLabor * PROFITABLE_LABOR_RATE);
+      const baseNetProfit = profitBeforeLabor - calculatedLaborCost;
       return {
         laborCost: calculatedLaborCost,
         status: 'profit' as const,
-        netProfitBeforeExtra: baseNetProfit,
-        netProfit: baseNetProfit - extraOptionalCost,
+        netProfit: baseNetProfit,
       };
     }
 
-    const baseLossProfit = profitBeforeExtraAndLabor - DEFAULT_LOSS_LABOR_COST;
+    const baseLossProfit = profitBeforeLabor - DEFAULT_LOSS_LABOR_COST;
     return {
       laborCost: DEFAULT_LOSS_LABOR_COST,
       status: 'loss' as const,
-      netProfitBeforeExtra: baseLossProfit,
-      netProfit: baseLossProfit - extraOptionalCost,
+      netProfit: baseLossProfit,
     };
-  }, [hasRevenueInputs, profitBeforeExtraAndLabor, extraOptionalCost]);
+  }, [hasRevenueInputs, profitBeforeLabor]);
 
   const numLaborCost = laborSummary.laborCost;
 
   const totalOperatingCost = useMemo(() => {
-    return coreCostBeforeExtraAndLabor + numLaborCost + extraOptionalCost;
-  }, [coreCostBeforeExtraAndLabor, numLaborCost, extraOptionalCost]);
+    return coreCostBeforeLabor + numLaborCost;
+  }, [coreCostBeforeLabor, numLaborCost]);
 
   const netProfit = laborSummary.netProfit;
 
-  // Target comparisons
+  // Target comparisons (chỉ áp dụng đầy đủ ở cấp độ vụ 1 giai đoạn; vụ tách ao đối chiếu toàn vụ ở Workspace vụ nuôi)
+  const isChildSplitPond = Boolean(crop.parentCropId);
   const targetShrimpCount = useMemo(() => {
     if (!crop.targetSurvivalRate || !crop.initialShrimpCount) return null;
     return Math.round((crop.initialShrimpCount * crop.targetSurvivalRate) / 100);
@@ -419,10 +396,20 @@ export default function HarvestCropModal({
     return Math.round(targetShrimpCount / crop.targetHarvestSize);
   }, [targetShrimpCount, crop.targetHarvestSize]);
 
+  // Nếu ao tách từ bản cũ có targetTotalFeedKg gán cứng bất hợp lý (FCR < 0.7), tự quy chuẩn theo FCR 1.1
+  const effectiveTargetFeedKg = useMemo(() => {
+    if (isChildSplitPond && targetBiomassKg && targetBiomassKg > 0) {
+      if (!crop.targetTotalFeedKg || crop.targetTotalFeedKg / targetBiomassKg < 0.7) {
+        return Math.round(targetBiomassKg * 1.1);
+      }
+    }
+    return crop.targetTotalFeedKg ?? null;
+  }, [isChildSplitPond, targetBiomassKg, crop.targetTotalFeedKg]);
+
   const targetFcr = useMemo(() => {
-    if (!crop.targetTotalFeedKg || !targetBiomassKg || targetBiomassKg <= 0) return null;
-    return parseFloat((crop.targetTotalFeedKg / targetBiomassKg).toFixed(2));
-  }, [crop.targetTotalFeedKg, targetBiomassKg]);
+    if (!effectiveTargetFeedKg || !targetBiomassKg || targetBiomassKg <= 0) return null;
+    return parseFloat((effectiveTargetFeedKg / targetBiomassKg).toFixed(2));
+  }, [effectiveTargetFeedKg, targetBiomassKg]);
 
   // DOC calculate
   const doc = useMemo(() => {
@@ -515,10 +502,7 @@ export default function HarvestCropModal({
         harvestFeedCost: feedCostTotal,
         harvestMedicineCost: medicineCostTotal,
         harvestChemicalCost: chemicalCostTotal,
-        harvestSeedCost: numSeedCost,
-        harvestElectricityCost: numElectricityCost,
         harvestLaborCost: numLaborCost,
-        harvestOtherCost: numOtherCost,
         harvestFeedKg: totalFeedKgUsed,
         actualHarvestDate: new Date(harvestDate).toISOString(),
         harvestNote: harvestNote.trim(),
@@ -559,7 +543,7 @@ export default function HarvestCropModal({
                 <h2 className="text-xl font-black text-slate-800 tracking-tight">
                   {crop.status === 'HARVESTED' || !!crop.actualHarvestKg
                     ? 'Chỉnh Sửa Thông Tin Thu Hoạch'
-                    : 'Thu Hoạch Vụ Nuôi & Tổng Kết Vụ'}
+                    : 'Thu Hoạch Vụ Nuôi'}
                 </h2>
                 <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
                   {crop.pond?.name || 'Ao nuôi'}
@@ -624,7 +608,7 @@ export default function HarvestCropModal({
               }`}
           >
             <Target className="w-4 h-4" />
-            3. So sánh với Chỉ tiêu ban đầu
+            {isChildSplitPond ? '3. Chỉ tiêu tham chiếu ao' : '3. So sánh với Chỉ tiêu ban đầu'}
           </button>
         </div>
 
@@ -676,14 +660,16 @@ export default function HarvestCropModal({
                     <span className="text-xl font-black text-emerald-900">
                       {actualSurvivalRate > 0 ? `${actualSurvivalRate}%` : '--'}
                     </span>
-                    {crop.targetSurvivalRate && (
+                    {!isChildSplitPond && crop.targetSurvivalRate && (
                       <span className="text-[10.5px] font-bold text-slate-500">
                         (Mục tiêu: {crop.targetSurvivalRate}%)
                       </span>
                     )}
                   </div>
                   <span className="text-[10px] text-emerald-700 font-medium mt-1">
-                    Dựa trên {crop.initialShrimpCount?.toLocaleString()} con giống thả
+                    {isChildSplitPond
+                      ? `Tính trên ${crop.initialShrimpCount?.toLocaleString()} con nhận khi tách`
+                      : `Dựa trên ${crop.initialShrimpCount?.toLocaleString()} con giống thả`}
                   </span>
                 </div>
 
@@ -696,7 +682,7 @@ export default function HarvestCropModal({
                     <span className="text-xl font-black text-amber-900">
                       {actualFcr > 0 ? actualFcr.toFixed(2) : '--'}
                     </span>
-                    {targetFcr && (
+                    {!isChildSplitPond && targetFcr && (
                       <span className="text-[10.5px] font-bold text-slate-500">
                         (Mục tiêu: ~{targetFcr.toFixed(2)})
                       </span>
@@ -937,151 +923,56 @@ export default function HarvestCropModal({
                 </div>
               </div>
 
-              <div className="sm:col-span-2 rounded-2xl border border-slate-200 bg-slate-50 p-4 space-y-4">
+              <div className="sm:col-span-2 rounded-2xl border border-slate-200 bg-slate-50 p-4 space-y-3">
                 <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
                   <div>
-                    <h4 className="text-sm font-black text-slate-800">Chi phí vận hành</h4>
+                    <h4 className="text-sm font-black text-slate-800">Chi phí nhân công theo ao</h4>
                     <p className="mt-0.5 text-[10.5px] text-slate-500">
-                      Con giống và Nhân công được hệ thống tự động tính. Chỉ cần bổ sung điện nước hoặc chi phí khác nếu có phát sinh.
+                      Thu hoạch từng ao chỉ tính chi phí vật tư của ao và nhân công. Chi phí con giống, ao ương và chi phí phát sinh (điện nước, khác) sẽ được tổng kết khi <strong>Đóng vụ</strong>.
                     </p>
                   </div>
                 </div>
 
-                {/* Fixed & Auto-calculated Operating Costs */}
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  {/* Con giống (cố định) */}
-                  <div className="space-y-1.5 rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-2xs">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        <label className="text-xs font-bold text-slate-700">Con giống</label>
-                        {(crop.seedCost || crop.seedUnitPrice || crop.initialShrimpCount) && (
-                          <span
-                            className="text-[10px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200"
-                            title="Chi phí con giống cố định theo số giống thả ban đầu"
-                          >
-                            Cố định ({crop.initialShrimpCount?.toLocaleString()} con × {crop.seedUnitPrice || 70} đ)
-                          </span>
-                        )}
-                      </div>
-                      <span className="text-xs font-black text-slate-800">
-                        {numSeedCost > 0 ? `${formatVND(numSeedCost)} đ` : '0 đ'}
-                      </span>
-                    </div>
-                    <p className="text-[10.5px] text-slate-500">
-                      Tự động lấy từ thông tin thả giống ban đầu khi tạo vụ nuôi.
-                    </p>
-                  </div>
-
-                  {/* Nhân công (tự động 7% lợi nhuận ròng hoặc mặc định 45tr khi lỗ) */}
-                  <div className="space-y-1.5 rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-2xs">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        <label className="text-xs font-bold text-slate-700">Nhân công</label>
-                        {laborSummary.status === 'profit' && (
-                          <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200">
-                            Tự động: 7% Lợi nhuận ròng
-                          </span>
-                        )}
-                        {laborSummary.status === 'loss' && (
-                          <span className="text-[10px] font-bold text-rose-700 bg-rose-50 px-2 py-0.5 rounded-md border border-rose-200">
-                            Vụ lỗ: Mặc định 45 triệu
-                          </span>
-                        )}
-                        {laborSummary.status === 'pending' && (
-                          <span className="text-[10px] font-semibold text-slate-600 bg-slate-100 px-2 py-0.5 rounded-md border border-slate-200">
-                            Tự động tính theo lời / lỗ
-                          </span>
-                        )}
-                      </div>
-                      <span
-                        className={`text-xs font-black ${
-                          laborSummary.status === 'profit'
-                            ? 'text-emerald-700'
-                            : laborSummary.status === 'loss'
-                              ? 'text-rose-700'
-                              : 'text-slate-400'
-                        }`}
-                      >
-                        {hasRevenueInputs ? `${formatVND(numLaborCost)} đ` : '-- đ'}
-                      </span>
-                    </div>
-                    <p className="text-[10.5px] text-slate-500">
-                      {laborSummary.status === 'profit'
-                        ? extraOptionalCost > 0
-                          ? `7% × ${formatVND(laborSummary.netProfitBeforeExtra)} đ (trước điện nước & chi phí khác trừ thẳng).`
-                          : `7% × ${formatVND(laborSummary.netProfitBeforeExtra)} đ lợi nhuận ròng (tự động cập nhật).`
-                        : laborSummary.status === 'loss'
-                          ? 'Vụ bị thâm hụt, áp dụng mức chi phí nhân công mặc định 45.000.000 VNĐ.'
-                          : 'Nhập sản lượng và giá bán để tính tự động (Lời: 7% LN ròng • Lỗ: 45 triệu).'}
-                    </p>
-                  </div>
-                </div>
-
-                {/* Collapsible Optional Costs (Điện và nước, Chi phí khác) */}
-                <div className="pt-1">
-                  <button
-                    type="button"
-                    onClick={() => setShowExtraOperatingCosts((prev) => !prev)}
-                    className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl border border-dashed border-slate-300 bg-white/80 hover:bg-white hover:border-blue-300 text-xs font-bold text-slate-700 transition-all cursor-pointer"
-                  >
-                      <span className="flex items-center gap-2">
-                      <Plus className="w-3.5 h-3.5 text-blue-600" />
-                      Chi phí phát sinh thêm (Điện nước, Chi phí khác) — trừ thẳng, không bắt buộc
-                    </span>
-                    <span className="flex items-center gap-2">
-                      {numElectricityCost + numOtherCost > 0 && (
-                        <span className="text-[11px] font-black text-blue-700 bg-blue-50 px-2 py-0.5 rounded-md border border-blue-200">
-                          +{formatVND(numElectricityCost + numOtherCost)} đ
+                {/* Nhân công (tự động 7% lợi nhuận ròng hoặc mặc định 45tr khi lỗ) */}
+                <div className="space-y-1.5 rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-2xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <label className="text-xs font-bold text-slate-700">Nhân công ao {crop.pond?.name}</label>
+                      {laborSummary.status === 'profit' && (
+                        <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200">
+                          Tự động: 7% Lợi nhuận (DT - Vật tư)
                         </span>
                       )}
-                      {showExtraOperatingCosts ? (
-                        <ChevronUp className="w-4 h-4 text-slate-400" />
-                      ) : (
-                        <ChevronDown className="w-4 h-4 text-slate-400" />
+                      {laborSummary.status === 'loss' && (
+                        <span className="text-[10px] font-bold text-rose-700 bg-rose-50 px-2 py-0.5 rounded-md border border-rose-200">
+                          Ao lỗ: Mặc định 45 triệu
+                        </span>
                       )}
-                    </span>
-                  </button>
-
-                  {showExtraOperatingCosts && (
-                    <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 animate-in fade-in duration-150">
-                      {[
-                        { label: 'Điện và nước', value: electricityCost, setter: setElectricityCost },
-                        { label: 'Chi phí khác', value: otherCost, setter: setOtherCost },
-                      ].map((item) => {
-                        const numVal = parseFloat(item.value) || 0;
-                        return (
-                          <div key={item.label} className="space-y-1">
-                            <div className="flex items-center justify-between">
-                              <label className="text-[11px] font-bold text-slate-700">{item.label}</label>
-                              <span
-                                className={`text-[11px] font-black px-2 py-0.5 rounded-md border transition-all ${
-                                  numVal > 0
-                                    ? 'text-blue-700 bg-blue-100/80 border-blue-200 shadow-2xs'
-                                    : 'text-slate-400 bg-slate-100/70 border-slate-200'
-                                }`}
-                              >
-                                {numVal > 0 ? `${formatVND(numVal)} đ` : '0 đ'}
-                              </span>
-                            </div>
-                            <div className="relative">
-                              <input
-                                type="number"
-                                min="0"
-                                step="1000"
-                                value={item.value}
-                                onChange={(event) => item.setter(event.target.value)}
-                                placeholder="0"
-                                className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 pr-14 text-sm font-black text-slate-800 outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10 transition-all shadow-inner"
-                              />
-                              <span className="absolute right-3.5 top-1/2 -translate-y-1/2 text-xs font-black text-slate-400">
-                                VNĐ
-                              </span>
-                            </div>
-                          </div>
-                        );
-                      })}
+                      {laborSummary.status === 'pending' && (
+                        <span className="text-[10px] font-semibold text-slate-600 bg-slate-100 px-2 py-0.5 rounded-md border border-slate-200">
+                          Tự động tính theo lời / lỗ
+                        </span>
+                      )}
                     </div>
-                  )}
+                    <span
+                      className={`text-sm font-black ${
+                        laborSummary.status === 'profit'
+                          ? 'text-emerald-700'
+                          : laborSummary.status === 'loss'
+                            ? 'text-rose-700'
+                            : 'text-slate-400'
+                      }`}
+                    >
+                      {hasRevenueInputs ? `${formatVND(numLaborCost)} đ` : '-- đ'}
+                    </span>
+                  </div>
+                  <p className="text-[10.5px] text-slate-500">
+                    {laborSummary.status === 'profit'
+                      ? `7% × ${formatVND(profitBeforeLabor)} đ (Doanh thu - Chi phí vật tư ao) = ${formatVND(numLaborCost)} đ (tự động cập nhật).`
+                      : laborSummary.status === 'loss'
+                        ? 'Ao bị thâm hụt, áp dụng mức chi phí nhân công mặc định 45.000.000 VNĐ.'
+                        : 'Nhập sản lượng và giá bán để tính tự động (Lời: 7% [DT - Vật tư] • Lỗ: 45 triệu).'}
+                  </p>
                 </div>
               </div>
 
@@ -1144,7 +1035,7 @@ export default function HarvestCropModal({
                       <span className="text-[11px] font-medium text-amber-900/75 mt-1.5">
                         {hasRevenueInputs && totalRevenue > 0
                           ? `Chiếm ${((totalOperatingCost / totalRevenue) * 100).toFixed(1)}% tổng doanh thu`
-                          : 'Vật tư kho + Giống + Nhân công + Khác'}
+                          : 'Vật tư kho + Nhân công ao'}
                       </span>
                     </div>
 
@@ -1517,16 +1408,20 @@ export default function HarvestCropModal({
           {/* TAB 3: SO SÁNH VỚI CHỈ TIÊU BAN ĐẦU */}
           {activeTab === 'comparison' && (
             <div className="space-y-6">
-              <div className="p-4 bg-gradient-to-r from-blue-50 to-indigo-50/60 rounded-2xl border border-blue-100 flex items-center justify-between">
+              <div className="p-4 bg-gradient-to-r from-blue-50 to-indigo-50/60 rounded-2xl border border-blue-100 flex items-center justify-between gap-3">
                 <div>
                   <h4 className="text-xs font-black text-blue-900 uppercase tracking-wide">
-                    Đối chiếu Chỉ tiêu Kế hoạch vs Thực tế Thu hoạch
+                    {isChildSplitPond
+                      ? 'Số liệu thu hoạch ao (Đối chiếu Chỉ tiêu toàn vụ sau khi thu hết các ao)'
+                      : 'Đối chiếu Chỉ tiêu Kế hoạch vs Thực tế Thu hoạch'}
                   </h4>
                   <p className="text-[11px] text-slate-500 font-medium mt-0.5">
-                    Đánh giá mức độ hoàn thành các chỉ số kỹ thuật và hiệu quả nuôi của Farm Manager
+                    {isChildSplitPond
+                      ? 'Chỉ tiêu & Dự báo kỹ thuật được đặt cho toàn vụ nuôi. Sau khi thu hoạch hết tất cả các ao thương phẩm, hệ thống sẽ trung bình cộng và đối chiếu đạt/chưa đạt trong Workspace Chi tiết Vụ.'
+                      : 'Đánh giá mức độ hoàn thành các chỉ số kỹ thuật và hiệu quả nuôi của Farm Manager'}
                   </p>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 shrink-0">
                   <span className="px-3 py-1 rounded-full text-xs font-bold bg-white text-blue-700 border border-blue-200 shadow-2xs">
                     Thời gian nuôi: {doc} ngày
                   </span>
@@ -1703,20 +1598,20 @@ export default function HarvestCropModal({
                         <div className="text-[10.5px] text-slate-400">Thực phẩm đã cho ăn toàn vụ</div>
                       </td>
                       <td className="p-3.5 text-center font-bold text-slate-700">
-                        {crop.targetTotalFeedKg ? `${crop.targetTotalFeedKg.toLocaleString()} kg` : '--'}
+                        {effectiveTargetFeedKg ? `${effectiveTargetFeedKg.toLocaleString()} kg` : '--'}
                       </td>
                       <td className="p-3.5 text-center font-black text-amber-700">
                         {totalFeedKgUsed > 0 ? `${totalFeedKgUsed.toLocaleString()} kg` : '--'}
                       </td>
                       <td className="p-3.5 text-center font-bold">
-                        {crop.targetTotalFeedKg && totalFeedKgUsed > 0 ? (
-                          totalFeedKgUsed <= crop.targetTotalFeedKg ? (
+                        {effectiveTargetFeedKg && totalFeedKgUsed > 0 ? (
+                          totalFeedKgUsed <= effectiveTargetFeedKg ? (
                             <span className="text-emerald-600">
-                              Tiết kiệm {(crop.targetTotalFeedKg - totalFeedKgUsed).toLocaleString()} kg
+                              Tiết kiệm {(effectiveTargetFeedKg - totalFeedKgUsed).toLocaleString()} kg
                             </span>
                           ) : (
                             <span className="text-rose-600">
-                              Bội chi {(totalFeedKgUsed - crop.targetTotalFeedKg).toLocaleString()} kg
+                              Bội chi {(totalFeedKgUsed - effectiveTargetFeedKg).toLocaleString()} kg
                             </span>
                           )
                         ) : (
@@ -1724,8 +1619,8 @@ export default function HarvestCropModal({
                         )}
                       </td>
                       <td className="p-3.5 text-center">
-                        {crop.targetTotalFeedKg && totalFeedKgUsed > 0 ? (
-                          totalFeedKgUsed <= crop.targetTotalFeedKg ? (
+                        {effectiveTargetFeedKg && totalFeedKgUsed > 0 ? (
+                          totalFeedKgUsed <= effectiveTargetFeedKg ? (
                             <span className="inline-flex px-2 py-0.5 rounded-full text-[10.5px] font-bold bg-emerald-100 text-emerald-800">
                               Tốt
                             </span>
@@ -1791,18 +1686,22 @@ export default function HarvestCropModal({
               <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200/80 flex items-start gap-3">
                 <Sparkles className="w-5 h-5 text-indigo-600 shrink-0 mt-0.5" />
                 <div className="text-xs text-slate-700 leading-relaxed">
-                  <span className="font-bold text-slate-800">Tổng kết đánh giá vụ nuôi:</span>{' '}
-                  {actualSurvivalRate >= 70 && actualFcr <= 1.5 ? (
+                  <span className="font-bold text-slate-800">Đánh giá tham chiếu ao:</span>{' '}
+                  {numKg <= 0 || numSize <= 0 ? (
+                    <span className="text-slate-500">
+                      Vui lòng nhập sản lượng và kích cỡ thu hoạch ở Tab 1 để đối chiếu với chỉ tiêu tham chiếu của ao.
+                    </span>
+                  ) : actualSurvivalRate >= 70 && actualFcr <= 1.5 ? (
                     <span>
-                      Vụ nuôi đạt kết quả xuất sắc với tỷ lệ sống cao ({actualSurvivalRate}%) và hệ số FCR tối ưu ({actualFcr.toFixed(2)}). Mô hình kiểm soát môi trường và thức ăn hiệu quả cao.
+                      Ao nuôi đạt kết quả xuất sắc với tỷ lệ sống cao ({actualSurvivalRate}%) và hệ số FCR tối ưu ({actualFcr > 0 ? actualFcr.toFixed(2) : '--'}). Mô hình kiểm soát môi trường và thức ăn hiệu quả cao.
                     </span>
                   ) : actualSurvivalRate >= 60 ? (
                     <span>
-                      Vụ nuôi đạt mức khá. Tỷ lệ sống đạt {actualSurvivalRate}%, FCR ở mức {actualFcr.toFixed(2)}. Cần chú ý giảm hao hụt thức ăn ở các mốc ngày nuôi sau ngày 60.
+                      Ao nuôi đạt mức khá. Tỷ lệ sống đạt {actualSurvivalRate}%, FCR ở mức {actualFcr > 0 ? actualFcr.toFixed(2) : '--'}. Cần chú ý giảm hao hụt thức ăn ở giai đoạn cuối.
                     </span>
                   ) : (
                     <span>
-                      Vụ nuôi gặp một số biến động làm suy giảm tỷ lệ sống ({actualSurvivalRate}%). Cần rà soát lại chỉ số nước và dịch bệnh để rút kinh nghiệm cho vụ kế tiếp.
+                      Ao nuôi gặp biến động làm giảm tỷ lệ sống ({actualSurvivalRate}%). Cần rà soát lại chỉ số nước và dịch bệnh để rút kinh nghiệm cho vụ kế tiếp.
                     </span>
                   )}
                 </div>

@@ -298,6 +298,20 @@ export class ShrimpSizeService {
     }
   }
 
+  private sliceSamplesFromSplit<T extends { notes?: string | null }>(
+    samples: T[],
+  ): T[] {
+    if (!Array.isArray(samples) || samples.length === 0) return [];
+    let lastSplitIdx = -1;
+    for (let i = samples.length - 1; i >= 0; i--) {
+      if (samples[i]?.notes?.startsWith('[TÁCH AO]')) {
+        lastSplitIdx = i;
+        break;
+      }
+    }
+    return lastSplitIdx >= 0 ? samples.slice(lastSplitIdx) : samples;
+  }
+
   async getSamplesByPond(pondId: string, user: AuthUser) {
     await this.assertCanAccessPond(user, pondId);
 
@@ -316,7 +330,7 @@ export class ShrimpSizeService {
     }
 
     // Chỉ lấy các mẫu tăng trưởng thuộc vụ nuôi hiện tại (từ ngày bắt đầu vụ activeCrop.startDate trở đi)
-    return this.prisma.shrimpSizeSample.findMany({
+    const samples = await this.prisma.shrimpSizeSample.findMany({
       where: {
         pondId,
         samplingDate: {
@@ -325,6 +339,8 @@ export class ShrimpSizeService {
       },
       orderBy: { samplingDate: 'asc' },
     });
+
+    return this.sliceSamplesFromSplit(samples);
   }
 
   async getLatestSample(pondId: string, user: AuthUser) {
@@ -494,7 +510,7 @@ export class ShrimpSizeService {
       }
     }
 
-    const samples = await this.prisma.shrimpSizeSample.findMany({
+    const rawSamples = await this.prisma.shrimpSizeSample.findMany({
       where: {
         pondId,
         samplingDate: {
@@ -504,6 +520,10 @@ export class ShrimpSizeService {
       },
       orderBy: { samplingDate: 'asc' },
     });
+
+    const samples = this.sliceSamplesFromSplit(rawSamples).filter(
+      (s) => !s.notes?.startsWith('[TÁCH AO]'),
+    );
 
     if (samples.length === 0) {
       return {

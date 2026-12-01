@@ -92,10 +92,24 @@ export class SurvivalRateService {
       isRecordedHarvest = true;
     }
 
-    // Determine current estimated count: Ground Truth (harvestCount if harvested) > sampling > stocking quantity
+    let mortalityDeadCount = 0;
+    if (!isRecordedHarvest && estimatedShrimpCount === null && this.prisma.mortalityLog?.findMany) {
+      const mortalityLogs = await this.prisma.mortalityLog.findMany({
+        where: { cropId },
+        select: { deadQuantityPcs: true },
+      });
+      if (Array.isArray(mortalityLogs)) {
+        mortalityDeadCount = mortalityLogs.reduce(
+          (sum, log) => sum + (Number(log.deadQuantityPcs) || 0),
+          0,
+        );
+      }
+    }
+
+    // Determine current estimated count: Ground Truth (harvestCount if harvested) > sampling > stocking minus mortality
     const currentShrimpCount = isRecordedHarvest
       ? harvestCount
-      : (estimatedShrimpCount ?? stockingQuantity);
+      : (estimatedShrimpCount ?? Math.max(0, stockingQuantity - mortalityDeadCount));
 
     // Step 3: Survival_Rate = (Current_Shrimp_Count / stockingQuantity) * 100
     const rawRate = (currentShrimpCount / stockingQuantity) * 100;

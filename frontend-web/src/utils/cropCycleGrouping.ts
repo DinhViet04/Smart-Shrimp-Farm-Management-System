@@ -73,18 +73,38 @@ export interface NurseryStageInfo {
   isContinuedInSamePond: boolean;
 }
 
+export interface CropCycleTargets {
+  targetHarvestSize: number | null;
+  targetSurvivalRate: number | null;
+  targetHarvestCount: number | null;
+  targetBiomassKg: number | null;
+  targetTotalFeedKg: number | null;
+  targetFcr: number | null;
+  expectedDurationDays: number | null;
+  expectedHarvestDate: string | null;
+}
+
 export interface CropCycleTotals {
   totalPondsCount: number;
   totalStockedShrimp: number;
   totalHarvestKg: number;
   totalHarvestTons: string;
   totalHarvestCount: number;
+  totalFeedKg: number;
   totalRevenue: number;
+  commercialCost: number;
+  nurseryCost: number;
+  seedCost: number;
+  electricityCost: number;
+  otherCost: number;
   totalCost: number;
   totalProfit: number;
   avgFcr: number | null;
   avgHarvestSize: number | null;
   overallSurvivalRate: number | null;
+  simpleAvgHarvestSize: number | null;
+  simpleAvgSurvivalRate: number | null;
+  simpleAvgFcr: number | null;
 }
 
 export interface CropCycle {
@@ -96,7 +116,9 @@ export interface CropCycle {
   farmingModel: string;
   isHighTech: boolean;
   isSplit: boolean;
-  status: 'COMPLETED' | 'IN_PROGRESS' | 'FAILED';
+  isClosed: boolean;
+  allCommercialHarvested: boolean;
+  status: 'COMPLETED' | 'READY_TO_CLOSE' | 'IN_PROGRESS' | 'FAILED';
   startDate: string;
   endDate: string | null;
   durationDays: number;
@@ -104,6 +126,7 @@ export interface CropCycle {
   nurseryInfo?: NurseryStageInfo;
   splitAllocations: SplitAllocation[];
   commercialPonds: CommercialPondDetail[];
+  targets: CropCycleTargets;
   totals: CropCycleTotals;
 
   rootCrop: Crop;
@@ -242,11 +265,15 @@ export function groupCropsIntoCycles(
     const isSplit = hasNurseryStage && (hasChildren || !!rootCrop.transferDate);
 
     // Kiểm tra xem ao ương có được giữ lại nuôi tiếp không
-    // (nếu ao gốc có actualHarvestKg > 0 và có childCrops, hoặc nếu ao gốc tiếp tục thương phẩm)
-    const isContinuedInSamePond =
+    // - Legacy seeded data: ao gốc chuyển thẳng thành COMMERCIAL và có childCrops
+    // - New flow: tạo thêm 1 childCrop cùng pondId với ao ương gốc
+    const rootIsAlsoCommercial =
       hasChildren &&
       (!!rootCrop.actualHarvestKg || rootCrop.status === 'ACTIVE') &&
       rootCrop.stage !== 'NURSERY';
+    const isContinuedInSamePond =
+      rootIsAlsoCommercial ||
+      childCrops.some((c) => c.pondId === rootCrop.pondId);
 
     if (hasNurseryStage) {
       const nurseryPondObj = pondMap.get(rootCrop.pondId) || rootCrop.pond;
@@ -275,8 +302,8 @@ export function groupCropsIntoCycles(
       // Xây dựng danh sách phân bổ tách ao
       const totalTransferred = rootCrop.actualNurseryHarvest || childCrops.reduce((s, c) => s + c.initialShrimpCount, 0);
 
-      // Nếu giữ lại ao ương để nuôi tiếp
-      if (isContinuedInSamePond) {
+      // Nếu giữ lại ao ương để nuôi tiếp (legacy data: ao gốc tự giữ phần dư)
+      if (rootIsAlsoCommercial) {
         const allocatedToChildren = childCrops.reduce((s, c) => s + c.initialShrimpCount, 0);
         const keptShrimp = Math.max(0, totalTransferred - allocatedToChildren);
         if (keptShrimp > 0) {
@@ -312,35 +339,46 @@ export function groupCropsIntoCycles(
     // Xây dựng danh sách các ao thương phẩm (Commercial Ponds)
     const commercialPonds: CommercialPondDetail[] = [];
 
-    // Nếu ao gốc nuôi thương phẩm (tiếp tục nuôi hoặc là vụ truyền thống/1 giai đoạn)
+    // Nếu ao gốc nuôi thương phẩm (legacy tiếp tục nuôi hoặc là vụ truyền thống 1 giai đoạn)
     const shouldIncludeRootInCommercial =
-      !hasChildren ||
-      isContinuedInSamePond ||
-      (rootCrop.actualHarvestKg && rootCrop.actualHarvestKg > 0);
+      (!hasChildren && rootCrop.stage !== 'NURSERY') ||
+      rootIsAlsoCommercial ||
+      (rootCrop.stage !== 'NURSERY' && rootCrop.actualHarvestKg && rootCrop.actualHarvestKg > 0);
+
+    const calcPondOnlyCost = (c: Crop): number => {
+      if (c.harvestFeedCost != null || c.harvestMedicineCost != null || c.harvestChemicalCost != null || c.harvestLaborCost != null) {
+        // Nếu là legacy data đã gộp giống/điện/khác vào từng ao thì giữ nguyên actualHarvestCost nếu có harvestSeedCost
+        if ((c.harvestSeedCost ?? 0) > 0 && c.actualHarvestCost != null) {
+          return c.actualHarvestCost;
+        }
+        return (c.harvestFeedCost || 0) + (c.harvestMedicineCost || 0) + (c.harvestChemicalCost || 0) + (c.harvestLaborCost || 0);
+      }
+      return c.actualHarvestCost || 0;
+    };
 
     if (shouldIncludeRootInCommercial) {
       const p = pondMap.get(rootCrop.pondId) || rootCrop.pond;
       const area = Number(p?.areaSize || rootCrop.pond?.areaSize || 0);
       const harvestDate = rootCrop.actualHarvestDate;
       const dur = harvestDate ? diffInDays(rootCrop.startDate, harvestDate) : (rootCrop.expectedDurationDays || 90);
+      const pondCost = calcPondOnlyCost(rootCrop);
+      const pondRev = rootCrop.actualHarvestRevenue || 0;
 
       commercialPonds.push({
         crop: rootCrop,
         pondId: rootCrop.pondId,
         pondName: p?.name || rootCrop.pond?.name || 'Ao nuôi chính',
         areaSize: area,
-        initialShrimpCount: isContinuedInSamePond && splitAllocations[0] ? splitAllocations[0].shrimpCount : rootCrop.initialShrimpCount,
+        initialShrimpCount: rootIsAlsoCommercial && splitAllocations[0] ? splitAllocations[0].shrimpCount : rootCrop.initialShrimpCount,
         startDate: rootCrop.startDate,
         harvestDate,
         durationDays: dur,
         harvestKg: rootCrop.actualHarvestKg || 0,
         harvestSize: rootCrop.actualHarvestSize || 0,
         harvestCount: rootCrop.actualHarvestCount || (rootCrop.actualHarvestKg && rootCrop.actualHarvestSize ? Math.round(rootCrop.actualHarvestKg * rootCrop.actualHarvestSize) : 0),
-        revenue: rootCrop.actualHarvestRevenue || 0,
-        cost: rootCrop.actualHarvestCost || 0,
-        profit: rootCrop.actualHarvestProfit !== null && rootCrop.actualHarvestProfit !== undefined
-          ? rootCrop.actualHarvestProfit
-          : (rootCrop.actualHarvestRevenue || 0) - (rootCrop.actualHarvestCost || 0),
+        revenue: pondRev,
+        cost: pondCost,
+        profit: pondRev > 0 || pondCost > 0 ? pondRev - pondCost : 0,
         fcr: rootCrop.actualHarvestFcr ?? null,
         survivalRate: rootCrop.actualHarvestSurvivalRate ?? null,
         status: rootCrop.status,
@@ -354,6 +392,8 @@ export function groupCropsIntoCycles(
       const area = Number(p?.areaSize || child.pond?.areaSize || 0);
       const harvestDate = child.actualHarvestDate;
       const dur = harvestDate ? diffInDays(child.startDate, harvestDate) : (child.expectedDurationDays || 70);
+      const pondCost = calcPondOnlyCost(child);
+      const pondRev = child.actualHarvestRevenue || 0;
 
       commercialPonds.push({
         crop: child,
@@ -367,24 +407,58 @@ export function groupCropsIntoCycles(
         harvestKg: child.actualHarvestKg || 0,
         harvestSize: child.actualHarvestSize || 0,
         harvestCount: child.actualHarvestCount || (child.actualHarvestKg && child.actualHarvestSize ? Math.round(child.actualHarvestKg * child.actualHarvestSize) : 0),
-        revenue: child.actualHarvestRevenue || 0,
-        cost: child.actualHarvestCost || 0,
-        profit: child.actualHarvestProfit !== null && child.actualHarvestProfit !== undefined
-          ? child.actualHarvestProfit
-          : (child.actualHarvestRevenue || 0) - (child.actualHarvestCost || 0),
+        revenue: pondRev,
+        cost: pondCost,
+        profit: pondRev > 0 || pondCost > 0 ? pondRev - pondCost : 0,
         fcr: child.actualHarvestFcr ?? null,
         survivalRate: child.actualHarvestSurvivalRate ?? null,
         status: child.status,
-        isOriginNurseryPond: false,
+        isOriginNurseryPond: child.pondId === rootCrop.pondId,
       });
     }
+
+    // Kiểm tra trạng thái đóng vụ
+    const isLegacyMultiPond = rootIsAlsoCommercial || childCrops.some((c) => (c.harvestSeedCost ?? 0) > 0);
+    const anyActive = memberCrops.some((c) => c.status === 'ACTIVE');
+    const allFailed = memberCrops.every((c) => c.status === 'FAILED');
+    const allCommercialHarvested =
+      commercialPonds.length > 0 && commercialPonds.every((cp) => cp.status === 'HARVESTED');
+
+    const isClosed = isLegacyMultiPond
+      ? !anyActive && !allFailed
+      : rootCrop.stage === 'NURSERY'
+        ? Boolean(rootCrop.actualHarvestDate) && allCommercialHarvested
+        : !anyActive &&
+          !allFailed &&
+          rootCrop.harvestElectricityCost !== null &&
+          rootCrop.harvestElectricityCost !== undefined &&
+          rootCrop.harvestOtherCost !== null &&
+          rootCrop.harvestOtherCost !== undefined;
 
     // Tính toán tổng kết toàn vụ (Overall Totals)
     const totalHarvestKg = commercialPonds.reduce((s, cp) => s + cp.harvestKg, 0);
     const totalHarvestCount = commercialPonds.reduce((s, cp) => s + cp.harvestCount, 0);
     const totalRevenue = commercialPonds.reduce((s, cp) => s + cp.revenue, 0);
-    const totalCost = commercialPonds.reduce((s, cp) => s + cp.cost, 0);
-    const totalProfit = commercialPonds.reduce((s, cp) => s + cp.profit, 0);
+    const commercialCost = commercialPonds.reduce((s, cp) => s + cp.cost, 0);
+
+    const nurseryCost =
+      !isLegacyMultiPond && rootCrop.stage === 'NURSERY'
+        ? (rootCrop.harvestFeedCost || 0) + (rootCrop.harvestMedicineCost || 0) + (rootCrop.harvestChemicalCost || 0)
+        : 0;
+    const seedCost = isLegacyMultiPond
+      ? 0
+      : (rootCrop.harvestSeedCost ?? rootCrop.seedCost ?? 0);
+    const electricityCost = isLegacyMultiPond ? 0 : (rootCrop.harvestElectricityCost || 0);
+    const otherCost = isLegacyMultiPond ? 0 : (rootCrop.harvestOtherCost || 0);
+
+    const totalCost = isLegacyMultiPond
+      ? commercialCost
+      : isClosed
+        ? commercialCost + nurseryCost + seedCost + electricityCost + otherCost
+        : commercialCost;
+    const totalProfit = isLegacyMultiPond
+      ? commercialPonds.reduce((s, cp) => s + cp.profit, 0)
+      : totalRevenue - totalCost;
 
     // Tính weighted FCR
     let weightedFcrSum = 0;
@@ -395,29 +469,88 @@ export function groupCropsIntoCycles(
         totalFcrKg += cp.harvestKg;
       }
     }
-    const avgFcr = totalFcrKg > 0 ? Number((weightedFcrSum / totalFcrKg).toFixed(2)) : null;
+    const totalCycleFeedKg =
+      (!isLegacyMultiPond && rootCrop.stage === 'NURSERY' ? (rootCrop.harvestFeedKg || 0) : 0) +
+      commercialPonds.reduce((s, cp) => s + (cp.crop.harvestFeedKg || 0), 0);
+    const avgFcr =
+      !isLegacyMultiPond && allCommercialHarvested && totalHarvestKg > 0 && totalCycleFeedKg > 0
+        ? Number((totalCycleFeedKg / totalHarvestKg).toFixed(2))
+        : totalFcrKg > 0
+          ? Number((weightedFcrSum / totalFcrKg).toFixed(2))
+          : null;
 
     // Tính weighted Harvest Size
     const avgHarvestSize = totalHarvestKg > 0 && totalHarvestCount > 0
       ? Number((totalHarvestCount / totalHarvestKg).toFixed(1))
       : null;
 
+    // Trung bình cộng đơn giản giữa các ao (tham khảo bổ sung)
+    const harvestedSizeValues = commercialPonds.filter((cp) => cp.harvestSize > 0).map((cp) => cp.harvestSize);
+    const simpleAvgHarvestSize =
+      harvestedSizeValues.length > 0
+        ? Number((harvestedSizeValues.reduce((a, b) => a + b, 0) / harvestedSizeValues.length).toFixed(1))
+        : null;
+
+    const harvestedSurvivalValues = commercialPonds
+      .filter((cp) => cp.survivalRate !== null && cp.survivalRate > 0)
+      .map((cp) => cp.survivalRate as number);
+    const simpleAvgSurvivalRate =
+      harvestedSurvivalValues.length > 0
+        ? Number((harvestedSurvivalValues.reduce((a, b) => a + b, 0) / harvestedSurvivalValues.length).toFixed(1))
+        : null;
+
+    const harvestedFcrValues = commercialPonds
+      .filter((cp) => cp.fcr !== null && cp.fcr > 0)
+      .map((cp) => cp.fcr as number);
+    const simpleAvgFcr =
+      harvestedFcrValues.length > 0
+        ? Number((harvestedFcrValues.reduce((a, b) => a + b, 0) / harvestedFcrValues.length).toFixed(2))
+        : null;
+
     // Tỷ lệ sống tổng thể từ thả giống đến thu hoạch
     const overallSurvivalRate = totalStockedShrimp > 0 && totalHarvestCount > 0
       ? Number(((totalHarvestCount / totalStockedShrimp) * 100).toFixed(1))
       : null;
 
-    // Trạng thái vụ
-    let status: 'COMPLETED' | 'IN_PROGRESS' | 'FAILED';
-    const anyActive = memberCrops.some((c) => c.status === 'ACTIVE');
-    const allFailed = memberCrops.every((c) => c.status === 'FAILED');
+    // Chỉ tiêu kỹ thuật ban đầu của toàn vụ (lấy từ rootCrop khi khởi tạo vụ)
+    const targetHarvestSize = rootCrop.targetHarvestSize ?? null;
+    const targetSurvivalRate = rootCrop.targetSurvivalRate ?? null;
+    const targetHarvestCount =
+      totalStockedShrimp > 0 && targetSurvivalRate
+        ? Math.round((totalStockedShrimp * targetSurvivalRate) / 100)
+        : null;
+    const targetBiomassKg =
+      targetHarvestCount && targetHarvestSize && targetHarvestSize > 0
+        ? Math.round(targetHarvestCount / targetHarvestSize)
+        : null;
+    const targetTotalFeedKg = rootCrop.targetTotalFeedKg ?? null;
+    const targetFcr =
+      targetTotalFeedKg && targetBiomassKg && targetBiomassKg > 0
+        ? Number((targetTotalFeedKg / targetBiomassKg).toFixed(2))
+        : null;
+    const targets: CropCycleTargets = {
+      targetHarvestSize,
+      targetSurvivalRate,
+      targetHarvestCount,
+      targetBiomassKg,
+      targetTotalFeedKg,
+      targetFcr,
+      expectedDurationDays: rootCrop.expectedDurationDays ?? null,
+      expectedHarvestDate: rootCrop.expectedHarvestDate ?? null,
+    };
 
-    if (anyActive) {
+    // Trạng thái vụ
+    let status: CropCycle['status'];
+    if (anyActive || (hasNurseryStage && !isSplit && !allFailed)) {
       status = 'IN_PROGRESS';
     } else if (allFailed) {
       status = 'FAILED';
-    } else {
+    } else if (isClosed) {
       status = 'COMPLETED';
+    } else if (allCommercialHarvested) {
+      status = 'READY_TO_CLOSE';
+    } else {
+      status = 'IN_PROGRESS';
     }
 
     // Thời gian kết thúc vụ: ngày thu hoạch muộn nhất
@@ -460,6 +593,8 @@ export function groupCropsIntoCycles(
       farmingModel,
       isHighTech,
       isSplit,
+      isClosed,
+      allCommercialHarvested,
       status,
       startDate: rootCrop.startDate,
       endDate: cycleEndDate,
@@ -467,26 +602,36 @@ export function groupCropsIntoCycles(
       nurseryInfo,
       splitAllocations,
       commercialPonds,
+      targets,
       totals: {
         totalPondsCount: uniquePondIds.size,
         totalStockedShrimp,
         totalHarvestKg,
         totalHarvestTons: (totalHarvestKg / 1000).toFixed(2),
         totalHarvestCount,
+        totalFeedKg: Math.round(totalCycleFeedKg * 100) / 100,
         totalRevenue,
+        commercialCost,
+        nurseryCost,
+        seedCost,
+        electricityCost,
+        otherCost,
         totalCost,
         totalProfit,
         avgFcr,
         avgHarvestSize,
         overallSurvivalRate,
+        simpleAvgHarvestSize,
+        simpleAvgSurvivalRate,
+        simpleAvgFcr,
       },
       rootCrop,
       allCrops: memberCrops,
     });
   }
 
-  // Vụ đang nuôi lên trước; cùng trạng thái giữ thứ tự mới nhất trước (sort ổn định)
-  return cycles.sort(
-    (a, b) => Number(b.status === 'IN_PROGRESS') - Number(a.status === 'IN_PROGRESS'),
-  );
+  // Vụ đang nuôi và chờ đóng vụ lên trước; cùng trạng thái giữ thứ tự mới nhất trước (sort ổn định)
+  const priority = (s: CropCycle['status']) =>
+    s === 'IN_PROGRESS' ? 2 : s === 'READY_TO_CLOSE' ? 1 : 0;
+  return cycles.sort((a, b) => priority(b.status) - priority(a.status));
 }

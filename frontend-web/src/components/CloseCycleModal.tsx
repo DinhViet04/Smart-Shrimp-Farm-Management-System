@@ -57,10 +57,6 @@ export default function CloseCycleModal({
 
   // Inputs
   const [closeDate, setCloseDate] = useState<string>(new Date().toISOString().slice(0, 10));
-  const [seedCostInput, setSeedCostInput] = useState<string>('0');
-  const [nurseryFeedCostInput, setNurseryFeedCostInput] = useState<string>('0');
-  const [nurseryMedicineCostInput, setNurseryMedicineCostInput] = useState<string>('0');
-  const [nurseryChemicalCostInput, setNurseryChemicalCostInput] = useState<string>('0');
   const [electricityCostInput, setElectricityCostInput] = useState<string>('0');
   const [otherCostInput, setOtherCostInput] = useState<string>('0');
   const [showExtraCosts, setShowExtraCosts] = useState(false);
@@ -84,10 +80,6 @@ export default function CloseCycleModal({
       .then((res) => {
         if (!isMounted) return;
         setSummary(res);
-        setSeedCostInput(String(Math.round(res.seedSummary.seedCost || 0)));
-        setNurseryFeedCostInput(String(Math.round(res.nurserySummary.feedCost || 0)));
-        setNurseryMedicineCostInput(String(Math.round(res.nurserySummary.medicineCost || 0)));
-        setNurseryChemicalCostInput(String(Math.round(res.nurserySummary.chemicalCost || 0)));
         const elec = Math.round(res.existingClosure.electricityCost || 0);
         const other = Math.round(res.existingClosure.otherCost || 0);
         setElectricityCostInput(String(elec));
@@ -118,10 +110,10 @@ export default function CloseCycleModal({
     };
   }, [isOpen, cycle?.rootCrop?.id]);
 
-  const numSeedCost = parseFloat(seedCostInput) || 0;
-  const numNurseryFeedCost = parseFloat(nurseryFeedCostInput) || 0;
-  const numNurseryMedicineCost = parseFloat(nurseryMedicineCostInput) || 0;
-  const numNurseryChemicalCost = parseFloat(nurseryChemicalCostInput) || 0;
+  const numSeedCost = Math.round(summary?.seedSummary.seedCost ?? cycle.totals.seedCost ?? 0);
+  const numNurseryFeedCost = Math.round(summary?.nurserySummary.feedCost ?? 0);
+  const numNurseryMedicineCost = Math.round(summary?.nurserySummary.medicineCost ?? 0);
+  const numNurseryChemicalCost = Math.round(summary?.nurserySummary.chemicalCost ?? 0);
   const numElectricityCost = parseFloat(electricityCostInput) || 0;
   const numOtherCost = parseFloat(otherCostInput) || 0;
 
@@ -226,27 +218,25 @@ export default function CloseCycleModal({
       <div className="h-1.5 bg-gradient-to-r from-indigo-600 via-blue-600 to-emerald-500 shrink-0" />
 
       {/* Header */}
-      <div className="p-5 sm:p-6 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-slate-50/70 shrink-0">
-        <div className="flex items-start gap-3.5">
-          <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-indigo-600 to-blue-600 text-white flex items-center justify-center shadow-lg shadow-indigo-500/20 shrink-0">
-            <Lock className="w-6 h-6" />
+      <div className="p-5 sm:p-6 border-b border-slate-100 flex flex-row items-center justify-between gap-4 bg-slate-50/70 shrink-0">
+        <div className="flex items-center gap-3.5">
+          <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-indigo-600 to-blue-600 text-white flex items-center justify-center shadow-lg shadow-indigo-500/20 shrink-0">
+            <Lock className="w-5 h-5" />
           </div>
-          <div>
-            <div className="flex items-center gap-2 flex-wrap">
-              <h2 className="text-xl font-black text-slate-800 tracking-tight">
-                {summary?.isClosed ? 'Cập nhật đóng vụ' : 'Đóng vụ'}
-              </h2>
-              <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-indigo-100 text-indigo-800 border border-indigo-200">
-                {cycle.name} ({cycle.code})
-              </span>
-            </div>
+          <div className="flex items-center gap-2.5 flex-wrap">
+            <h2 className="text-xl font-black text-slate-800 tracking-tight leading-none">
+              {summary?.isClosed ? 'Cập nhật đóng vụ' : 'Đóng vụ'}
+            </h2>
+            <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-indigo-100 text-indigo-800 border border-indigo-200">
+              {cycle.name} ({cycle.code})
+            </span>
           </div>
         </div>
 
         <button
           type="button"
           onClick={onClose}
-          className="px-3.5 py-2 bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-xl transition-all text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-2xs self-end sm:self-center"
+          className="px-3.5 py-2 bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-xl transition-all text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-2xs shrink-0"
         >
           <ArrowLeft className="w-4 h-4 text-slate-500" /> Quay lại
         </button>
@@ -373,17 +363,10 @@ export default function CloseCycleModal({
                   </strong>
                 </div>
                 <div className="bg-white p-3 rounded-xl border border-slate-200/80">
-                  <label className="text-slate-500 block text-[11px] font-semibold mb-1">
-                    Tổng tiền con giống (VNĐ)
-                  </label>
-                  <input
-                    type="number"
-                    min="0"
-                    step="1000"
-                    value={seedCostInput}
-                    onChange={(e) => setSeedCostInput(e.target.value)}
-                    className="w-full px-2.5 py-1 bg-slate-50 border border-slate-200 rounded-lg text-xs font-black text-blue-700 outline-none focus:bg-white focus:border-blue-500"
-                  />
+                  <span className="text-slate-400 block text-[11px]">Tổng tiền con giống</span>
+                  <strong className="text-blue-700 font-black">
+                    {formatVND(numSeedCost)} đ
+                  </strong>
                 </div>
               </div>
             </div>
@@ -407,43 +390,22 @@ export default function CloseCycleModal({
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
                   <div className="bg-white p-3 rounded-xl border border-slate-200/80">
-                    <label className="text-slate-500 block text-[11px] font-semibold mb-1">
-                      Thức ăn ao ương ({summary.nurserySummary.totalFeedKg.toLocaleString()} kg)
-                    </label>
-                    <input
-                      type="number"
-                      min="0"
-                      step="1000"
-                      value={nurseryFeedCostInput}
-                      onChange={(e) => setNurseryFeedCostInput(e.target.value)}
-                      className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-bold text-slate-800 outline-none focus:bg-white focus:border-purple-500"
-                    />
+                    <span className="text-slate-400 block text-[11px]">Thức ăn</span>
+                    <strong className="text-slate-800 font-black">
+                      {formatVND(numNurseryFeedCost)} đ
+                    </strong>
                   </div>
                   <div className="bg-white p-3 rounded-xl border border-slate-200/80">
-                    <label className="text-slate-500 block text-[11px] font-semibold mb-1">
-                      Thuốc thú y ao ương (VNĐ)
-                    </label>
-                    <input
-                      type="number"
-                      min="0"
-                      step="1000"
-                      value={nurseryMedicineCostInput}
-                      onChange={(e) => setNurseryMedicineCostInput(e.target.value)}
-                      className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-bold text-slate-800 outline-none focus:bg-white focus:border-purple-500"
-                    />
+                    <span className="text-slate-400 block text-[11px]">Thuốc</span>
+                    <strong className="text-slate-800 font-black">
+                      {formatVND(numNurseryMedicineCost)} đ
+                    </strong>
                   </div>
                   <div className="bg-white p-3 rounded-xl border border-slate-200/80">
-                    <label className="text-slate-500 block text-[11px] font-semibold mb-1">
-                      Hóa chất & Vi sinh ao ương (VNĐ)
-                    </label>
-                    <input
-                      type="number"
-                      min="0"
-                      step="1000"
-                      value={nurseryChemicalCostInput}
-                      onChange={(e) => setNurseryChemicalCostInput(e.target.value)}
-                      className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-bold text-slate-800 outline-none focus:bg-white focus:border-purple-500"
-                    />
+                    <span className="text-slate-400 block text-[11px]">Hóa chất</span>
+                    <strong className="text-slate-800 font-black">
+                      {formatVND(numNurseryChemicalCost)} đ
+                    </strong>
                   </div>
                 </div>
               </div>
@@ -508,66 +470,75 @@ export default function CloseCycleModal({
               </div>
             </div>
 
-            {/* 4. CHI PHÍ PHÁT SINH (TÙY CHỌN) & NGÀY ĐÓNG VỤ */}
-            <div className="rounded-2xl border border-amber-200/80 bg-amber-50/30 p-4 sm:p-5 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-sm font-black text-slate-800 flex items-center gap-2">
-                  <span className="w-6 h-6 rounded-lg bg-amber-600 text-white text-xs font-black flex items-center justify-center">
+            {/* 4. CHI PHÍ PHÁT SINH TOÀN VỤ (BẤM ĐỂ NHẬP NẾU CÓ) */}
+            <div className="rounded-2xl border border-amber-200/80 bg-amber-50/30 overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setShowExtraCosts((prev) => !prev)}
+                className="w-full px-4 sm:px-5 py-3.5 flex items-center justify-between gap-2 hover:bg-amber-50/70 transition-colors cursor-pointer text-left"
+              >
+                <div className="flex items-center gap-2">
+                  <span className="w-6 h-6 rounded-lg bg-amber-600 text-white text-xs font-black flex items-center justify-center shrink-0">
                     {summary?.isHighTech ? 4 : 3}
                   </span>
-                  Chi Phí Phát Sinh Toàn Vụ & Ngày Đóng Vụ
-                </h3>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setShowExtraCosts((prev) => !prev)}
-                    className="px-3 py-1.5 rounded-xl bg-white hover:bg-amber-100/70 border border-amber-200 text-xs font-bold text-amber-800 flex items-center gap-1.5 cursor-pointer transition-colors"
-                  >
+                  <span className="text-sm font-black text-slate-800">
+                    Chi Phí Phát Sinh Toàn Vụ
+                  </span>
+                  <span className="text-xs font-semibold text-amber-800 bg-white px-2.5 py-0.5 rounded-lg border border-amber-200 inline-flex items-center gap-1">
                     {showExtraCosts ? <ChevronUp className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
-                    <span>{showExtraCosts ? 'Ẩn chi phí phát sinh' : 'Thêm chi phí phát sinh (nếu có)'}</span>
+                    {showExtraCosts ? 'Thu gọn' : 'Thêm nếu có'}
                     {!showExtraCosts && <ChevronDown className="w-3.5 h-3.5 opacity-70" />}
-                  </button>
-                  {computed.totalExtraCost > 0 && (
-                    <span className="px-3 py-1 rounded-xl bg-white border border-amber-200 text-sm font-black text-amber-800 shrink-0">
-                      +{formatVND(computed.totalExtraCost)} đ
-                    </span>
-                  )}
+                  </span>
                 </div>
-              </div>
+                <span className="px-3 py-1 rounded-xl bg-white border border-amber-200 text-sm font-black text-amber-800 shrink-0">
+                  {computed.totalExtraCost > 0 ? `+${formatVND(computed.totalExtraCost)} đ` : '0 đ'}
+                </span>
+              </button>
 
               {showExtraCosts && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3.5 rounded-xl bg-white/80 border border-amber-200/70">
-                  <div>
-                    <label className="text-xs font-bold text-slate-700 block mb-1">
-                      Chi phí điện và nước (VNĐ)
-                    </label>
-                    <input
-                      type="number"
-                      min="0"
-                      step="1000"
-                      value={electricityCostInput}
-                      onChange={(e) => setElectricityCostInput(e.target.value)}
-                      placeholder="0"
-                      className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-sm font-black text-slate-800 outline-none focus:border-amber-500"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-xs font-bold text-slate-700 block mb-1">
-                      Chi phí phát sinh khác (VNĐ)
-                    </label>
-                    <input
-                      type="number"
-                      min="0"
-                      step="1000"
-                      value={otherCostInput}
-                      onChange={(e) => setOtherCostInput(e.target.value)}
-                      placeholder="0"
-                      className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-sm font-black text-slate-800 outline-none focus:border-amber-500"
-                    />
+                <div className="px-4 sm:px-5 pb-4 pt-1 border-t border-amber-200/60">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3.5 rounded-xl bg-white border border-amber-200/70 mt-2">
+                    <div>
+                      <label className="text-xs font-bold text-slate-700 block mb-1">
+                        Chi phí điện và nước (VNĐ)
+                      </label>
+                      <input
+                        type="number"
+                        min="0"
+                        step="1000"
+                        value={electricityCostInput}
+                        onChange={(e) => setElectricityCostInput(e.target.value)}
+                        placeholder="0"
+                        className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm font-black text-slate-800 outline-none focus:bg-white focus:border-amber-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-xs font-bold text-slate-700 block mb-1">
+                        Chi phí phát sinh khác (VNĐ)
+                      </label>
+                      <input
+                        type="number"
+                        min="0"
+                        step="1000"
+                        value={otherCostInput}
+                        onChange={(e) => setOtherCostInput(e.target.value)}
+                        placeholder="0"
+                        className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm font-black text-slate-800 outline-none focus:bg-white focus:border-amber-500"
+                      />
+                    </div>
                   </div>
                 </div>
               )}
+            </div>
 
+            {/* 5. NGÀY ĐÓNG VỤ & GHI CHÚ */}
+            <div className="rounded-2xl border border-indigo-200/80 bg-indigo-50/20 p-4 sm:p-5 space-y-3">
+              <h3 className="text-sm font-black text-slate-800 flex items-center gap-2">
+                <span className="w-6 h-6 rounded-lg bg-indigo-600 text-white text-xs font-black flex items-center justify-center">
+                  {summary?.isHighTech ? 5 : 4}
+                </span>
+                Thông Tin Đóng Vụ
+              </h3>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-start">
                 <div>
                   <label className="text-xs font-bold text-slate-700 block mb-1 flex items-center gap-1">
@@ -591,7 +562,7 @@ export default function CloseCycleModal({
                     maxLength={1000}
                     value={closeNote}
                     onChange={(e) => setCloseNote(e.target.value)}
-                    placeholder="Ghi chú quyết toán hoặc đánh giá chung khi đóng vụ (tùy chọn)..."
+                    placeholder="Ghi chú quyết toán hoặc đánh giá chung (tùy chọn)..."
                     className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-sm font-medium text-slate-800 outline-none focus:border-indigo-500"
                   />
                 </div>

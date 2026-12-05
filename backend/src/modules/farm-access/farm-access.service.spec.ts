@@ -1,4 +1,5 @@
 import { FarmAccessService } from './farm-access.service.js';
+import { workspaceContext } from '../../common/workspace-context.js';
 
 describe('FarmAccessService', () => {
   it('uses the active assignment even when its cached role is stale', async () => {
@@ -97,6 +98,42 @@ describe('FarmAccessService', () => {
         members: { some: { userId: 'manager-b', isActive: true } },
       });
     }
+  });
+
+  it('scopes getAccessibleFarmIds to X-Workspace-Id when valid and falls back when stale', async () => {
+    const prisma = {
+      workspaceMember: {
+        findFirst: jest
+          .fn()
+          .mockResolvedValueOnce({ workspaceId: 'ws-active' })
+          .mockResolvedValueOnce(null),
+      },
+      farm: {
+        findMany: jest
+          .fn()
+          .mockResolvedValueOnce([{ id: 'farm-ws-1' }])
+          .mockResolvedValueOnce([{ id: 'farm-ws-1' }, { id: 'farm-ws-2' }]),
+      },
+    };
+    const service = new FarmAccessService(prisma as any);
+    const manager = { userId: 'manager-1', role: 'FARM_MANAGER' };
+
+    const scoped = await workspaceContext.run('ws-active', () =>
+      service.getAccessibleFarmIds(manager),
+    );
+    expect(scoped).toEqual(['farm-ws-1']);
+    expect(prisma.farm.findMany).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        where: expect.objectContaining({ workspaceId: 'ws-active' }),
+      }),
+    );
+
+    const fallback = await workspaceContext.run('ws-stale-other-user', () =>
+      service.getAccessibleFarmIds(manager),
+    );
+    expect(fallback).toEqual(['farm-ws-1', 'farm-ws-2']);
+    expect(prisma.farm.findMany.mock.calls[1][0].where.workspaceId).toBeUndefined();
   });
 
   it('lets any co-manager of the workspace delete a farm', async () => {

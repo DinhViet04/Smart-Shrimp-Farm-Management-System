@@ -45,8 +45,17 @@ export interface PondOverview {
 }
 
 const OVERVIEW_CACHE_TTL_MS = 15_000;
-let overviewCache: { token: string | null; expiresAt: number; data: PondOverview } | null = null;
-let overviewRequest: { token: string | null; promise: Promise<PondOverview> } | null = null;
+let overviewCache: {
+  token: string | null;
+  workspaceId: string | null;
+  expiresAt: number;
+  data: PondOverview;
+} | null = null;
+let overviewRequest: {
+  token: string | null;
+  workspaceId: string | null;
+  promise: Promise<PondOverview>;
+} | null = null;
 
 export function invalidatePondOverviewCache() {
   overviewCache = null;
@@ -55,7 +64,7 @@ export function invalidatePondOverviewCache() {
 
 // Người khác sửa trang trại / ao / vụ nuôi -> bỏ cache để lần tải lại do realtime
 // lấy dữ liệu mới thay vì trả về bản cache (tối đa 15s) đã cũ.
-const OVERVIEW_RESOURCES = new Set(['farms', 'ponds', 'crops', 'shrimp-size']);
+const OVERVIEW_RESOURCES = new Set(['farms', 'ponds', 'crops', 'shrimp-size', 'workspaces']);
 registerDataChangedHook((event) => {
   const touched = event.resources?.length ? event.resources : [event.resource];
   if (touched.some((r) => OVERVIEW_RESOURCES.has(r))) invalidatePondOverviewCache();
@@ -63,10 +72,21 @@ registerDataChangedHook((event) => {
 
 async function getOverview(): Promise<PondOverview> {
   const token = localStorage.getItem('accessToken');
-  if (overviewCache && overviewCache.token === token && overviewCache.expiresAt > Date.now()) {
+  const workspaceId = localStorage.getItem('active_workspace_id');
+  if (
+    overviewCache &&
+    overviewCache.token === token &&
+    overviewCache.workspaceId === workspaceId &&
+    overviewCache.expiresAt > Date.now()
+  ) {
     return overviewCache.data;
   }
-  if (overviewRequest?.token === token) return overviewRequest.promise;
+  if (
+    overviewRequest?.token === token &&
+    overviewRequest?.workspaceId === workspaceId
+  ) {
+    return overviewRequest.promise;
+  }
 
   const promise = (async () => {
     const response = await apiFetch(`${apiUrl}/api/ponds/overview`);
@@ -77,13 +97,14 @@ async function getOverview(): Promise<PondOverview> {
     const overview = data as PondOverview;
     overviewCache = {
       token,
+      workspaceId,
       expiresAt: Date.now() + OVERVIEW_CACHE_TTL_MS,
       data: overview,
     };
     return overview;
   })();
 
-  overviewRequest = { token, promise };
+  overviewRequest = { token, workspaceId, promise };
   try {
     return await promise;
   } finally {

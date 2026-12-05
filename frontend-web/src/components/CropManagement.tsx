@@ -1113,7 +1113,7 @@ export default function CropManagement({
               <ArrowLeft className="w-4 h-4 text-slate-500" /> Quay lại Quản lý Vụ Nuôi
             </button>
             <div className="h-4 w-px bg-slate-200" />
-            <span className="text-xs font-semibold text-slate-400">Quản lý Ao/Vụ</span>
+            <span className="text-xs font-semibold text-slate-400">Quản lý vụ nuôi</span>
             <span className="text-xs text-slate-300">/</span>
             <span className="text-xs font-bold text-slate-700">Thu hoạch vụ nuôi ({harvestCrop.pond?.name || 'Ao nuôi'})</span>
           </div>
@@ -1176,7 +1176,7 @@ export default function CropManagement({
               {returnToCycleId ? 'Quay lại chi tiết vụ nuôi' : 'Quay lại Quản lý Vụ Nuôi'}
             </button>
             <div className="h-4 w-px bg-slate-200" />
-            <span className="text-xs font-semibold text-slate-400">Quản lý Ao/Vụ</span>
+            <span className="text-xs font-semibold text-slate-400">Quản lý vụ nuôi</span>
             <span className="text-xs text-slate-300">/</span>
             <span className="text-xs font-bold text-slate-700">Tách ao ({splitCropTarget.pond?.name || 'Ao nuôi'})</span>
           </div>
@@ -1240,7 +1240,7 @@ export default function CropManagement({
               {returnToCycleId ? `Quay lại vụ ${closeCycleTarget.name}` : 'Quay lại Quản lý Vụ Nuôi'}
             </button>
             <div className="h-4 w-px bg-slate-200" />
-            <span className="text-xs font-semibold text-slate-400">Quản lý Ao/Vụ</span>
+            <span className="text-xs font-semibold text-slate-400">Quản lý vụ nuôi</span>
             <span className="text-xs text-slate-300">/</span>
             <span className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
               <Lock className="w-3.5 h-3.5 text-amber-600" /> Đóng vụ ({closeCycleTarget.name})
@@ -1306,7 +1306,7 @@ export default function CropManagement({
               {returnCycleObj ? `Quay lại vụ ${returnCycleObj.name}` : 'Quay lại Quản lý Vụ Nuôi'}
             </button>
             <div className="h-4 w-px bg-slate-200" />
-            <span className="text-xs font-semibold text-slate-400">Quản lý Ao/Vụ</span>
+            <span className="text-xs font-semibold text-slate-400">Quản lý vụ nuôi</span>
             <span className="text-xs text-slate-300">/</span>
             <span className="text-xs font-bold text-slate-700">Báo cáo chi tiết ao ({harvestDetailCrop.pond?.name || 'Ao nuôi'})</span>
           </div>
@@ -1353,7 +1353,7 @@ export default function CropManagement({
               <ArrowLeft className="w-4 h-4 text-slate-500" /> Quay lại Quản lý Vụ Nuôi
             </button>
             <div className="h-4 w-px bg-slate-200" />
-            <span className="text-xs font-semibold text-slate-400">Quản lý Ao/Vụ</span>
+            <span className="text-xs font-semibold text-slate-400">Quản lý vụ nuôi</span>
             <span className="text-xs text-slate-300">/</span>
             <span className="text-xs font-bold text-slate-700">Chi tiết vụ: {selectedCycleForDetail.name}</span>
           </div>
@@ -2667,7 +2667,7 @@ export default function CropManagement({
                 <ArrowLeft className="w-4 h-4 text-slate-500" /> {returnToCycleId ? 'Quay lại chi tiết vụ nuôi' : 'Quay lại Quản lý Vụ Nuôi'}
               </button>
               <div className="h-4 w-px bg-slate-200" />
-              <span className="text-xs font-semibold text-slate-400">Quản lý Ao/Vụ</span>
+              <span className="text-xs font-semibold text-slate-400">Quản lý vụ nuôi</span>
               <span className="text-xs text-slate-300">/</span>
               <span className="text-xs font-bold text-slate-700">
                 {editingCropId ? 'Cập nhật vụ nuôi' : 'Tạo vụ nuôi mới'}

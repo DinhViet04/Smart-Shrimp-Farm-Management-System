@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState, useEffect } from 'react';
+import { lazy, Suspense, useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard, Waves, Droplets, MessageSquare, LogOut, Settings, Building2, Package,
@@ -6,12 +6,14 @@ import {
 } from 'lucide-react';
 import NotificationDropdown from '../components/NotificationDropdown';
 import WorkspaceSwitcher from '../components/WorkspaceSwitcher';
+import WorkspaceOnboardingGate from '../components/WorkspaceOnboardingGate';
 import ManagerDashboardHome from '../features/manager/ManagerDashboardHome';
 import { type GrowthTabType } from '../features/growth/GrowthHeaderTabs';
 import LoadingMotion from '../components/LoadingMotion';
-import { logoutSession } from '../utils/api';
+import { apiFetch, logoutSession } from '../utils/api';
 import { useUnreadChatConversations } from '../hooks/useUnreadChatConversations';
 import { useActionBadgeCounts } from '../hooks/useActionBadgeCounts';
+import { useRealtimeRefresh } from '../hooks/useRealtimeRefresh';
 
 const AccountSettings = lazy(() => import('../components/AccountSettings'));
 const FarmList = lazy(() => import('../features/farms/FarmList'));
@@ -32,6 +34,7 @@ interface CurrentUser {
   name?: string;
   fullName?: string;
   email?: string;
+  phone?: string;
   role?: string;
   avatarUrl?: string;
 }
@@ -112,12 +115,17 @@ export default function Dashboard() {
     subTab?: 'record' | 'history' | 'incident';
   } | null>(null);
 
-  const handleNavigateToPonds = (farmId?: string) => {
+  const handleNavigateToPonds = () => {
+    setActiveTab('Quản lý Trang Trại');
+  };
+
+  const handleNavigateToCreateCrop = (config: { farmId: string; pondId: string }) => {
     setPondCropConfig({
-      initialSubTab: 'ponds',
-      initialFarmId: farmId,
+      initialSubTab: 'crops',
+      initialFarmId: config.farmId,
+      initialCropConfig: config,
     });
-    setActiveTab('Quản lý Ao/Vụ');
+    setActiveTab('Quản lý vụ nuôi');
   };
 
   const handleNavigateToGrowth = (config: { farmId: string; pondId: string; cropId?: string }) => {
@@ -135,7 +143,7 @@ export default function Dashboard() {
       initialCropYear: year ? String(year) : undefined,
       initialCropQuarter: quarter ? String(quarter) : undefined,
     });
-    setActiveTab('Quản lý Ao/Vụ');
+    setActiveTab('Quản lý vụ nuôi');
   };
 
 
@@ -159,10 +167,63 @@ export default function Dashboard() {
     navigate('/');
   };
 
+  const [workspaceGate, setWorkspaceGate] = useState<'checking' | 'locked' | 'ready'>(() =>
+    currentUser?.role === 'ADMIN' ? 'ready' : 'checking',
+  );
+  const [suspendedWorkspacesCount, setSuspendedWorkspacesCount] = useState(0);
+
+  const checkWorkspaces = useCallback(async (): Promise<boolean> => {
+    if (currentUser?.role === 'ADMIN') {
+      setWorkspaceGate('ready');
+      return true;
+    }
+    try {
+      const response = await apiFetch('/api/workspaces');
+      if (!response.ok) {
+        setWorkspaceGate('ready');
+        return true;
+      }
+      const list = (await response.json()) as Array<{
+        id: string;
+        name: string;
+        status: 'ACTIVE' | 'SUSPENDED';
+      }>;
+      const activeItems = list.filter((item) => item.status === 'ACTIVE');
+      setSuspendedWorkspacesCount(
+        list.filter((item) => item.status === 'SUSPENDED').length,
+      );
+
+      if (activeItems.length > 0) {
+        const stored = localStorage.getItem('active_workspace_id');
+        const nextId = activeItems.some((item) => item.id === stored)
+          ? stored!
+          : activeItems[0].id;
+        localStorage.setItem('active_workspace_id', nextId);
+        setWorkspaceGate('ready');
+        return true;
+      }
+
+      localStorage.removeItem('active_workspace_id');
+      setWorkspaceGate('locked');
+      return false;
+    } catch {
+      setWorkspaceGate('ready');
+      return true;
+    }
+  }, [currentUser?.role]);
+
+  useEffect(() => {
+    void checkWorkspaces();
+  }, [checkWorkspaces]);
+
+  useRealtimeRefresh(['workspaces'], () => {
+    void checkWorkspaces();
+  });
+
   const navItems = [
     { name: 'Dashboard', icon: <LayoutDashboard className="w-5 h-5" /> },
     { name: 'Quản lý Trang Trại', icon: <Building2 className="w-5 h-5" /> },
-    { name: 'Quản lý Ao/Vụ', icon: <Waves className="w-5 h-5" /> },
+    { name: 'Quản lý vụ nuôi', icon: <Waves className="w-5 h-5" /> },
     { name: 'Theo dõi tăng trưởng', icon: <TrendingUp className="w-5 h-5" /> },
     { name: 'Quản Lý Kho', icon: <Package className="w-5 h-5" /> },
     { name: 'Môi trường nước', icon: <Droplets className="w-5 h-5" /> },
@@ -172,6 +233,30 @@ export default function Dashboard() {
     { name: 'Báo cáo vụ nuôi', icon: <FileDown className="w-5 h-5 text-indigo-500" /> },
     { name: 'Cài đặt', icon: <Settings className="w-5 h-5" /> },
   ];
+
+  if (workspaceGate === 'checking') {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-slate-50 p-6">
+        <LoadingMotion
+          mode="card"
+          title="Đang kiểm tra không gian làm việc..."
+          subtitle="Hệ thống đang đồng bộ thông tin Tổ chức của bạn..."
+          color="blue"
+        />
+      </div>
+    );
+  }
+
+  if (workspaceGate === 'locked') {
+    return (
+      <WorkspaceOnboardingGate
+        currentUser={currentUser}
+        suspendedCount={suspendedWorkspacesCount}
+        onRefreshWorkspaces={checkWorkspaces}
+        onLogout={handleLogout}
+      />
+    );
+  }
 
   return (
     <div className="role-manager flex h-screen bg-slate-50 font-sans overflow-hidden">
@@ -440,15 +525,16 @@ export default function Dashboard() {
                 if (tab === 'Môi trường nước') {
                   if (config) setEnvConfig(config);
                   setActiveTab('Môi trường nước');
-                } else if (tab === 'Sự cố trang trại' || tab === 'Báo cáo sự cố' || tab === 'Sự cố') {
-                  setActiveTab('Sự cố trang trại');
-                } else if (tab === 'Sức khỏe tôm' || tab === 'Sự cố & Điều trị') {
+                } else if (tab === 'Sự cố trang trại' || tab === 'Báo cáo sự cố' || tab === 'Sự cố' || tab === 'Sự cố & Điều trị') {
+                  setActiveTab('Báo cáo sự cố');
+                } else if (tab === 'Sức khỏe tôm') {
                   setHealthConfig({
                     farmId: config?.farmId,
                     pondId: config?.pondId,
-                    subTab: tab === 'Sự cố & Điều trị' ? 'incident' : undefined,
                   });
                   setActiveTab('Sức khỏe tôm');
+                } else if (tab === 'Quản lý Ao/Vụ') {
+                  setActiveTab('Quản lý vụ nuôi');
                 } else if (tab === 'Theo dõi tăng trưởng') {
                   if (config) {
                     setGrowthConfig({ farmId: config.farmId, pondId: config.pondId });
@@ -473,9 +559,10 @@ export default function Dashboard() {
           {activeTab === 'Dashboard' && (
             <ManagerDashboardHome 
               onNavigateTab={(tab) => {
-                if (tab === 'Sự cố & Điều trị') {
-                  setHealthConfig(prev => ({ ...prev, subTab: 'incident' }));
-                  setActiveTab('Sức khỏe tôm');
+                if (tab === 'Sự cố & Điều trị' || tab === 'Sự cố trang trại' || tab === 'Báo cáo sự cố') {
+                  setActiveTab('Báo cáo sự cố');
+                } else if (tab === 'Quản lý Ao/Vụ') {
+                  setActiveTab('Quản lý vụ nuôi');
                 } else if (tab === 'Hỗ trợ') {
                   setSettingsTabRequest({ tab: 'support', key: Date.now() });
                   setActiveTab('Cài đặt');
@@ -503,8 +590,11 @@ export default function Dashboard() {
               tabRequestKey={settingsTabRequest.key}
             />
           ) : activeTab === 'Quản lý Trang Trại' ? (
-            <FarmList onNavigateToPonds={handleNavigateToPonds} />
-          ) : activeTab === 'Quản lý Ao/Vụ' ? (
+            <FarmList
+              onNavigateToPonds={handleNavigateToPonds}
+              onNavigateToCreateCrop={handleNavigateToCreateCrop}
+            />
+          ) : activeTab === 'Quản lý vụ nuôi' || activeTab === 'Quản lý Ao/Vụ' ? (
             <PondCropDashboard 
               variant="manager"
               initialSubTab={pondCropConfig?.initialSubTab}
@@ -590,15 +680,16 @@ export default function Dashboard() {
               initialFarmId={envConfig?.farmId}
               initialPondId={envConfig?.pondId}
             />
-          ) : activeTab === 'Sức khỏe tôm' || activeTab === 'Sự cố & Điều trị' ? (
+          ) : activeTab === 'Sức khỏe tôm' ? (
             <ShrimpHealthDashboard 
               viewOnly={currentUser?.role !== 'ADMIN' && currentUser?.role !== 'TECHNICIAN'} 
               initialFarmId={healthConfig?.farmId}
               initialPondId={healthConfig?.pondId}
-              initialSubTab={activeTab === 'Sự cố & Điều trị' ? 'incident' : healthConfig?.subTab}
+              initialSubTab="history"
               role="FARM_MANAGER"
+              onOpenIncidentTab={() => setActiveTab('Báo cáo sự cố')}
             />
-          ) : activeTab === 'Sự cố trang trại' || activeTab === 'Báo cáo sự cố' ? (
+          ) : activeTab === 'Sự cố trang trại' || activeTab === 'Báo cáo sự cố' || activeTab === 'Sự cố & Điều trị' ? (
             <div className="w-full max-w-7xl mx-auto">
               <FarmIncidentDashboard role="FARM_MANAGER" />
             </div>

@@ -4,6 +4,7 @@ import { AppModule } from './app.module.js';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { json } from 'express';
 import { getAllowedOrigins } from './config/environment.js';
+import { workspaceContext } from './common/workspace-context.js';
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
@@ -22,6 +23,14 @@ async function bootstrap() {
 
   // Global prefix
   app.setGlobalPrefix('api');
+
+  // Lưu X-Workspace-Id theo request context để lọc đồng bộ các module theo tổ chức đang chọn
+  app.use((req: any, _res: any, next: any) => {
+    const raw = req.headers?.['x-workspace-id'];
+    const wsId =
+      typeof raw === 'string' && raw.trim().length > 0 ? raw.trim() : undefined;
+    workspaceContext.run(wsId, next);
+  });
 
   const allowedOrigins = getAllowedOrigins(process.env);
 

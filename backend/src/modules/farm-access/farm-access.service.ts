@@ -1,5 +1,6 @@
 import { ForbiddenException, Injectable } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service.js';
+import { getActiveWorkspaceId } from '../../common/workspace-context.js';
 
 export interface AuthUser {
   userId: string;
@@ -40,8 +41,43 @@ export async function findFarmManagerIds(
 export class FarmAccessService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async getAccessibleFarmIds(user: AuthUser) {
+  /**
+   * Xác thực `workspaceId` đang chọn (từ tham số hoặc header `X-Workspace-Id`).
+   * Chỉ áp dụng nếu user thực sự là thành viên đang hoạt động của workspace ACTIVE đó;
+   * nếu id cũ/không thuộc user thì bỏ qua để tránh trả danh sách rỗng ngoài ý muốn.
+   */
+  async resolveEffectiveWorkspaceId(
+    user: AuthUser,
+    explicitWorkspaceId?: string,
+  ): Promise<string | undefined> {
+    if (user.role === 'ADMIN') {
+      return explicitWorkspaceId || undefined;
+    }
+    const candidateId = explicitWorkspaceId || getActiveWorkspaceId();
+    if (!candidateId) return undefined;
+    if (!this.prisma.workspaceMember?.findFirst) return candidateId;
+
+    const membership = await this.prisma.workspaceMember.findFirst({
+      where: {
+        workspaceId: candidateId,
+        userId: user.userId,
+        isActive: true,
+        workspace: { status: 'ACTIVE' },
+      },
+      select: { workspaceId: true },
+    });
+    return membership?.workspaceId;
+  }
+
+  async getAccessibleFarmIds(
+    user: AuthUser,
+    options?: { ignoreWorkspaceContext?: boolean },
+  ) {
     if (user.role === 'ADMIN') return undefined;
+
+    const effectiveWorkspaceId = options?.ignoreWorkspaceContext
+      ? undefined
+      : await this.resolveEffectiveWorkspaceId(user);
 
     // Quản lý trang trại: mọi trang trại thuộc workspace mà họ là thành viên đang hoạt động
     // (các Manager cùng workspace quản lý chung, không chỉ trang trại do mình tạo).
@@ -49,7 +85,12 @@ export class FarmAccessService {
       user.role === 'FARM_MANAGER'
         ? (
             await this.prisma.farm.findMany({
-              where: this.managerFarmWhere(user.userId),
+              where: {
+                ...this.managerFarmWhere(user.userId),
+                ...(effectiveWorkspaceId
+                  ? { workspaceId: effectiveWorkspaceId }
+                  : {}),
+              },
               select: { id: true },
             })
           ).map((farm) => farm.id)
@@ -64,6 +105,9 @@ export class FarmAccessService {
                 isActive: true,
                 farm: {
                   deletedAt: null,
+                  ...(effectiveWorkspaceId
+                    ? { workspaceId: effectiveWorkspaceId }
+                    : {}),
                   workspace: {
                     status: 'ACTIVE',
                     members: {
@@ -83,7 +127,9 @@ export class FarmAccessService {
   async assertCanAccessFarm(user: AuthUser, farmId: string) {
     if (user.role === 'ADMIN') return;
 
-    const allowedFarmIds = await this.getAccessibleFarmIds(user);
+    const allowedFarmIds = await this.getAccessibleFarmIds(user, {
+      ignoreWorkspaceContext: true,
+    });
     if (!allowedFarmIds?.includes(farmId)) {
       throw new ForbiddenException(
         'Bạn không có quyền truy cập trang trại này',

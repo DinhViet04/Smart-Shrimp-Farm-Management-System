@@ -342,6 +342,14 @@ export class AuthService {
       },
       update: { isActive: true, role: invite.role },
     });
+    if (this.prisma.farmInvitation?.deleteMany) {
+      await this.prisma.farmInvitation.deleteMany({
+        where: {
+          farmId: farm.id,
+          email: { equals: activeUser.email, mode: 'insensitive' },
+        },
+      });
+    }
     await this.ensureWorkspaceMembership(farm.workspaceId, activeUser.id);
 
     if (this.chatGroupsService) {
@@ -415,10 +423,10 @@ export class AuthService {
   }
 
   /**
-   * Bước 1 đăng nhập Google.
+   * Đăng nhập / Đăng ký Google 1 bước:
    * - Email đã có tài khoản → đăng nhập luôn (kèm xử lý lời mời nếu có).
-   * - Email mới → KHÔNG tạo tài khoản ngay; trả về `requiresRoleSelection` + `signupToken`
-   *   ngắn hạn để người dùng chọn vai trò rồi gọi `completeGoogleSignup`.
+   * - Email mới có lời mời (trang trại hoặc tổ chức) → tạo tài khoản đúng vai trò được mời và tham gia ngay.
+   * - Email mới không có lời mời → mặc định tạo tài khoản Quản lý trang trại (`FARM_MANAGER`), đồng bộ với form đăng ký.
    */
   async loginWithGoogle(credential: string, inviteToken?: string) {
     const profile = await this.verifyGoogleCredential(credential);
@@ -429,59 +437,33 @@ export class AuthService {
         ? await this.verifyInvite(inviteToken, profile.email)
         : null;
 
-      // Lời mời vào tổ chức: tạo tài khoản đúng vai trò được mời và vào tổ chức ngay,
-      // không cần bước chọn vai trò.
-      if (invite?.type === 'workspace_invite') {
-        const created = await this.usersService.create({
-          email: profile.email,
-          googleId: profile.googleId,
-          fullName: profile.name,
-          password: '',
-          role: invite.role,
-        });
-        const { user, joinedFarm } = await this.joinByInvite(created, invite);
-        const tokens = await this.generateTokens({
-          sub: user.id,
-          email: user.email,
-          role: user.role,
-        });
-        return { user: omitPassword(user), joinedFarm, ...tokens };
+      const role: Role = invite ? invite.role : Role.FARM_MANAGER;
+      let user = await this.usersService.create({
+        email: profile.email,
+        googleId: profile.googleId,
+        fullName: profile.name || profile.email.split('@')[0],
+        password: '',
+        role,
+      });
+
+      let joinedFarm: JoinedTarget | null = null;
+      if (invite) {
+        try {
+          ({ user, joinedFarm } = await this.joinByInvite(user, invite));
+        } catch (err) {
+          if (invite.type === 'workspace_invite') throw err;
+          this.logger.warn(`Failed to join farm after Google signup: ${err}`);
+        }
+      } else {
+        await this.notificationsService.createWelcomeNotification(user.id);
       }
 
-      const farm =
-        invite?.type === 'farm_invite'
-          ? await this.prisma.farm.findUnique({
-              where: { id: invite.farmId },
-              select: { id: true, name: true },
-            })
-          : null;
-
-      const signupToken = await this.jwtService.signAsync(
-        {
-          type: 'google_signup',
-          googleId: profile.googleId,
-          email: profile.email,
-          name: profile.name,
-        } satisfies GoogleSignupPayload,
-        {
-          secret: this.configService.get<string>('JWT_SECRET'),
-          expiresIn: '15m',
-        },
-      );
-
-      return {
-        requiresRoleSelection: true as const,
-        signupToken,
-        profile: { email: profile.email, fullName: profile.name },
-        // Không có lời mời: tự chọn 1 trong 3 vai trò. Có lời mời: theo vai trò được mời.
-        allowedRoles: invite
-          ? [invite.role]
-          : [Role.FARM_MANAGER, Role.TECHNICIAN, Role.FARMER],
-        invite:
-          invite && farm
-            ? { farmId: farm.id, farmName: farm.name, role: invite.role }
-            : null,
-      };
+      const tokens = await this.generateTokens({
+        sub: user.id,
+        email: user.email,
+        role: user.role,
+      });
+      return { user: omitPassword(user), joinedFarm, ...tokens };
     }
 
     let user = existingUser;
@@ -542,6 +524,14 @@ export class AuthService {
     const invite = inviteToken
       ? await this.verifyInvite(inviteToken, payload.email)
       : null;
+    if (
+      !invite &&
+      (role === Role.FARMER || role === Role.TECHNICIAN)
+    ) {
+      throw new BadRequestException(
+        'Tài khoản nhân viên cần đăng ký qua lời mời của quản lý trang trại',
+      );
+    }
     if (invite && role !== invite.role) {
       const label =
         invite.role === Role.FARM_MANAGER

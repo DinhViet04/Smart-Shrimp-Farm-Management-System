@@ -4,7 +4,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import {
   User, Mail, Phone, Lock, ArrowRight, ArrowLeft, ShieldCheck,
   Building2, FlaskConical, Users, CheckCircle2, Gift, AlertTriangle,
-  Eye, EyeOff, Activity, LineChart, Waves
+  Eye, EyeOff, Activity, LineChart, Waves, Copy, Check
 } from 'lucide-react';
 import { verifyInviteToken } from '../services/farm.service';
 import RestoreAccountModal from '../components/RestoreAccountModal';
@@ -88,6 +88,13 @@ export default function RegisterPage() {
   const [googleSelection, setGoogleSelection] = useState<GoogleRoleSelection | null>(null);
   const [googleCompleting, setGoogleCompleting] = useState(false);
   const [googleError, setGoogleError] = useState('');
+  const [copiedPhone, setCopiedPhone] = useState(false);
+
+  const handleCopyPhone = () => {
+    void navigator.clipboard?.writeText('0934880683');
+    setCopiedPhone(true);
+    setTimeout(() => setCopiedPhone(false), 2000);
+  };
 
   // Verify invite token on mount
   useEffect(() => {
@@ -477,17 +484,25 @@ export default function RegisterPage() {
           <div className="relative z-10 pt-2.5">
             {/* Support box */}
             <div className="p-2.5 rounded-xl bg-white/5 border border-white/10 backdrop-blur-sm mb-2 space-y-1.5">
-              <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleCopyPhone}
+                title="Bấm để sao chép số điện thoại"
+                className="flex items-center gap-2 text-left group cursor-pointer w-full"
+              >
                 <div className="w-5 h-5 rounded-md bg-cyan-500/15 border border-cyan-400/20 flex items-center justify-center text-cyan-300 flex-shrink-0">
-                  <Phone className="w-3 h-3" />
+                  {copiedPhone ? <Check className="w-3 h-3 text-emerald-300" /> : <Phone className="w-3 h-3" />}
                 </div>
                 <div className="text-[11px] leading-tight">
-                  <span className="text-slate-300/70 block text-[9.5px]">Hotline kỹ thuật:</span>
-                  <a href="tel:0934880683" className="text-cyan-300 hover:text-cyan-200 font-bold tracking-wide transition-colors">
-                    0934 880 683 <span className="text-[9px] text-slate-300/60 font-normal">(24/7)</span>
-                  </a>
+                  <span className="text-slate-300/70 flex items-center gap-1 text-[9.5px]">
+                    Hotline kỹ thuật:
+                    <Copy className="w-2.5 h-2.5 opacity-60 group-hover:opacity-100" />
+                  </span>
+                  <span className="text-cyan-300 group-hover:text-cyan-200 font-bold tracking-wide transition-colors">
+                    {copiedPhone ? 'Đã sao chép SĐT!' : <>0934 880 683 <span className="text-[9px] text-slate-300/60 font-normal">(24/7)</span></>}
+                  </span>
                 </div>
-              </div>
+              </button>
 
               <div className="flex items-center gap-2">
                 <div className="w-5 h-5 rounded-md bg-sky-500/15 border border-sky-400/20 flex items-center justify-center text-sky-300 flex-shrink-0">
@@ -495,8 +510,8 @@ export default function RegisterPage() {
                 </div>
                 <div className="text-[11px] leading-tight">
                   <span className="text-slate-300/70 block text-[9.5px]">Email hỗ trợ:</span>
-                  <a href="mailto:support@ssfm.com" className="text-sky-300 hover:text-sky-200 font-medium transition-colors">
-                    support@ssfm.com
+                  <a href="mailto:systemssfm@gmail.com" className="text-sky-300 hover:text-sky-200 font-medium transition-colors">
+                    systemssfm@gmail.com
                   </a>
                 </div>
               </div>
@@ -879,7 +894,19 @@ export default function RegisterPage() {
           {/* Mobile support note */}
           <div className="md:hidden mt-2 pt-2 border-t border-slate-200/60 text-center">
             <p className="text-[10px] text-slate-500 font-medium">
-              Hỗ trợ kỹ thuật: <a href="tel:0934880683" className="text-cyan-700 font-bold hover:underline">0934 880 683</a> (24/7) • <a href="mailto:support@ssfm.com" className="text-cyan-700 font-medium hover:underline">support@ssfm.com</a>
+              Hỗ trợ kỹ thuật:{' '}
+              <button
+                type="button"
+                onClick={handleCopyPhone}
+                className="text-cyan-700 font-bold hover:underline cursor-pointer"
+                title="Bấm để sao chép số điện thoại"
+              >
+                {copiedPhone ? 'Đã sao chép!' : '0934 880 683'}
+              </button>{' '}
+              (24/7) •{' '}
+              <a href="mailto:systemssfm@gmail.com" className="text-cyan-700 font-medium hover:underline">
+                systemssfm@gmail.com
+              </a>
             </p>
           </div>
         </div>

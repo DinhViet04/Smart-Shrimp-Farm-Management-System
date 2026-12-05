@@ -384,13 +384,12 @@ export default function TechnicianDashboard() {
                 } else if (tab === 'Môi trường nước') {
                   if (config) setEnvConfig(config);
                   setActiveTab('Môi trường nước');
-                } else if (tab === 'Báo cáo sự cố' || tab === 'Sự cố trang trại' || tab === 'Sự cố') {
+                } else if (tab === 'Báo cáo sự cố' || tab === 'Sự cố trang trại' || tab === 'Sự cố' || tab === 'Sự cố & Điều trị') {
                   setActiveTab('Báo cáo sự cố');
-                } else if (tab === 'Sức khỏe tôm' || tab === 'Sự cố & Điều trị') {
+                } else if (tab === 'Sức khỏe tôm') {
                   setHealthConfig({
                     farmId: config?.farmId,
                     pondId: config?.pondId,
-                    subTab: tab === 'Sự cố & Điều trị' ? 'incident' : undefined,
                   });
                   setActiveTab('Sức khỏe tôm');
                 } else if (tab === 'Theo dõi tăng trưởng') {
@@ -445,16 +444,17 @@ export default function TechnicianDashboard() {
                 initialCropId={growthConfig?.cropId}
               />
             </div>
-          ) : activeTab === 'Báo cáo sự cố' ? (
+          ) : activeTab === 'Báo cáo sự cố' || activeTab === 'Sự cố & Điều trị' ? (
             <div className="w-full max-w-7xl mx-auto">
               <FarmIncidentDashboard role="TECHNICIAN" />
             </div>
-          ) : activeTab === 'Sức khỏe tôm' || activeTab === 'Sự cố & Điều trị' ? (
+          ) : activeTab === 'Sức khỏe tôm' ? (
             <ShrimpHealthDashboard 
               initialFarmId={healthConfig?.farmId}
               initialPondId={healthConfig?.pondId}
-              initialSubTab={activeTab === 'Sự cố & Điều trị' ? 'incident' : healthConfig?.subTab}
+              initialSubTab={healthConfig?.subTab}
               role="TECHNICIAN"
+              onOpenIncidentTab={() => setActiveTab('Báo cáo sự cố')}
             />
           ) : activeTab === 'Theo dõi tăng trưởng' ? (
             <div className="w-full h-full flex flex-col justify-start">

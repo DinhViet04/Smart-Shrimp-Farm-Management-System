@@ -52,6 +52,11 @@ export const apiFetch = async (url: string, options: RequestInit = {}) => {
     headers.set('Authorization', `Bearer ${token}`);
   }
 
+  const activeWorkspaceId = localStorage.getItem('active_workspace_id');
+  if (activeWorkspaceId && !headers.has('X-Workspace-Id')) {
+    headers.set('X-Workspace-Id', activeWorkspaceId);
+  }
+
   const fullUrl = url.startsWith('http') ? url : `${apiUrl}${url.startsWith('/') ? '' : '/'}${url}`;
   markLocalMutation(fullUrl, options.method);
   let response = await fetch(fullUrl, {
@@ -90,6 +95,9 @@ const handleAuthFailure = () => {
   localStorage.removeItem('accessToken');
   localStorage.removeItem('refreshToken');
   localStorage.removeItem('user');
+  localStorage.removeItem('active_workspace_id');
+  localStorage.removeItem('growth_active_pond_id');
+  localStorage.removeItem('growth_active_farm_id');
   window.location.href = '/';
 };
 
@@ -105,5 +113,8 @@ export const logoutSession = async () => {
     localStorage.removeItem('accessToken');
     localStorage.removeItem('refreshToken');
     localStorage.removeItem('user');
+    localStorage.removeItem('active_workspace_id');
+    localStorage.removeItem('growth_active_pond_id');
+    localStorage.removeItem('growth_active_farm_id');
   }
 };

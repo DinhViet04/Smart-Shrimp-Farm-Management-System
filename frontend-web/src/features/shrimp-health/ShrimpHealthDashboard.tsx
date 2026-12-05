@@ -1,10 +1,8 @@
 import { useState, useEffect } from 'react';
-import { ClipboardList, History, AlertTriangle } from 'lucide-react';
+import { ClipboardList, History } from 'lucide-react';
 import CreateShrimpHealth from './CreateShrimpHealth';
 import ShrimpHealthList from './ShrimpHealthList';
-import IncidentDashboard from '../incidents/IncidentDashboard';
 import type { StoredUser } from '../../types/user';
-import type { IncidentRole } from '../incidents/farmIncidentConstants';
 
 export type ShrimpHealthSubTab = 'record' | 'incident' | 'history';
 
@@ -15,6 +13,7 @@ interface ShrimpHealthDashboardProps {
   initialSubTab?: ShrimpHealthSubTab;
   initialIncidentSubTab?: 'board' | 'history';
   role?: 'ADMIN' | 'FARM_MANAGER' | 'TECHNICIAN' | 'FARMER';
+  onOpenIncidentTab?: () => void;
 }
 
 export default function ShrimpHealthDashboard({
@@ -22,8 +21,8 @@ export default function ShrimpHealthDashboard({
   initialFarmId,
   initialPondId,
   initialSubTab,
-  initialIncidentSubTab = 'board',
   role,
+  onOpenIncidentTab,
 }: ShrimpHealthDashboardProps) {
   const [currentUser, setCurrentUser] = useState<StoredUser | null>(() => {
     try {
@@ -37,26 +36,24 @@ export default function ShrimpHealthDashboard({
   const userRole = role || currentUser?.role || (viewOnly ? 'FARMER' : 'TECHNICIAN');
   const canRecord = !viewOnly && userRole !== 'FARMER' && userRole !== 'FARM_MANAGER' && userRole !== 'ADMIN';
 
-  const [subTab, setSubTab] = useState<ShrimpHealthSubTab>(() => {
-    if (initialSubTab) return initialSubTab;
-    if (viewOnly || initialPondId || !canRecord) {
-      return 'incident';
-    }
+  const [subTab, setSubTab] = useState<'record' | 'history'>(() => {
+    if (!canRecord) return 'history';
+    if (initialSubTab === 'history') return 'history';
+    if (initialPondId && !initialSubTab) return 'history';
     return 'record';
   });
 
-  const [incidentSubTab, setIncidentSubTab] = useState<'incident' | 'treatment' | 'history' | 'board'>(initialIncidentSubTab);
-  const [targetIncidentId, setTargetIncidentId] = useState<string | undefined>();
-
   useEffect(() => {
-    if (initialSubTab) {
+    if (!canRecord) {
+      setSubTab('history');
+    } else if (initialSubTab === 'record' || initialSubTab === 'history') {
       setSubTab(initialSubTab);
     }
-  }, [initialSubTab]);
+  }, [initialSubTab, canRecord]);
 
   useEffect(() => {
     if (initialPondId && !initialSubTab) {
-      setSubTab('incident');
+      setSubTab('history');
     }
   }, [initialPondId, initialSubTab]);
 
@@ -72,10 +69,12 @@ export default function ShrimpHealthDashboard({
     }
   }, []);
 
-  const handleNavigateToIncident = (incidentId?: string, targetTab: 'incident' | 'treatment' = 'treatment') => {
-    setIncidentSubTab(targetTab);
-    setTargetIncidentId(incidentId);
-    setSubTab('incident');
+  const handleNavigateToIncident = () => {
+    if (onOpenIncidentTab) {
+      onOpenIncidentTab();
+    } else {
+      setSubTab('history');
+    }
   };
 
   const handleNavigateToHistory = () => {
@@ -91,9 +90,9 @@ export default function ShrimpHealthDashboard({
 
   return (
     <div className="w-full max-w-7xl mx-auto space-y-6">
-      {/* ── Sub Navigation Tabs ────────────────────────────────────────────── */}
-      <div className="flex border-b border-slate-200 gap-6 overflow-x-auto">
-        {canRecord && (
+      {/* ── Sub Navigation Tabs (Chỉ hiện khi có quyền ghi kiểm tra định kỳ) ── */}
+      {canRecord && (
+        <div className="flex border-b border-slate-200 gap-6 overflow-x-auto">
           <button
             onClick={() => setSubTab('record')}
             className={`pb-3.5 text-sm font-bold flex items-center gap-2 transition-all outline-none border-b-2 whitespace-nowrap cursor-pointer ${
@@ -105,32 +104,20 @@ export default function ShrimpHealthDashboard({
             <ClipboardList className="w-4 h-4" />
             Kiểm tra sức khỏe
           </button>
-        )}
 
-        <button
-          onClick={() => setSubTab('incident')}
-          className={`pb-3.5 text-sm font-bold flex items-center gap-2 transition-all outline-none border-b-2 whitespace-nowrap cursor-pointer ${
-            subTab === 'incident'
-              ? activeTabClass
-              : 'border-transparent text-slate-500 hover:text-slate-800'
-          }`}
-        >
-          <AlertTriangle className="w-4 h-4" />
-          Sự cố & Điều trị
-        </button>
-
-        <button
-          onClick={() => setSubTab('history')}
-          className={`pb-3.5 text-sm font-bold flex items-center gap-2 transition-all outline-none border-b-2 whitespace-nowrap cursor-pointer ${
-            subTab === 'history'
-              ? activeTabClass
-              : 'border-transparent text-slate-500 hover:text-slate-800'
-          }`}
-        >
-          <History className="w-4 h-4" />
-          Nhật ký kiểm tra định kỳ
-        </button>
-      </div>
+          <button
+            onClick={() => setSubTab('history')}
+            className={`pb-3.5 text-sm font-bold flex items-center gap-2 transition-all outline-none border-b-2 whitespace-nowrap cursor-pointer ${
+              subTab === 'history'
+                ? activeTabClass
+                : 'border-transparent text-slate-500 hover:text-slate-800'
+            }`}
+          >
+            <History className="w-4 h-4" />
+            Nhật ký kiểm tra định kỳ
+          </button>
+        </div>
+      )}
 
       {/* ── Active Component View ─────────────────────────────────────────── */}
       <div className="animate-in fade-in duration-300">
@@ -139,13 +126,6 @@ export default function ShrimpHealthDashboard({
             onNavigateToIncident={handleNavigateToIncident}
             onNavigateToHistory={handleNavigateToHistory}
             isFarmer={isFarmer}
-          />
-        ) : subTab === 'incident' ? (
-          <IncidentDashboard
-            role={userRole as IncidentRole}
-            initialSubTab={incidentSubTab}
-            initialIncidentId={targetIncidentId}
-            onClearInitialIncidentId={() => setTargetIncidentId(undefined)}
           />
         ) : (
           <ShrimpHealthList

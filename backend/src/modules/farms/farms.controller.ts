@@ -111,6 +111,31 @@ export class FarmsController {
     return this.farmsService.getStaff(id, this.getUserId(req), req.user.role);
   }
 
+  @Get(':id/invitations')
+  @Roles('FARM_MANAGER', 'ADMIN')
+  getInvitations(@Param('id') id: string, @Request() req: any) {
+    return this.farmsService.getInvitations(
+      id,
+      this.getUserId(req),
+      req.user.role,
+    );
+  }
+
+  @Delete(':id/invitations/:invitationId')
+  @Roles('FARM_MANAGER')
+  cancelInvitation(
+    @Param('id') id: string,
+    @Param('invitationId') invitationId: string,
+    @Request() req: any,
+  ) {
+    return this.farmsService.cancelInvitation(
+      id,
+      invitationId,
+      this.getUserId(req),
+      req.user.role,
+    );
+  }
+
   @Post(':id/staff')
   @Roles('FARM_MANAGER')
   assignStaff(

@@ -146,6 +146,7 @@ describe('FarmsService list query', () => {
           }),
         },
         user: { findFirst: jest.fn().mockResolvedValue(null) },
+        farmInvitation: { upsert: jest.fn().mockResolvedValue({}) },
       };
       const emailService = {
         sendFarmInvitationNewUser: jest.fn().mockResolvedValue(emailSent),
@@ -163,11 +164,11 @@ describe('FarmsService list query', () => {
         {} as any,
         { ensureFarmChatGroup: jest.fn().mockResolvedValue(undefined) } as any,
       );
-      return { service, emailService };
+      return { service, emailService, prisma };
     };
 
     it('waits for the email and reports it as sent', async () => {
-      const { service, emailService } = build(true);
+      const { service, emailService, prisma } = build(true);
       await expect(
         service.inviteStaffByEmail(
           'farm-id',
@@ -187,10 +188,22 @@ describe('FarmsService list query', () => {
           inviteLink: 'https://pro.com/register?inviteToken=invite-token',
         }),
       );
+      expect(prisma.farmInvitation.upsert).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            farmId_email: { farmId: 'farm-id', email: 'new@gmail.com' },
+          },
+          create: expect.objectContaining({
+            farmId: 'farm-id',
+            email: 'new@gmail.com',
+            role: 'FARMER',
+          }),
+        }),
+      );
     });
 
     it('fails loudly when the invitation email cannot be sent', async () => {
-      const { service } = build(false);
+      const { service, prisma } = build(false);
       await expect(
         service.inviteStaffByEmail(
           'farm-id',
@@ -200,6 +213,7 @@ describe('FarmsService list query', () => {
           'FARM_MANAGER',
         ),
       ).rejects.toThrow('Không gửi được email mời tới new@gmail.com');
+      expect(prisma.farmInvitation.upsert).not.toHaveBeenCalled();
     });
   });
 

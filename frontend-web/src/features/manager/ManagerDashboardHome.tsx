@@ -246,7 +246,7 @@ export default function ManagerDashboardHome({ onNavigateTab, onOpenCropHistory 
     rows.forEach((row) => {
       row.openIncidents.forEach((incident) => result.push({
         id: `incident-${incident.id}`, severity: 'DANGER', title: incident.title,
-        detail: `${row.pond.name} · ${incident.assignedTo?.fullName || 'Chưa phân công'}`, tab: 'Sự cố & Điều trị',
+        detail: `${row.pond.name} · ${incident.assignedTo?.fullName || 'Chưa phân công'}`, tab: 'Báo cáo sự cố',
       }));
       if (row.health.status === 'DANGER' && !row.openIncidents.length) result.push({
         id: `danger-${row.pond.id}`, severity: 'DANGER', title: `${row.pond.name}: môi trường nguy hiểm`,
@@ -405,7 +405,7 @@ export default function ManagerDashboardHome({ onNavigateTab, onOpenCropHistory 
             </table>
           </div>
         ) : <div className="rounded-2xl border border-dashed border-slate-200 bg-slate-50 py-8 text-center text-sm text-slate-500">Chưa có vụ thu hoạch trong {financeQuarter ? `quý ${financeQuarter}/${financeYear}` : `năm ${financeYear}`}.</div>}
-        <div className="mt-4 flex justify-end"><button type="button" onClick={() => onOpenCropHistory ? onOpenCropHistory(farmId === 'ALL' ? undefined : farmId, undefined, financeYear, financeQuarter) : onNavigateTab?.('Quản lý Ao/Vụ')} className="flex items-center gap-1 text-xs font-bold text-blue-600">Xem lịch sử vụ nuôi <ArrowRight className="h-3.5 w-3.5" /></button></div>
+        <div className="mt-4 flex justify-end"><button type="button" onClick={() => onOpenCropHistory ? onOpenCropHistory(farmId === 'ALL' ? undefined : farmId, undefined, financeYear, financeQuarter) : onNavigateTab?.('Quản lý vụ nuôi')} className="flex items-center gap-1 text-xs font-bold text-blue-600">Xem lịch sử vụ nuôi <ArrowRight className="h-3.5 w-3.5" /></button></div>
       </Panel>
 
       <Panel title="Tổng kết theo trang trại và ao" subtitle="Đối chiếu hiệu quả các vụ đã thu hoạch trong kỳ đang chọn">
@@ -554,6 +554,6 @@ function Progress({ label, value, total, color }: { label: string; value: number
 
 function PondCard({ row, farmName, onOpen }: { row: PondRow; farmName: string; onOpen: (tab: string) => void }) {
   const styles: Record<HealthStatus, string> = { DANGER: 'border-rose-200 bg-rose-50/40 text-rose-700', WARNING: 'border-amber-200 bg-amber-50/40 text-amber-700', OPTIMAL: 'border-emerald-200 bg-emerald-50/30 text-emerald-700', IDLE: 'border-slate-200 bg-slate-50 text-slate-600' };
-  const tab = row.openIncidents.length ? 'Sự cố & Điều trị' : row.latestWq ? 'Môi trường nước' : 'Quản lý Ao/Vụ';
+  const tab = row.openIncidents.length ? 'Báo cáo sự cố' : row.latestWq ? 'Môi trường nước' : 'Quản lý vụ nuôi';
   return <button type="button" onClick={() => onOpen(tab)} className={`rounded-2xl border p-4 text-left transition hover:-translate-y-0.5 hover:shadow-md ${styles[row.health.status]}`}><div className="flex items-start justify-between gap-3"><div><p className="font-black text-slate-900">{row.pond.name}</p><p className="mt-0.5 text-xs text-slate-500">{farmName}{row.doc !== null ? ` · DOC ${row.doc}` : ''}</p></div><span className="rounded-full bg-white/80 px-2.5 py-1 text-[10px] font-black uppercase">{row.health.label}</span></div><p className="mt-3 text-xs font-semibold">{row.health.reason}</p><div className="mt-4 flex items-center justify-between border-t border-current/10 pt-3 text-xs text-slate-500"><span>{row.latestWq ? `DO ${row.latestWq.dissolvedOxygen} · pH ${row.latestWq.ph}` : 'Chưa đo môi trường'}</span><span className="font-bold text-blue-600">Xem →</span></div></button>;
 }

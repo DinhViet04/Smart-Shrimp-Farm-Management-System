@@ -659,11 +659,16 @@ export class ChatGroupsService implements OnModuleInit {
    * Lấy danh sách các nhóm chat trang trại và tin nhắn riêng của người dùng hiện tại
    */
   async findMyGroups(user: AuthUser, workspaceId?: string) {
-    const accessibleFarmIds = await this.farmAccess.getAccessibleFarmIds(user);
+    const [accessibleFarmIds, effectiveWorkspaceId] = await Promise.all([
+      this.farmAccess.getAccessibleFarmIds(user),
+      this.farmAccess.resolveEffectiveWorkspaceId
+        ? this.farmAccess.resolveEffectiveWorkspaceId(user, workspaceId)
+        : Promise.resolve(workspaceId),
+    ]);
 
     const farmWhere: any = {
       deletedAt: null,
-      ...(workspaceId ? { workspaceId } : {}),
+      ...(effectiveWorkspaceId ? { workspaceId: effectiveWorkspaceId } : {}),
       ...(Array.isArray(accessibleFarmIds)
         ? { id: { in: accessibleFarmIds } }
         : {}),
@@ -694,7 +699,23 @@ export class ChatGroupsService implements OnModuleInit {
     const orFilters: any[] = [
       {
         type: ChatGroupType.DIRECT,
-        members: { some: { userId: user.userId } },
+        members: {
+          some: { userId: user.userId },
+          ...(effectiveWorkspaceId
+            ? {
+                every: {
+                  user: {
+                    workspaceMemberships: {
+                      some: {
+                        workspaceId: effectiveWorkspaceId,
+                        isActive: true,
+                      },
+                    },
+                  },
+                },
+              }
+            : {}),
+        },
       },
     ];
 

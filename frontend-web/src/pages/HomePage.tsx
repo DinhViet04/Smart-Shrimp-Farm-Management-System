@@ -4,7 +4,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import {
   ArrowRight, Activity, Thermometer,
   CheckCircle2, TrendingUp, Droplets, Bot, Phone, Mail, MapPin,
-  ChevronRight, CalendarDays, BarChart3, Scale, Package, Calculator
+  ChevronRight, CalendarDays, BarChart3, Scale, Package, Calculator, Copy, Check
 } from 'lucide-react';
 import AnimatedImageBg from '../components/AnimatedImageBg';
 import StatsMarquee from '../components/StatsMarquee';
@@ -76,6 +76,13 @@ export default function HomePage() {
   const [scrollY, setScrollY] = useState(0);
 
   const [activeSection, setActiveSection] = useState('');
+  const [copiedPhone, setCopiedPhone] = useState(false);
+
+  const handleCopyPhone = () => {
+    void navigator.clipboard?.writeText('0934880683');
+    setCopiedPhone(true);
+    setTimeout(() => setCopiedPhone(false), 2000);
+  };
 
   useEffect(() => {
     const handleScroll = () => {
@@ -624,14 +631,28 @@ export default function HomePage() {
                 </li>
                 <li className="flex items-start gap-3 text-slate-400 text-sm">
                   <Phone className="w-5 h-5 text-cyan-500 shrink-0 mt-0.5" />
-                  <div>
-                    <strong className="text-white block text-base font-bold tracking-wide">0934 880 683</strong>
-                    <span className="text-xs">Hỗ trợ kỹ thuật 24/7</span>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={handleCopyPhone}
+                    title="Bấm để sao chép số điện thoại"
+                    className="text-left group cursor-pointer"
+                  >
+                    <strong className="text-white group-hover:text-cyan-300 flex items-center gap-1.5 text-base font-bold tracking-wide transition-colors">
+                      {copiedPhone ? 'Đã sao chép SĐT!' : '0934 880 683'}
+                      {copiedPhone ? (
+                        <Check className="w-3.5 h-3.5 text-emerald-400" />
+                      ) : (
+                        <Copy className="w-3.5 h-3.5 text-slate-400 group-hover:text-cyan-300" />
+                      )}
+                    </strong>
+                    <span className="text-xs">Hỗ trợ kỹ thuật 24/7 (Bấm để sao chép)</span>
+                  </button>
                 </li>
                 <li className="flex items-center gap-3 text-slate-400 text-sm">
                   <Mail className="w-5 h-5 text-cyan-500 shrink-0" />
-                  <span className="text-white font-medium">support@ssfm.com</span>
+                  <a href="mailto:systemssfm@gmail.com" className="text-white hover:text-cyan-300 font-medium transition-colors">
+                    systemssfm@gmail.com
+                  </a>
                 </li>
               </ul>
             </div>

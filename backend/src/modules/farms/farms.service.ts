@@ -155,6 +155,15 @@ export class FarmsService {
               members: { some: { userId, isActive: true } },
             },
           };
+    const effectiveWsId =
+      workspaceId ||
+      (userId && role
+        ? await this.farmAccess.resolveEffectiveWorkspaceId?.({
+            userId,
+            role,
+          })
+        : undefined);
+
     const where: any = {
       deletedAt: null,
       ...accessWhere,
@@ -162,7 +171,7 @@ export class FarmsService {
     };
     if (search) where.name = { contains: search, mode: 'insensitive' };
     if (status) where.status = status;
-    if (workspaceId) where.workspaceId = workspaceId;
+    if (effectiveWsId) where.workspaceId = effectiveWsId;
 
     const [farms, ponds, owners] = await Promise.all([
       this.prisma.farm.findMany({
@@ -218,11 +227,17 @@ export class FarmsService {
   }
 
   async findAllByManager(userId: string, workspaceId?: string) {
+    const effectiveWsId =
+      workspaceId ||
+      (await this.farmAccess.resolveEffectiveWorkspaceId?.({
+        userId,
+        role: 'FARM_MANAGER',
+      }));
     // Các Manager cùng workspace quản lý chung trang trại
     return this.prisma.farm.findMany({
       where: {
         deletedAt: null,
-        ...(workspaceId ? { workspaceId } : {}),
+        ...(effectiveWsId ? { workspaceId: effectiveWsId } : {}),
         workspace: {
           status: 'ACTIVE',
           members: { some: { userId, isActive: true } },
@@ -460,6 +475,63 @@ export class FarmsService {
     });
   }
 
+  async getInvitations(farmId: string, userId: string, role: string) {
+    await this.findOne(farmId, userId, role);
+    if (role !== 'ADMIN') {
+      await this.farmAccess.assertCanManageFarm({ userId, role }, farmId);
+    }
+    if (!this.prisma.farmInvitation?.findMany) {
+      return [];
+    }
+
+    const [invitations, activeStaff] = await Promise.all([
+      this.prisma.farmInvitation.findMany({
+        where: {
+          farmId,
+          expiresAt: { gt: new Date() },
+        },
+        orderBy: { updatedAt: 'desc' },
+      }),
+      this.prisma.farmStaff.findMany({
+        where: { farmId, isActive: true },
+        select: { user: { select: { email: true } } },
+      }),
+    ]);
+
+    const assignedEmails = new Set(
+      activeStaff
+        .map((s) => s.user?.email?.toLowerCase())
+        .filter((e): e is string => Boolean(e)),
+    );
+
+    return invitations.filter(
+      (inv) => !assignedEmails.has(inv.email.toLowerCase()),
+    );
+  }
+
+  async cancelInvitation(
+    farmId: string,
+    invitationId: string,
+    requesterId: string,
+    role: string,
+  ) {
+    await this.farmAccess.assertCanManageFarm(
+      { userId: requesterId, role },
+      farmId,
+    );
+
+    const invitation = await this.prisma.farmInvitation.findUnique({
+      where: { id: invitationId },
+    });
+    if (!invitation || invitation.farmId !== farmId) {
+      throw new NotFoundException('Không tìm thấy lời mời cần huỷ');
+    }
+
+    return this.prisma.farmInvitation.delete({
+      where: { id: invitationId },
+    });
+  }
+
   async assignStaff(
     farmId: string,
     userIdToAssign: string,
@@ -643,6 +715,15 @@ export class FarmsService {
         });
       }
 
+      if (this.prisma.farmInvitation?.deleteMany) {
+        await this.prisma.farmInvitation.deleteMany({
+          where: {
+            farmId: farm.id,
+            email: { equals: normalizedEmail, mode: 'insensitive' },
+          },
+        });
+      }
+
       if (farm.workspaceId && this.prisma.workspaceMember?.upsert) {
         await this.prisma.workspaceMember.upsert({
           where: {
@@ -722,6 +803,27 @@ export class FarmsService {
       throw new ServiceUnavailableException(
         `Không gửi được email mời tới ${normalizedEmail}. Vui lòng kiểm tra cấu hình SMTP của máy chủ rồi thử lại.`,
       );
+    }
+
+    if (this.prisma.farmInvitation?.upsert) {
+      const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+      await this.prisma.farmInvitation.upsert({
+        where: {
+          farmId_email: { farmId: farm.id, email: normalizedEmail },
+        },
+        create: {
+          farmId: farm.id,
+          email: normalizedEmail,
+          role,
+          invitedById: requesterId,
+          expiresAt,
+        },
+        update: {
+          role,
+          invitedById: requesterId,
+          expiresAt,
+        },
+      });
     }
 
     return {

@@ -4,6 +4,22 @@ import { invalidatePondOverviewCache } from './pond.service';
 
 const apiUrl = import.meta.env.VITE_API_URL || 'http://localhost:3000';
 
+export interface WorkspaceStaffCandidate {
+  id: string;
+  fullName: string;
+  email: string;
+  role: 'FARMER' | 'TECHNICIAN';
+}
+
+export interface FarmInvitationItem {
+  id: string;
+  farmId: string;
+  email: string;
+  role: 'FARMER' | 'TECHNICIAN';
+  expiresAt: string;
+  createdAt: string;
+}
+
 export const farmService = {
   getAll: async (
     search?: string,
@@ -73,6 +89,21 @@ export const farmService = {
     return response.json();
   },
 
+  getInvitations: async (farmId: string): Promise<FarmInvitationItem[]> => {
+    const response = await apiFetch(`${apiUrl}/api/farms/${farmId}/invitations`);
+    if (!response.ok) return [];
+    return response.json();
+  },
+
+  cancelInvitation: async (farmId: string, invitationId: string) => {
+    const response = await apiFetch(`${apiUrl}/api/farms/${farmId}/invitations/${invitationId}`, {
+      method: 'DELETE',
+    });
+    const resData = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(resData.message || 'Không thể huỷ lời mời');
+    return resData;
+  },
+
   assignStaff: async (farmId: string, userId: string) => {
     const response = await apiFetch(`${apiUrl}/api/farms/${farmId}/staff`, {
       method: 'POST',
@@ -99,6 +130,37 @@ export const farmService = {
     return (data as Array<{ role: string; isActive: boolean; user: { id: string; fullName: string; email: string; role: string; isActive: boolean } }>)
       .filter((member) => member.isActive && member.user.isActive && member.user.role === 'FARM_MANAGER')
       .map((member) => member.user);
+  },
+
+  getWorkspaceStaffCandidates: async (workspaceId: string): Promise<WorkspaceStaffCandidate[]> => {
+    if (!workspaceId) return [];
+    const response = await apiFetch(`${apiUrl}/api/workspaces/${workspaceId}/members`);
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.message || 'Không thể tải nhân sự workspace');
+    return (
+      data as Array<{
+        isActive: boolean;
+        user: {
+          id: string;
+          fullName: string;
+          email: string;
+          role: string;
+          isActive: boolean;
+        };
+      }>
+    )
+      .filter(
+        (member) =>
+          member.isActive &&
+          member.user?.isActive &&
+          (member.user.role === 'FARMER' || member.user.role === 'TECHNICIAN'),
+      )
+      .map((member) => ({
+        id: member.user.id,
+        fullName: member.user.fullName,
+        email: member.user.email,
+        role: member.user.role as 'FARMER' | 'TECHNICIAN',
+      }));
   },
 
   transferOwnership: async (farmId: string, newOwnerId: string) => {

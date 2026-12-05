@@ -11,8 +11,9 @@ import {
   CheckCircle,
   Clock,
   Building2,
+  UserPlus,
 } from 'lucide-react';
-import { farmService } from '../../services/farm.service';
+import { farmService, type WorkspaceStaffCandidate } from '../../services/farm.service';
 import { apiFetch } from '../../utils/api';
 import { getErrorMessage } from '../../utils/errors';
 
@@ -22,11 +23,13 @@ const PROVINCES = [
 
 interface AssignedStaffMember {
   id?: string;
+  invitationId?: string;
   fullName?: string;
   email: string;
   role: 'FARMER' | 'TECHNICIAN';
   phone?: string;
   status: 'assigned' | 'invited';
+  expiresAt?: string;
 }
 
 interface FarmFormPageProps {
@@ -56,6 +59,8 @@ export default function FarmFormPage({ onBack, onSuccess, initialData }: FarmFor
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [workspaces, setWorkspaces] = useState<Array<{ id: string; name: string }>>([]);
+  const [workspaceCandidates, setWorkspaceCandidates] = useState<WorkspaceStaffCandidate[]>([]);
+  const [loadingCandidates, setLoadingCandidates] = useState(false);
 
   const [assignedStaff, setAssignedStaff] = useState<AssignedStaffMember[]>([]);
   const [pendingInvites, setPendingInvites] = useState<{ email: string; role: 'FARMER' | 'TECHNICIAN' }[]>([]);
@@ -92,17 +97,29 @@ export default function FarmFormPage({ onBack, onSuccess, initialData }: FarmFor
     if (id) {
       setLoadingStaff(true);
       try {
-        const staff = await farmService.getStaff(id);
-        setAssignedStaff(
-          staff.map((s: any) => ({
-            id: s.user?.id || s.userId,
-            fullName: s.user?.fullName || 'Thành viên',
-            email: s.user?.email || '',
-            role: resolveStaffRole(s),
-            phone: s.user?.phone,
-            status: 'assigned' as const,
-          }))
-        );
+        const [staff, invitations] = await Promise.all([
+          farmService.getStaff(id),
+          farmService.getInvitations(id).catch(() => []),
+        ]);
+        const assignedItems: AssignedStaffMember[] = staff.map((s: any) => ({
+          id: s.user?.id || s.userId,
+          fullName: s.user?.fullName || 'Thành viên',
+          email: s.user?.email || '',
+          role: resolveStaffRole(s),
+          phone: s.user?.phone,
+          status: 'assigned' as const,
+        }));
+        const assignedEmailSet = new Set(assignedItems.map((a) => a.email.toLowerCase()));
+        const invitedItems: AssignedStaffMember[] = invitations
+          .filter((inv) => !assignedEmailSet.has(inv.email.toLowerCase()))
+          .map((inv) => ({
+            invitationId: inv.id,
+            email: inv.email,
+            role: inv.role === 'TECHNICIAN' ? 'TECHNICIAN' : 'FARMER',
+            status: 'invited' as const,
+            expiresAt: inv.expiresAt,
+          }));
+        setAssignedStaff([...assignedItems, ...invitedItems]);
       } catch (e) {
         console.error('Failed to load farm staff', e);
       } finally {
@@ -166,6 +183,30 @@ export default function FarmFormPage({ onBack, onSuccess, initialData }: FarmFor
     return () => { cancelled = true; };
   }, []);
 
+  useEffect(() => {
+    const activeWsId = formData.workspaceId || initialData?.workspaceId || '';
+    if (!activeWsId) {
+      setWorkspaceCandidates([]);
+      return;
+    }
+    let cancelled = false;
+    setLoadingCandidates(true);
+    void farmService
+      .getWorkspaceStaffCandidates(activeWsId)
+      .then((items) => {
+        if (!cancelled) setWorkspaceCandidates(items);
+      })
+      .catch(() => {
+        if (!cancelled) setWorkspaceCandidates([]);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingCandidates(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [formData.workspaceId, initialData?.workspaceId]);
+
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => {
     const { name, value } = e.target;
     setFormData(prev => ({
@@ -174,17 +215,17 @@ export default function FarmFormPage({ onBack, onSuccess, initialData }: FarmFor
     }));
   };
 
-  const handleAddFarmer = async () => {
+  const handleAddFarmer = async (overrideCandidate?: WorkspaceStaffCandidate) => {
     setFarmerSearchError(null);
     setFarmerSearchSuccess(null);
-    const email = farmerEmailInput.trim();
+    const email = (overrideCandidate?.email ?? farmerEmailInput).trim();
     if (!email) {
-      setFarmerSearchError('Vui lòng nhập địa chỉ email của Nông dân.');
+      setFarmerSearchError('Vui lòng chọn hoặc nhập địa chỉ email của Nông dân.');
       return;
     }
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
     if (!emailRegex.test(email)) {
-      setFarmerSearchError('Email không đúng định dạng. Vui lòng nhập email hợp lệ (VD: user@example.com).');
+      setFarmerSearchError('Email không đúng định dạng. Hãy chọn thành viên gợi ý bên dưới hoặc nhập email hợp lệ (VD: user@example.com).');
       return;
     }
     if (user?.email && user.email.toLowerCase() === email.toLowerCase()) {
@@ -197,6 +238,11 @@ export default function FarmFormPage({ onBack, onSuccess, initialData }: FarmFor
       setFarmerSearchError('Email này đã có trong danh sách thành viên trang trại.');
       return;
     }
+    const matchedCandidate =
+      overrideCandidate ||
+      workspaceCandidates.find(
+        (c) => c.role === 'FARMER' && c.email.toLowerCase() === email.toLowerCase(),
+      );
     setIsSearchingFarmer(true);
     try {
       if (initialData?.id) {
@@ -209,9 +255,19 @@ export default function FarmFormPage({ onBack, onSuccess, initialData }: FarmFor
         setPendingInvites(prev => [...prev, { email, role: 'FARMER' }]);
         setAssignedStaff(prev => [
           ...prev,
-          { email, role: 'FARMER', status: 'invited' },
+          {
+            id: matchedCandidate?.id,
+            fullName: matchedCandidate?.fullName,
+            email,
+            role: 'FARMER',
+            status: matchedCandidate ? 'assigned' : 'invited',
+          },
         ]);
-        setFarmerSearchSuccess('Đã thêm vào danh sách — sẽ tự động thêm vào trang trại & nhóm chat ngay khi tạo trang trại.');
+        setFarmerSearchSuccess(
+          matchedCandidate
+            ? `Đã chọn ${matchedCandidate.fullName} — sẽ tự động gán vào trang trại & nhóm chat khi lưu.`
+            : 'Đã thêm vào danh sách — sẽ tự động gửi lời mời & thêm vào nhóm chat khi tạo trang trại.',
+        );
       }
       setFarmerEmailInput('');
     } catch (err) {
@@ -221,17 +277,17 @@ export default function FarmFormPage({ onBack, onSuccess, initialData }: FarmFor
     }
   };
 
-  const handleAddTech = async () => {
+  const handleAddTech = async (overrideCandidate?: WorkspaceStaffCandidate) => {
     setTechSearchError(null);
     setTechSearchSuccess(null);
-    const email = techEmailInput.trim();
+    const email = (overrideCandidate?.email ?? techEmailInput).trim();
     if (!email) {
-      setTechSearchError('Vui lòng nhập địa chỉ email của Kỹ thuật viên.');
+      setTechSearchError('Vui lòng chọn hoặc nhập địa chỉ email của Kỹ thuật viên.');
       return;
     }
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
     if (!emailRegex.test(email)) {
-      setTechSearchError('Email không đúng định dạng. Vui lòng nhập email hợp lệ (VD: user@example.com).');
+      setTechSearchError('Email không đúng định dạng. Hãy chọn thành viên gợi ý bên dưới hoặc nhập email hợp lệ (VD: user@example.com).');
       return;
     }
     if (user?.email && user.email.toLowerCase() === email.toLowerCase()) {
@@ -244,6 +300,11 @@ export default function FarmFormPage({ onBack, onSuccess, initialData }: FarmFor
       setTechSearchError('Email này đã có trong danh sách thành viên trang trại.');
       return;
     }
+    const matchedCandidate =
+      overrideCandidate ||
+      workspaceCandidates.find(
+        (c) => c.role === 'TECHNICIAN' && c.email.toLowerCase() === email.toLowerCase(),
+      );
     setIsSearchingTech(true);
     try {
       if (initialData?.id) {
@@ -256,9 +317,19 @@ export default function FarmFormPage({ onBack, onSuccess, initialData }: FarmFor
         setPendingInvites(prev => [...prev, { email, role: 'TECHNICIAN' }]);
         setAssignedStaff(prev => [
           ...prev,
-          { email, role: 'TECHNICIAN', status: 'invited' },
+          {
+            id: matchedCandidate?.id,
+            fullName: matchedCandidate?.fullName,
+            email,
+            role: 'TECHNICIAN',
+            status: matchedCandidate ? 'assigned' : 'invited',
+          },
         ]);
-        setTechSearchSuccess('Đã thêm vào danh sách — sẽ tự động thêm vào trang trại & nhóm chat ngay khi tạo trang trại.');
+        setTechSearchSuccess(
+          matchedCandidate
+            ? `Đã chọn ${matchedCandidate.fullName} — sẽ tự động gán vào trang trại & nhóm chat khi lưu.`
+            : 'Đã thêm vào danh sách — sẽ tự động gửi lời mời & thêm vào nhóm chat khi tạo trang trại.',
+        );
       }
       setTechEmailInput('');
     } catch (err) {
@@ -268,12 +339,23 @@ export default function FarmFormPage({ onBack, onSuccess, initialData }: FarmFor
     }
   };
 
-  const handleRemoveStaff = (staffMember: AssignedStaffMember) => {
+  const handleRemoveStaff = async (staffMember: AssignedStaffMember) => {
     const isEditing = !!initialData?.id;
     const isJoined = staffMember.status === 'assigned' && !!staffMember.id;
 
     if (isEditing && isJoined) {
       setStaffToUnassign(staffMember);
+    } else if (isEditing && staffMember.status === 'invited' && staffMember.invitationId) {
+      setRemovingStaffEmail(staffMember.email);
+      setError(null);
+      try {
+        await farmService.cancelInvitation(initialData.id, staffMember.invitationId);
+        await loadCurrentStaff();
+      } catch (err) {
+        setError(getErrorMessage(err) || 'Không thể huỷ lời mời đang chờ.');
+      } finally {
+        setRemovingStaffEmail(null);
+      }
     } else {
       setAssignedStaff(prev => prev.filter(s => s.email !== staffMember.email));
       setPendingInvites(prev => prev.filter(p => p.email !== staffMember.email));
@@ -378,6 +460,32 @@ export default function FarmFormPage({ onBack, onSuccess, initialData }: FarmFor
 
   const farmers = assignedStaff.filter(s => s.role === 'FARMER');
   const technicians = assignedStaff.filter(s => s.role === 'TECHNICIAN');
+
+  const assignedEmailsLower = new Set([
+    ...assignedStaff.map((s) => s.email.toLowerCase()),
+    ...pendingInvites.map((p) => p.email.toLowerCase()),
+    ...(user?.email ? [String(user.email).toLowerCase()] : []),
+  ]);
+
+  const farmerQuery = farmerEmailInput.trim().toLowerCase();
+  const availableWorkspaceFarmers = workspaceCandidates.filter(
+    (c) =>
+      c.role === 'FARMER' &&
+      !assignedEmailsLower.has(c.email.toLowerCase()) &&
+      (!farmerQuery ||
+        c.fullName.toLowerCase().includes(farmerQuery) ||
+        c.email.toLowerCase().includes(farmerQuery)),
+  );
+
+  const techQuery = techEmailInput.trim().toLowerCase();
+  const availableWorkspaceTechs = workspaceCandidates.filter(
+    (c) =>
+      c.role === 'TECHNICIAN' &&
+      !assignedEmailsLower.has(c.email.toLowerCase()) &&
+      (!techQuery ||
+        c.fullName.toLowerCase().includes(techQuery) ||
+        c.email.toLowerCase().includes(techQuery)),
+  );
 
   return (
     <div className="max-w-5xl mx-auto space-y-6 pb-12 animate-in fade-in duration-300">
@@ -602,9 +710,9 @@ export default function FarmFormPage({ onBack, onSuccess, initialData }: FarmFor
               </div>
               <div>
                 <h3 className="text-base font-bold text-slate-800">
-                  {initialData ? 'Quản lý nhân sự theo Gmail đã đăng ký' : 'Phân công nhân sự theo Gmail đã đăng ký'}
+                  {initialData ? 'Quản lý nhân sự trang trại' : 'Phân công nhân sự trang trại'}
                 </h3>
-                <p className="text-xs text-slate-500">Mời Nông dân và Kỹ thuật viên tham gia trang trại & nhóm chat</p>
+                <p className="text-xs text-slate-500">Chọn nhanh thành viên có sẵn trong tổ chức hoặc nhập Gmail để mời mới</p>
               </div>
             </div>
             <span className="text-xs font-semibold text-slate-500">
@@ -631,7 +739,7 @@ export default function FarmFormPage({ onBack, onSuccess, initialData }: FarmFor
 
               <div className="flex gap-2">
                 <input
-                  type="email"
+                  type="text"
                   value={farmerEmailInput}
                   onChange={(e) => {
                     setFarmerEmailInput(e.target.value);
@@ -641,15 +749,15 @@ export default function FarmFormPage({ onBack, onSuccess, initialData }: FarmFor
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') {
                       e.preventDefault();
-                      handleAddFarmer();
+                      void handleAddFarmer();
                     }
                   }}
-                  placeholder="Nhập email Nông dân..."
+                  placeholder="Tìm tên trong tổ chức hoặc nhập Gmail mới..."
                   className="flex-1 px-3 py-2 text-xs rounded-xl border border-slate-200 bg-white text-slate-800 outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100 transition-all"
                 />
                 <button
                   type="button"
-                  onClick={handleAddFarmer}
+                  onClick={() => void handleAddFarmer()}
                   disabled={isSearchingFarmer || !farmerEmailInput.trim()}
                   className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all disabled:opacity-50 disabled:cursor-not-allowed shadow-sm flex-shrink-0 cursor-pointer"
                 >
@@ -661,6 +769,42 @@ export default function FarmFormPage({ onBack, onSuccess, initialData }: FarmFor
                   Mời Nông Dân
                 </button>
               </div>
+
+              {(loadingCandidates || availableWorkspaceFarmers.length > 0) && (
+                <div className="rounded-xl border border-emerald-200/70 bg-white/90 p-2.5 space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-bold text-emerald-800">
+                      Có sẵn trong tổ chức ({availableWorkspaceFarmers.length})
+                    </span>
+                    <span className="text-[10px] text-slate-400">Bấm để thêm ngay</span>
+                  </div>
+                  {loadingCandidates ? (
+                    <p className="text-[11px] text-slate-400 py-1">Đang tải thành viên tổ chức...</p>
+                  ) : (
+                    <div className="max-h-36 overflow-y-auto space-y-1 pr-0.5">
+                      {availableWorkspaceFarmers.map((candidate) => (
+                        <button
+                          key={candidate.id}
+                          type="button"
+                          disabled={isSearchingFarmer}
+                          onClick={() => void handleAddFarmer(candidate)}
+                          className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg hover:bg-emerald-50 border border-transparent hover:border-emerald-200 text-left transition-all cursor-pointer disabled:opacity-50 group"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <p className="text-xs font-bold text-slate-800 truncate group-hover:text-emerald-800">
+                              {candidate.fullName}
+                            </p>
+                            <p className="text-[10px] text-slate-500 truncate">{candidate.email}</p>
+                          </div>
+                          <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700 bg-emerald-100 group-hover:bg-emerald-600 group-hover:text-white px-2 py-0.5 rounded-md transition-colors flex-shrink-0">
+                            <UserPlus className="w-3 h-3" /> Chọn
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
 
               {farmerSearchError && (
                 <div className="p-2.5 bg-red-50 border border-red-200 text-red-600 text-xs font-semibold rounded-xl flex items-center gap-1.5">
@@ -743,7 +887,7 @@ export default function FarmFormPage({ onBack, onSuccess, initialData }: FarmFor
 
               <div className="flex gap-2">
                 <input
-                  type="email"
+                  type="text"
                   value={techEmailInput}
                   onChange={(e) => {
                     setTechEmailInput(e.target.value);
@@ -753,15 +897,15 @@ export default function FarmFormPage({ onBack, onSuccess, initialData }: FarmFor
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') {
                       e.preventDefault();
-                      handleAddTech();
+                      void handleAddTech();
                     }
                   }}
-                  placeholder="Nhập email Kỹ thuật viên..."
+                  placeholder="Tìm tên trong tổ chức hoặc nhập Gmail mới..."
                   className="flex-1 px-3 py-2 text-xs rounded-xl border border-slate-200 bg-white text-slate-800 outline-none focus:border-cyan-500 focus:ring-2 focus:ring-cyan-100 transition-all"
                 />
                 <button
                   type="button"
-                  onClick={handleAddTech}
+                  onClick={() => void handleAddTech()}
                   disabled={isSearchingTech || !techEmailInput.trim()}
                   className="px-3.5 py-2 bg-cyan-600 hover:bg-cyan-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all disabled:opacity-50 disabled:cursor-not-allowed shadow-sm flex-shrink-0 cursor-pointer"
                 >
@@ -773,6 +917,42 @@ export default function FarmFormPage({ onBack, onSuccess, initialData }: FarmFor
                   Mời KTV
                 </button>
               </div>
+
+              {(loadingCandidates || availableWorkspaceTechs.length > 0) && (
+                <div className="rounded-xl border border-cyan-200/70 bg-white/90 p-2.5 space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-bold text-cyan-800">
+                      Có sẵn trong tổ chức ({availableWorkspaceTechs.length})
+                    </span>
+                    <span className="text-[10px] text-slate-400">Bấm để thêm ngay</span>
+                  </div>
+                  {loadingCandidates ? (
+                    <p className="text-[11px] text-slate-400 py-1">Đang tải thành viên tổ chức...</p>
+                  ) : (
+                    <div className="max-h-36 overflow-y-auto space-y-1 pr-0.5">
+                      {availableWorkspaceTechs.map((candidate) => (
+                        <button
+                          key={candidate.id}
+                          type="button"
+                          disabled={isSearchingTech}
+                          onClick={() => void handleAddTech(candidate)}
+                          className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg hover:bg-cyan-50 border border-transparent hover:border-cyan-200 text-left transition-all cursor-pointer disabled:opacity-50 group"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <p className="text-xs font-bold text-slate-800 truncate group-hover:text-cyan-800">
+                              {candidate.fullName}
+                            </p>
+                            <p className="text-[10px] text-slate-500 truncate">{candidate.email}</p>
+                          </div>
+                          <span className="inline-flex items-center gap-1 text-[10px] font-bold text-cyan-700 bg-cyan-100 group-hover:bg-cyan-600 group-hover:text-white px-2 py-0.5 rounded-md transition-colors flex-shrink-0">
+                            <UserPlus className="w-3 h-3" /> Chọn
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
 
               {techSearchError && (
                 <div className="p-2.5 bg-red-50 border border-red-200 text-red-600 text-xs font-semibold rounded-xl flex items-center gap-1.5">

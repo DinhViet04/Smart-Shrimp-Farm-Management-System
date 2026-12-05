@@ -1,4 +1,4 @@
-﻿import { BadRequestException, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, UnauthorizedException } from '@nestjs/common';
 import { Role } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
 import { OAuth2Client } from 'google-auth-library';
@@ -198,28 +198,38 @@ describe('AuthService password reset', () => {
       }),
     } as never);
 
-  it('Google: email mới → yêu cầu chọn vai trò, chưa tạo tài khoản', async () => {
+  it('Google: email mới không có lời mời → tự tạo tài khoản Quản lý trang trại ngay', async () => {
     mockGoogleProfile();
     usersService.findByEmail.mockResolvedValue(null);
-    jwtService.signAsync.mockResolvedValueOnce('signup-token');
+    usersService.create.mockResolvedValue({
+      id: 'new-manager',
+      email: 'google@example.com',
+      fullName: 'Google User',
+      role: Role.FARM_MANAGER,
+      isActive: true,
+      password: '',
+    });
+    jwtService.signAsync
+      .mockResolvedValueOnce('access-token')
+      .mockResolvedValueOnce('refresh-token');
+    prisma.refreshSession.create.mockResolvedValue({ id: 'refresh-session' });
 
     const result = await service.loginWithGoogle('valid-token');
 
     expect(result).toMatchObject({
-      requiresRoleSelection: true,
-      signupToken: 'signup-token',
-      profile: { email: 'google@example.com', fullName: 'Google User' },
-      allowedRoles: [Role.FARM_MANAGER, Role.TECHNICIAN, Role.FARMER],
-      invite: null,
+      accessToken: 'access-token',
+      refreshToken: 'refresh-token',
+      joinedFarm: null,
+      user: { email: 'google@example.com', role: Role.FARM_MANAGER },
     });
-    expect(jwtService.signAsync).toHaveBeenCalledWith(
+    expect(result).not.toHaveProperty('requiresRoleSelection');
+    expect(usersService.create).toHaveBeenCalledWith(
       expect.objectContaining({
-        type: 'google_signup',
+        email: 'google@example.com',
         googleId: 'google-user-id',
+        role: Role.FARM_MANAGER,
       }),
-      expect.objectContaining({ expiresIn: '15m' }),
     );
-    expect(usersService.create).not.toHaveBeenCalled();
   });
 
   it('Google: email đã có tài khoản → đăng nhập luôn', async () => {
@@ -281,32 +291,18 @@ describe('AuthService password reset', () => {
     );
   });
 
-  it('Google: tự chọn vai trò Nông dân khi không có lời mời', async () => {
+  it('Google: từ chối tự chọn vai trò nhân viên khi không có lời mời', async () => {
     jwtService.verifyAsync.mockResolvedValue({
       type: 'google_signup',
       googleId: 'google-user-id',
       email: 'google@example.com',
     });
     usersService.findByEmail.mockResolvedValue(null);
-    usersService.create.mockResolvedValue({
-      id: 'user-google',
-      email: 'google@example.com',
-      fullName: 'google',
-      role: Role.FARMER,
-      isActive: true,
-      password: null,
-    });
-    jwtService.signAsync
-      .mockResolvedValueOnce('access-token')
-      .mockResolvedValueOnce('refresh-token');
-    prisma.refreshSession.create.mockResolvedValue({ id: 'refresh-session' });
 
     await expect(
       service.completeGoogleSignup('signup-token', Role.FARMER),
-    ).resolves.toMatchObject({ user: { role: Role.FARMER } });
-    expect(usersService.create).toHaveBeenCalledWith(
-      expect.objectContaining({ role: Role.FARMER }),
-    );
+    ).rejects.toThrow(BadRequestException);
+    expect(usersService.create).not.toHaveBeenCalled();
   });
 
   it('Google: có lời mời thì phải đúng vai trò được mời', async () => {

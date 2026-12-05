@@ -157,6 +157,7 @@ model Farm {
   inventories         Inventory[]
   suppliers           Supplier[]
   staff               FarmStaff[]
+  invitations         FarmInvitation[]
   shrimpHealthRecords ShrimpHealthRecord[]
   notifications       Notification[]
   feedingLogs         FeedingLog[]
@@ -243,6 +244,22 @@ model FarmStaff {
   @@unique([farmId, userId])
   @@index([userId, isActive])
   @@map("farm_staffs")
+}
+
+model FarmInvitation {
+  id          String   @id @default(uuid())
+  farmId      String   @map("farm_id")
+  farm        Farm     @relation(fields: [farmId], references: [id], onDelete: Cascade)
+  email       String
+  role        Role
+  invitedById String?  @map("invited_by_id")
+  expiresAt   DateTime @map("expires_at")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@unique([farmId, email])
+  @@index([farmId, expiresAt])
+  @@map("farm_invitations")
 }
 
 model Pond {

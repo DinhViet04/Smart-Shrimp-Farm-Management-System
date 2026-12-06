@@ -3,7 +3,8 @@
  *
  * Kiểm tra & Ghi nhận sức khỏe tôm theo luồng tối ưu:
  * 1. Tôm khỏe mạnh / Bình thường: Lưu nhật ký kiểm tra định kỳ.
- * 2. Bất thường / Có dấu hiệu bệnh: Tự động tạo sự cố và chuyển sang Sự cố & Điều trị.
+ * 2. Bất thường / Có dấu hiệu bệnh: Lưu bản ghi -> backend tự mở Ca điều trị (nhiều đợt) & cảnh báo Quản lý,
+ *    rồi chuyển sang màn hình Quá trình điều trị. Hoàn toàn tách biệt với Báo cáo sự cố trang trại.
  */
 
 import { useState, useEffect, useCallback } from 'react';
@@ -22,13 +23,11 @@ import {
   Calendar,
   FileText,
   Stethoscope,
-  ArrowRight,
   ShieldCheck,
 } from 'lucide-react';
 import { pondService } from '../../services/pond.service';
 import { cropService, type Crop } from '../../services/crop.service';
 import { shrimpHealthService } from '../../services/shrimp-health.service';
-import { incidentService } from '../../services/incident.service';
 import LoadingMotion from '../../components/LoadingMotion';
 import type {
   ShrimpHealthStatusType,
@@ -50,8 +49,9 @@ interface Pond {
 }
 
 interface CreateShrimpHealthProps {
-  onNavigateToIncident?: (incidentId?: string, targetTab?: 'incident' | 'treatment') => void;
   onNavigateToHistory?: () => void;
+  /** Mở ca điều trị vừa được tạo / cập nhật từ lần kiểm tra bất thường */
+  onNavigateToTreatment?: (caseId?: string | null) => void;
   isFarmer?: boolean;
 }
 
@@ -115,8 +115,8 @@ function Toast({ message, type, actionLabel, onAction }: ToastProps) {
 // ─── Main Component ───────────────────────────────────────────────────────────
 
 export default function CreateShrimpHealth({
-  onNavigateToIncident,
   onNavigateToHistory,
+  onNavigateToTreatment,
   isFarmer = false,
 }: CreateShrimpHealthProps) {
   // ── Master data state ───────────────────────────────────────────────────────
@@ -140,11 +140,10 @@ export default function CreateShrimpHealth({
   // ── Case 1: Tôm bình thường ─────────────────────────────────────────────────
   const [normalNote, setNormalNote] = useState('');
 
-  // ── Case 2: Tôm bất thường -> chuyển sang sự cố điều trị ───────────────────
+  // ── Case 2: Tôm bất thường -> ghi nhận bản ghi sức khỏe bất thường ─────────
   const [selectedSymptoms, setSelectedSymptoms] = useState<string[]>([]);
   const [customSymptom, setCustomSymptom] = useState('');
-  const [incidentTitle, setIncidentTitle] = useState('');
-  const [incidentDescription, setIncidentDescription] = useState('');
+  const [abnormalNote, setAbnormalNote] = useState('');
   const [severity, setSeverity] = useState<ShrimpSeverityType>('MODERATE');
   const [affectedPercentage, setAffectedPercentage] = useState('15');
 
@@ -213,20 +212,16 @@ export default function CreateShrimpHealth({
     })();
   }, [selectedPondId]);
 
-  // ── Auto update incident title when symptoms change (if user hasn't edited) ─
-  const updateIncidentTitleAndDesc = (symptoms: string[], custom: string) => {
+  // ── Auto update abnormal note when symptoms change ─────────────────────────
+  const updateAbnormalNote = (symptoms: string[], custom: string) => {
     const pondName = ponds.find((p) => p.id === selectedPondId)?.name || 'ao nuôi';
     const allLabels = [...symptoms];
     if (custom.trim()) allLabels.push(custom.trim());
 
     if (allLabels.length > 0) {
-      const generatedTitle = `Sự cố sức khỏe tôm ${pondName}: ${allLabels.join(', ')}`;
-      setIncidentTitle(generatedTitle);
-
-      const generatedDesc = `Kiểm tra định kỳ phát hiện tôm tại ${pondName} có dấu hiệu: ${allLabels.join(
-        ', '
-      )}. Tỷ lệ ảnh hưởng ước tính ${affectedPercentage}%. Cần kiểm tra phác đồ điều trị và xuất vật tư phù hợp.`;
-      setIncidentDescription(generatedDesc);
+      setAbnormalNote(
+        `Kiểm tra định kỳ phát hiện tôm tại ${pondName} có dấu hiệu: ${allLabels.join(', ')}.`.slice(0, 500)
+      );
     }
   };
 
@@ -236,8 +231,8 @@ export default function CreateShrimpHealth({
       ? selectedSymptoms.filter((s) => s !== label)
       : [...selectedSymptoms, label];
     setSelectedSymptoms(updated);
-    updateIncidentTitleAndDesc(updated, customSymptom);
-    setErrors((prev) => ({ ...prev, symptoms: '', incidentTitle: '' }));
+    updateAbnormalNote(updated, customSymptom);
+    setErrors((prev) => ({ ...prev, symptoms: '' }));
   };
 
   // ── Validation ───────────────────────────────────────────────────────────────
@@ -257,9 +252,6 @@ export default function CreateShrimpHealth({
       if (selectedSymptoms.length === 0 && !customSymptom.trim()) {
         newErrors.symptoms = 'Vui lòng chọn ít nhất 1 triệu chứng hoặc nhập biểu hiện cụ thể';
       }
-      if (!incidentTitle.trim()) {
-        newErrors.incidentTitle = 'Vui lòng nhập tiêu đề sự cố cần điều trị';
-      }
       const pct = parseFloat(affectedPercentage);
       if (isNaN(pct) || pct < 0 || pct > 100) {
         newErrors.affectedPercentage = 'Tỷ lệ ảnh hưởng phải từ 0% đến 100%';
@@ -276,7 +268,6 @@ export default function CreateShrimpHealth({
     healthCondition,
     selectedSymptoms,
     customSymptom,
-    incidentTitle,
     affectedPercentage,
   ]);
 
@@ -291,6 +282,7 @@ export default function CreateShrimpHealth({
     try {
       if (healthCondition === 'NORMAL') {
         // ── NHÁNH 1: TÔM KHỎE MẠNH / BÌNH THƯỜNG ──────────────────────────────
+        // (Nếu ao đang có ca điều trị mở, backend ghi lần kiểm tra này vào ca như "Kiểm tra lại")
         await shrimpHealthService.create({
           farmId: selectedFarmId,
           pondId: selectedPondId,
@@ -312,8 +304,8 @@ export default function CreateShrimpHealth({
         // Reset form ghi chú
         setNormalNote('');
       } else {
-        // ── NHÁNH 2: TÔM BẤT THƯỜNG -> TẠO SỰ CỐ ĐIỀU TRỊ ────────────────────
-        // 1. Xác định health status chính dựa vào triệu chứng
+        // ── NHÁNH 2: TÔM BẤT THƯỜNG -> LƯU BẢN GHI SỨC KHỎE BẤT THƯỜNG ─────────
+        // Chỉ ghi vào sức khỏe tôm, KHÔNG tạo sự cố trang trại (incidents).
         let healthStatus: ShrimpHealthStatusType = 'LETHARGIC';
         if (selectedSymptoms.some((s) => s.includes('Tấp mé'))) {
           healthStatus = 'EDGE_GATHERING';
@@ -321,50 +313,32 @@ export default function CreateShrimpHealth({
           healthStatus = 'LOSS_OF_APPETITE';
         }
 
-        // 2. Tạo bản ghi Incident (Sự cố cần điều trị)
-        const finalTitle = incidentTitle.trim() || `Sự cố sức khỏe tôm ${pondName}`;
-        const finalDescription =
-          incidentDescription.trim() ||
-          `Phát hiện tôm có triệu chứng: ${selectedSymptoms.join(', ')}. Tỷ lệ ảnh hưởng: ${affectedPercentage}%. Mức độ: ${severity}.`;
+        const symptomLabels = [...selectedSymptoms];
+        if (customSymptom.trim()) symptomLabels.push(customSymptom.trim());
+        const note = (abnormalNote.trim() || `Phát hiện tôm có dấu hiệu: ${symptomLabels.join(', ')}.`).slice(0, 500);
 
-        const newIncident = await incidentService.create({
+        const saved = await shrimpHealthService.create({
+          farmId: selectedFarmId,
+          pondId: selectedPondId,
           cropId: selectedCropId,
-          title: finalTitle,
-          description: finalDescription,
+          recordTime: new Date(recordTime).toISOString(),
+          healthStatus,
+          severity,
+          affectedPercentage: parseFloat(affectedPercentage),
+          note,
         });
 
-        // Tự động kích hoạt bắt đầu điều trị để chuyển sự cố sang TREATING (Quá trình điều trị)
-        try {
-          await incidentService.startTreatment(newIncident.id);
-        } catch (startErr) {
-          console.warn('Tự động bắt đầu điều trị:', startErr);
-        }
-
-        // 3. Đồng thời lưu bản ghi ShrimpHealthRecord để giữ telemetry đồng bộ
-        try {
-          await shrimpHealthService.create({
-            farmId: selectedFarmId,
-            pondId: selectedPondId,
-            cropId: selectedCropId,
-            recordTime: new Date(recordTime).toISOString(),
-            healthStatus,
-            severity,
-            affectedPercentage: parseFloat(affectedPercentage) || 15,
-            note: `[SỰ CỐ ĐIỀU TRỊ] ${finalTitle}: ${finalDescription}`,
-          });
-        } catch (subErr) {
-          console.warn('Ghi log sức khỏe phụ thất bại (sự cố đã tạo thành công):', subErr);
-        }
-
         showToast(
-          `Đã phát hiện bệnh tại ${pondName}! Đang chuyển thẳng sang Quá trình điều trị & Kê đơn thuốc...`,
+          `Đã ghi nhận tôm ao ${pondName} có dấu hiệu bất thường. Đang chuyển sang Quá trình điều trị...`,
           'success'
         );
 
-        // Tự động chuyển người dùng sang đúng không gian "Quá trình điều trị" của sự cố vừa tạo
-        setTimeout(() => {
-          onNavigateToIncident?.(newIncident?.id, 'treatment');
-        }, 500);
+        setSelectedSymptoms([]);
+        setCustomSymptom('');
+        setAbnormalNote('');
+
+        // Backend đã mở (hoặc cập nhật) ca điều trị -> chuyển thẳng vào màn hình xử lý của ca đó
+        setTimeout(() => onNavigateToTreatment?.(saved.treatmentCaseId), 500);
       }
     } catch (err) {
       showToast(getErrorMessage(err) || 'Không thể lưu bản ghi. Vui lòng kiểm tra lại.', 'error');
@@ -380,8 +354,7 @@ export default function CreateShrimpHealth({
     setNormalNote('');
     setSelectedSymptoms([]);
     setCustomSymptom('');
-    setIncidentTitle('');
-    setIncidentDescription('');
+    setAbnormalNote('');
     setErrors({});
   };
 
@@ -442,7 +415,7 @@ export default function CreateShrimpHealth({
               Kiểm Tra & Ghi Nhận Sức Khỏe Tôm
             </h2>
             <p className="text-xs sm:text-sm text-slate-500 font-medium mt-0.5">
-              Kiểm tra định kỳ đàn tôm. Ghi nhận tôm khỏe mạnh hoặc phát hiện bất thường để chuyển ngay sang phác đồ điều trị.
+              Kiểm tra định kỳ đàn tôm. Ghi nhận tôm khỏe mạnh hoặc phát hiện bất thường để mở quá trình điều trị.
             </p>
           </div>
         </div>
@@ -705,7 +678,7 @@ export default function CreateShrimpHealth({
 
               <div className="mt-4 pt-3 border-t border-rose-100/80 flex items-center gap-1.5 text-xs font-bold text-rose-700">
                 <Stethoscope className="w-4 h-4" />
-                <span>Tự động tạo sự cố & chuyển sang phác đồ điều trị</span>
+                <span>Tự động mở ca điều trị & chuyển sang quá trình điều trị</span>
               </div>
             </div>
           </div>
@@ -733,7 +706,7 @@ export default function CreateShrimpHealth({
               </div>
             </div>
           ) : (
-            /* Nhánh 2: Form chi tiết chuyển sang sự cố điều trị */
+            /* Nhánh 2: Form chi tiết ghi nhận bất thường */
             <div className="pt-3 border-t border-slate-100 animate-in fade-in duration-300 space-y-5">
               {/* Chọn nhanh triệu chứng phổ biến */}
               <div>
@@ -782,7 +755,7 @@ export default function CreateShrimpHealth({
                     value={customSymptom}
                     onChange={(e) => {
                       setCustomSymptom(e.target.value);
-                      updateIncidentTitleAndDesc(selectedSymptoms, e.target.value);
+                      updateAbnormalNote(selectedSymptoms, e.target.value);
                     }}
                     placeholder="Nhập dấu hiệu khác quan sát được..."
                     className={`w-full px-3.5 py-2.5 rounded-xl border text-xs font-medium outline-none transition-all bg-slate-50/60 text-slate-800 ${themeFocusRing}`}
@@ -808,7 +781,7 @@ export default function CreateShrimpHealth({
                       value={affectedPercentage}
                       onChange={(e) => {
                         setAffectedPercentage(e.target.value);
-                        updateIncidentTitleAndDesc(selectedSymptoms, customSymptom);
+                        updateAbnormalNote(selectedSymptoms, customSymptom);
                       }}
                       className="flex-1 accent-rose-600 cursor-pointer"
                     />
@@ -819,7 +792,7 @@ export default function CreateShrimpHealth({
                       value={affectedPercentage}
                       onChange={(e) => {
                         setAffectedPercentage(e.target.value);
-                        updateIncidentTitleAndDesc(selectedSymptoms, customSymptom);
+                        updateAbnormalNote(selectedSymptoms, customSymptom);
                       }}
                       className="w-16 px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs font-bold text-center outline-none"
                     />
@@ -866,40 +839,22 @@ export default function CreateShrimpHealth({
                 </div>
               </div>
 
-              {/* Tiêu đề sự cố sẽ tạo */}
+              {/* Mô tả chi tiết tình trạng */}
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                  Tiêu đề sự cố điều trị <span className="text-rose-500">*</span>
-                </label>
-                <input
-                  type="text"
-                  value={incidentTitle}
-                  onChange={(e) => {
-                    setIncidentTitle(e.target.value);
-                    setErrors((prev) => ({ ...prev, incidentTitle: '' }));
-                  }}
-                  placeholder="Ví dụ: Sự cố sức khỏe ao 1: Tôm tấp mé bờ, bỏ ăn..."
-                  className={`w-full px-4 py-2.5 rounded-xl border text-xs font-bold outline-none transition-all bg-slate-50/70 text-slate-800 ${
-                    errors.incidentTitle ? 'border-rose-300 ring-2 ring-rose-500/10' : themeFocusRing
-                  }`}
-                />
-                {errors.incidentTitle && (
-                  <p className="mt-1 text-[11px] text-rose-600 font-bold">{errors.incidentTitle}</p>
-                )}
-              </div>
-
-              {/* Mô tả chi tiết sự cố */}
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                  Mô tả tình trạng chi tiết phục vụ điều trị & cấp thuốc
+                  Mô tả tình trạng chi tiết
                 </label>
                 <textarea
-                  value={incidentDescription}
-                  onChange={(e) => setIncidentDescription(e.target.value)}
+                  value={abnormalNote}
+                  onChange={(e) => setAbnormalNote(e.target.value)}
                   rows={3}
+                  maxLength={500}
                   placeholder="Ghi rõ màu sắc gan tụy, vỏ tôm, đường ruột hoặc các bất thường môi trường nước đi kèm..."
                   className={`w-full px-4 py-3 rounded-2xl border text-xs font-medium outline-none transition-all resize-none bg-slate-50/60 text-slate-800 placeholder:text-slate-400 ${themeFocusRing}`}
                 />
+                <div className="flex justify-end mt-1 text-[11px] text-slate-400">
+                  <span>{abnormalNote.length}/500</span>
+                </div>
               </div>
             </div>
           )}
@@ -916,7 +871,7 @@ export default function CreateShrimpHealth({
             <span>
               {healthCondition === 'NORMAL'
                 ? 'Đang ở chế độ: Ghi nhận tôm phát triển bình thường định kỳ'
-                : 'Đang ở chế độ: Phát hiện bất thường -> Kích hoạt điều trị sự cố'}
+                : 'Đang ở chế độ: Phát hiện bất thường -> Mở ca điều trị'}
             </span>
           </div>
 
@@ -954,12 +909,11 @@ export default function CreateShrimpHealth({
               >
                 {saving ? (
                   <>
-                    <Loader2 className="w-4 h-4 animate-spin" /> Đang tạo sự cố...
+                    <Loader2 className="w-4 h-4 animate-spin" /> Đang lưu...
                   </>
                 ) : (
                   <>
-                    <Stethoscope className="w-4 h-4 text-rose-100" /> Tạo sự cố & Bắt đầu điều trị
-                    <ArrowRight className="w-4 h-4 text-rose-200" />
+                    <Stethoscope className="w-4 h-4 text-rose-100" /> Lưu & Bắt đầu điều trị
                   </>
                 )}
               </button>

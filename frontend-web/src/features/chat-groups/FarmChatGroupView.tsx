@@ -182,6 +182,17 @@ export default function FarmChatGroupView() {
     }
   }, [selectedGroupId, fetchMessages]);
 
+  useEffect(() => {
+    if (!selectedGroupId) return;
+    const refresh = () => { void fetchMessages(selectedGroupId); };
+    const timer = setInterval(refresh, 10 * 60_000);
+    window.addEventListener('focus', refresh);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('focus', refresh);
+    };
+  }, [selectedGroupId, fetchMessages]);
+
   // Socket.IO connection
   const socketRef = useRef<Socket | null>(null);
 
@@ -458,11 +469,12 @@ export default function FarmChatGroupView() {
       if (socket?.connected) {
         const created = await new Promise<ChatMessageItem>((resolve, reject) => {
           socket
-            .timeout(4000)
+            .timeout(15000)
             .emit(
               'sendChatMessage',
               {
                 groupId: activeGroup.id,
+                clientMessageId: tempId,
                 content: trimmed,
                 ...(uploadedAttachment || {}),
                 ...(replyTarget ? { replyToId: replyTarget.id } : {}),
@@ -484,6 +496,7 @@ export default function FarmChatGroupView() {
             trimmed,
             uploadedAttachment,
             replyTarget?.id,
+            tempId,
           ),
         );
         applyCreatedMessage(created);
@@ -493,6 +506,7 @@ export default function FarmChatGroupView() {
           trimmed,
           uploadedAttachment,
           replyTarget?.id,
+          tempId,
         );
         applyCreatedMessage(created);
       }

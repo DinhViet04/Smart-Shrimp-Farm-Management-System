@@ -98,11 +98,13 @@ export const chatGroupService = {
     content: string,
     attachment?: MobileChatAttachment,
     replyToId?: string,
+    clientMessageId?: string,
   ): Promise<MobileChatMessage> {
     return apiClient.post<MobileChatMessage>(
       `/chat-groups/${groupId}/messages`,
       {
         content,
+        clientMessageId,
         ...(attachment || {}),
         ...(replyToId ? { replyToId } : {}),
       },

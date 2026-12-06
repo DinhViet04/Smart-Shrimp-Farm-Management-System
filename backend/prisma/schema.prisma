@@ -75,6 +75,21 @@ enum ShrimpHealthSeverity {
   SEVERE
 }
 
+/// Trạng thái ca điều trị sức khỏe tôm (tách biệt với IncidentStatus của sự cố trang trại)
+enum ShrimpTreatmentStatus {
+  OPEN // Phát hiện bất thường, chưa bắt đầu điều trị
+  TREATING // Đang điều trị (đã có ít nhất 1 đợt)
+  RECOVERED // Tôm đã hết bệnh — hoàn tất ca
+}
+
+enum ShrimpTreatmentEventType {
+  OPENED // Ca được mở từ lần kiểm tra sức khỏe bất thường
+  RECHECK // Lần kiểm tra sức khỏe tiếp theo trong lúc ca đang mở
+  TREATMENT // 1 đợt điều trị (Đợt 1, 2, 3...)
+  RECOVERED // Xác nhận hết bệnh, đóng ca
+  REOPENED // Mở lại ca đã hoàn tất
+}
+
 enum NotificationLevel {
   INFO
   WARNING
@@ -114,6 +129,8 @@ model User {
   waterQualityRecords  WaterQualityRecord[]
   inventoryUsageLogs   InventoryUsageLog[]
   shrimpHealthRecords  ShrimpHealthRecord[]
+  treatmentCasesOpened ShrimpTreatmentCase[]     @relation("ShrimpTreatmentCaseOpenedBy")
+  treatmentSteps       ShrimpTreatmentStep[]     @relation("ShrimpTreatmentStepAuthor")
   feedingLogs          FeedingLog[]
   assignedIncidents    Incident[]                @relation("IncidentAssignee")
   reportedIncidents    Incident[]                @relation("IncidentReporter")
@@ -628,9 +645,66 @@ model ShrimpHealthRecord {
   createdAt          DateTime             @default(now()) @map("created_at")
   updatedAt          DateTime             @updatedAt @map("updated_at")
 
+  /**
+   * Ca điều trị được mở từ lần kiểm tra này (nếu bất thường)
+   */
+  treatmentCase ShrimpTreatmentCase?
+
   @@index([pondId, cropId, recordTime])
   @@index([farmId, recordTime])
   @@map("shrimp_health_records")
+}
+
+/// Ca điều trị sức khỏe tôm nhiều đợt (Đợt 1, 2, 3... cho tới khi hết bệnh).
+/// Mở tự động khi ghi nhận sức khỏe bất thường. Tách biệt hoàn toàn với Incident (sự cố trang trại).
+model ShrimpTreatmentCase {
+  id             String                @id @default(uuid())
+  farmId         String                @map("farm_id")
+  pondId         String                @map("pond_id")
+  cropId         String                @map("crop_id")
+  /// Lần kiểm tra sức khỏe phát hiện bất thường (mở ca)
+  healthRecordId String                @unique @map("health_record_id")
+  healthRecord   ShrimpHealthRecord    @relation(fields: [healthRecordId], references: [id], onDelete: Cascade)
+  openedById     String                @map("opened_by")
+  openedBy       User                  @relation("ShrimpTreatmentCaseOpenedBy", fields: [openedById], references: [id])
+  status         ShrimpTreatmentStatus @default(OPEN)
+  startedAt      DateTime?             @map("started_at")
+  resolvedAt     DateTime?             @map("resolved_at")
+  /// Đánh giá lâm sàng khi xác nhận hết bệnh
+  resultNote     String?               @map("result_note")
+  steps          ShrimpTreatmentStep[]
+  createdAt      DateTime              @default(now()) @map("created_at")
+  updatedAt      DateTime              @updatedAt @map("updated_at")
+
+  @@index([farmId, status, updatedAt])
+  @@index([pondId, cropId, status])
+  @@map("shrimp_treatment_cases")
+}
+
+/// Nhật ký của 1 ca điều trị: mở ca, kiểm tra lại, từng đợt điều trị, hoàn tất, mở lại.
+model ShrimpTreatmentStep {
+  id                 String                   @id @default(uuid())
+  caseId             String                   @map("case_id")
+  case               ShrimpTreatmentCase      @relation(fields: [caseId], references: [id], onDelete: Cascade)
+  /// Số thứ tự đợt điều trị (chỉ có ở eventType = TREATMENT)
+  stepNo             Int?                     @map("step_no")
+  eventType          ShrimpTreatmentEventType @map("event_type")
+  authorId           String                   @map("author_id")
+  author             User                     @relation("ShrimpTreatmentStepAuthor", fields: [authorId], references: [id])
+  treatment          String?
+  observation        String?
+  result             String?
+  /// [{ inventoryId, name, quantity, unit }] — thuốc/hóa chất đã xuất kho cho đợt này
+  medicines          Json?
+  /// Đánh giá tình trạng tôm tại thời điểm này
+  healthStatus       ShrimpHealthStatus?      @map("health_status")
+  affectedPercentage Float?                   @map("affected_percentage")
+  /// Bản ghi kiểm tra sức khỏe tương ứng (OPENED / RECHECK)
+  healthRecordId     String?                  @map("health_record_id")
+  createdAt          DateTime                 @default(now()) @map("created_at")
+
+  @@index([caseId, createdAt])
+  @@map("shrimp_treatment_steps")
 }
 
 /// Lightweight notification model for system alerts.

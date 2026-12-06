@@ -246,10 +246,12 @@ export const chatbotService = {
     pondId?: string,
     history?: Array<{ sender: 'user' | 'ai'; text: string }>,
     pendingAction?: AgentActionDraft | null,
+    /** Ngữ cảnh chuyên môn của màn hình (vd: 'SHRIMP_TREATMENT' cho điều trị sức khỏe tôm) */
+    mode?: 'SHRIMP_TREATMENT',
   ): Promise<ChatbotResponse> => {
     const res = await apiFetch(`${apiUrl}/api/chatbot/ask`, {
       method: 'POST',
-      body: JSON.stringify({ question, pondId, history, pendingAction }),
+      body: JSON.stringify({ question, pondId, history, pendingAction, mode }),
     });
     if (!res.ok) {
       let errMsg = 'Không thể kết nối đến Trợ lý AI';

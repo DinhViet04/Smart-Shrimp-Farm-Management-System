@@ -109,6 +109,7 @@ export const chatGroupService = {
     content: string,
     attachment?: ChatAttachment,
     replyToId?: string,
+    clientMessageId?: string,
   ): Promise<ChatMessageItem> => {
     const response = await apiFetch(
       `${apiUrl}/api/chat-groups/${groupId}/messages`,
@@ -116,6 +117,7 @@ export const chatGroupService = {
         method: 'POST',
         body: JSON.stringify({
           content,
+          clientMessageId,
           ...(attachment || {}),
           ...(replyToId ? { replyToId } : {}),
         }),

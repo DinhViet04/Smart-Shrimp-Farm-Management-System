@@ -160,9 +160,7 @@ export default function RegisterPage() {
   };
 
   const finishGoogleLogin = (data: { accessToken: string; refreshToken?: string; user: { role?: string }; joinedFarm?: { name: string } | null }) => {
-    if (data.refreshToken) {
-      localStorage.setItem('refreshToken', data.refreshToken);
-    }
+    localStorage.removeItem('refreshToken');
     localStorage.setItem('accessToken', data.accessToken);
     localStorage.setItem('user', JSON.stringify(data.user));
     navigate(getDashboardPath(data.user.role), {
@@ -180,7 +178,7 @@ export default function RegisterPage() {
       const res = await fetch(`${apiUrl}/api/auth/google/complete`, {
         method: 'POST',
         credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'X-Auth-Transport': 'cookie' },
         body: JSON.stringify({
           signupToken: googleSelection.signupToken,
           role,
@@ -210,7 +208,7 @@ export default function RegisterPage() {
       const res = await fetch(`${apiUrl}/api/auth/google`, {
         method: 'POST',
         credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'X-Auth-Transport': 'cookie' },
         body: JSON.stringify({
           credential: response.credential,
           ...(inviteTokenFromUrl ? { inviteToken: inviteTokenFromUrl } : {}),
@@ -291,7 +289,7 @@ export default function RegisterPage() {
         const response = await fetch(`${apiUrl}/api/auth/register`, {
           method: 'POST',
           credentials: 'include',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', 'X-Auth-Transport': 'cookie' },
           body: JSON.stringify({
             fullName: formData.fullName,
             email: formData.email,
@@ -307,9 +305,7 @@ export default function RegisterPage() {
           setServerError(Array.isArray(data.message) ? data.message[0] : (data.message || 'Có lỗi xảy ra'));
         } else {
           if (data.accessToken && data.user) {
-            if (data.refreshToken) {
-              localStorage.setItem('refreshToken', data.refreshToken);
-            }
+            localStorage.removeItem('refreshToken');
             localStorage.setItem('accessToken', data.accessToken);
             localStorage.setItem('user', JSON.stringify(data.user));
 

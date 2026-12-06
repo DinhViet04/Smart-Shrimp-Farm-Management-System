@@ -1250,7 +1250,7 @@ export default function RecordWaterQuality({
             <div className="flex items-center justify-between mb-4">
               <div className="flex items-center gap-2">
                 <Sparkles className="w-5 h-5 text-indigo-600" />
-                <h3 className="text-sm font-bold text-slate-900">Phân tích & Đánh giá AI</h3>
+                <h3 className="text-sm font-bold text-slate-900">Bác sĩ Tôm đánh giá</h3>
               </div>
               <span className="px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider bg-indigo-50 text-indigo-600 rounded-md border border-indigo-200/60">
                 BETA

@@ -317,7 +317,7 @@ export default function EnvironmentAIAssessment() {
       <div className="flex items-center justify-center h-80">
         <div className="flex flex-col items-center gap-3">
           <div className="w-10 h-10 border-4 border-slate-200 border-t-indigo-600 rounded-full animate-spin" />
-          <p className="text-sm font-medium text-slate-500">Đang tải phân tích AI môi trường...</p>
+          <p className="text-sm font-medium text-slate-500">Bác sĩ Tôm đang phân tích môi trường...</p>
         </div>
       </div>
     );
@@ -335,7 +335,7 @@ export default function EnvironmentAIAssessment() {
           <div>
             <div className="flex items-center gap-2">
               <h2 className="text-xl font-extrabold text-slate-900 tracking-tight">
-                Phân tích & Đánh giá Môi trường AI
+                Bác sĩ Tôm đánh giá Môi trường
               </h2>
               <span className="px-2 py-0.5 text-[10px] font-extrabold bg-indigo-50 text-indigo-700 rounded-md border border-indigo-200">
                 BETA
@@ -637,7 +637,7 @@ export default function EnvironmentAIAssessment() {
             <div className="flex items-center justify-between mb-4 pb-3 border-b border-slate-100">
               <div className="flex items-center gap-2">
                 <Sparkles className="w-5 h-5 text-indigo-600" />
-                <h3 className="text-sm font-bold text-slate-900">Đánh giá & Khuyến nghị AI</h3>
+                <h3 className="text-sm font-bold text-slate-900">Đánh giá & Khuyến nghị của Bác sĩ Tôm</h3>
               </div>
               <span className={`px-2.5 py-0.5 text-xs font-bold rounded-full border ${aiEvaluation.overallBadge}`}>
                 {aiEvaluation.overallRating}

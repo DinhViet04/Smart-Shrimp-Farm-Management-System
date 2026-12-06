@@ -11,6 +11,10 @@ import {
 } from '../farm-access/farm-access.service.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
 import { NotificationLevel } from '@prisma/client';
+import {
+  ShrimpTreatmentService,
+  rethrowIfTreatmentTablesMissing,
+} from './shrimp-treatment.service.js';
 
 @Injectable()
 export class ShrimpHealthService {
@@ -18,6 +22,7 @@ export class ShrimpHealthService {
     private readonly prisma: PrismaService,
     private readonly farmAccess: FarmAccessService,
     private readonly notificationsService: NotificationsService,
+    private readonly shrimpTreatment: ShrimpTreatmentService,
   ) {}
 
   // ─── Create ─────────────────────────────────────────────────────────────────
@@ -69,20 +74,30 @@ export class ShrimpHealthService {
       );
     }
 
-    // 5. Create the record
-    const record = await this.prisma.shrimpHealthRecord.create({
-      data: {
-        farmId: dto.farmId,
-        pondId: dto.pondId,
-        cropId: dto.cropId,
-        recordedBy: user.userId,
-        recordTime,
-        healthStatus: dto.healthStatus as any,
-        severity: dto.severity as any,
-        affectedPercentage: dto.affectedPercentage,
-        note: dto.note ?? null,
+    // 5. Create the record + mở / cập nhật ca điều trị (bất thường -> ca điều trị nhiều đợt)
+    const { record, treatmentCaseId } = await this.prisma.$transaction(
+      async (tx) => {
+        const created = await tx.shrimpHealthRecord.create({
+          data: {
+            farmId: dto.farmId,
+            pondId: dto.pondId,
+            cropId: dto.cropId,
+            recordedBy: user.userId,
+            recordTime,
+            healthStatus: dto.healthStatus as any,
+            severity: dto.severity as any,
+            affectedPercentage: dto.affectedPercentage,
+            note: dto.note ?? null,
+          },
+        });
+        const caseId = await this.shrimpTreatment.attachHealthRecord(
+          tx,
+          created,
+          user.userId,
+        );
+        return { record: created, treatmentCaseId: caseId };
       },
-    });
+    ).catch(rethrowIfTreatmentTablesMissing);
 
     // 6. TỐI ƯU HIỆU NĂNG: Gửi thông báo realtime bất đồng bộ (fire-and-forget)
     // Giúp API response trả về tức thì cho KTV mà không bị nghẽn
@@ -101,6 +116,7 @@ export class ShrimpHealthService {
 
     return {
       id: record.id,
+      treatmentCaseId,
       message: 'Ghi nhận tình trạng sức khỏe tôm thành công.',
     };
   }

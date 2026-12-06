@@ -454,7 +454,6 @@ export default function TechnicianDashboard() {
               initialPondId={healthConfig?.pondId}
               initialSubTab={healthConfig?.subTab}
               role="TECHNICIAN"
-              onOpenIncidentTab={() => setActiveTab('Báo cáo sự cố')}
             />
           ) : activeTab === 'Theo dõi tăng trưởng' ? (
             <div className="w-full h-full flex flex-col justify-start">

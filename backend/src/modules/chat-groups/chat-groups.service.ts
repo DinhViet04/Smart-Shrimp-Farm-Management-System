@@ -8,7 +8,7 @@ import {
   Optional,
   ServiceUnavailableException,
 } from '@nestjs/common';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { ChatGroupType, Role } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import {
@@ -17,14 +17,6 @@ import {
 } from '../farm-access/farm-access.service.js';
 import { NotificationsGateway } from '../notifications/notifications.gateway.js';
 
-interface CachedSenderInfo {
-  id: string;
-  fullName: string;
-  email: string;
-  role: Role;
-  avatarUrl: string | null;
-}
-
 interface CachedGroupMeta {
   id: string;
   type: ChatGroupType;
@@ -32,7 +24,6 @@ interface CachedGroupMeta {
   farmDeletedAt: Date | null;
   workspaceStatus: string | null;
   memberIds: string[];
-  memberSenders: Map<string, CachedSenderInfo>;
 }
 
 const GROUP_CACHE_TTL_MS = 60_000;
@@ -52,20 +43,11 @@ export class ChatGroupsService implements OnModuleInit {
   ) {}
 
   private cacheGroupMeta(group: any): CachedGroupMeta {
-    const memberSenders = new Map<string, CachedSenderInfo>();
     const memberIds: string[] = [];
     for (const m of group.members || []) {
       if (m.userId) memberIds.push(m.userId);
-      if (m.user?.id) {
-        memberSenders.set(m.user.id, {
-          id: m.user.id,
-          fullName: m.user.fullName,
-          email: m.user.email,
-          role: m.user.role,
-          avatarUrl: m.user.avatarUrl ?? null,
-        });
-      }
     }
+
     const meta: CachedGroupMeta = {
       id: group.id,
       type: group.type || ChatGroupType.FARM_GROUP,
@@ -73,7 +55,6 @@ export class ChatGroupsService implements OnModuleInit {
       farmDeletedAt: group.farm?.deletedAt ?? null,
       workspaceStatus: group.farm?.workspace?.status ?? null,
       memberIds,
-      memberSenders,
     };
     const entry = { meta, expiresAt: Date.now() + GROUP_CACHE_TTL_MS };
     this.groupMetaCache.set(group.id, entry);
@@ -98,15 +79,16 @@ export class ChatGroupsService implements OnModuleInit {
         attachmentType,
         attachmentSize,
         replyToId,
+        clientMessageId,
         user,
       }) =>
         this.sendMessage(groupId, content, user, {
-          asyncPersist: true,
           attachmentUrl,
           attachmentName,
           attachmentType,
           attachmentSize,
           replyToId,
+          clientMessageId,
         }),
     );
     this.notificationsGateway?.registerChatReceiptHandler(
@@ -790,7 +772,8 @@ export class ChatGroupsService implements OnModuleInit {
             'Bạn không có quyền xem cuộc trò chuyện riêng tư này',
           );
         }
-      } else if (!isMember && user.role !== Role.ADMIN && group.farmId) {
+      } else if (user.role !== Role.ADMIN) {
+        if (!group.farmId) throw new ForbiddenException('Cuộc trò chuyện không hợp lệ');
         await this.farmAccess.assertCanAccessFarm(user, group.farmId);
       }
     }
@@ -798,7 +781,7 @@ export class ChatGroupsService implements OnModuleInit {
     // Đánh dấu đã xem ở nền khi mở xem lịch sử tin nhắn
     void this.markChatReceipt(group.id, user, 'READ').catch(() => {});
 
-    return this.prisma.chatMessage.findMany({
+    const messages = await this.prisma.chatMessage.findMany({
       where: { groupId: group.id },
       include: {
         sender: {
@@ -829,6 +812,7 @@ export class ChatGroupsService implements OnModuleInit {
       orderBy: { createdAt: 'asc' },
       take: 200,
     });
+    return this.signAttachments(messages, group.id);
   }
 
   /**
@@ -937,6 +921,106 @@ export class ChatGroupsService implements OnModuleInit {
     return meta;
   }
 
+  private getAttachmentStorage() {
+    const rawSupabaseUrl = process.env.SUPABASE_URL?.trim();
+    const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
+    const bucket =
+      process.env.SUPABASE_STORAGE_BUCKET?.trim() || 'chat-attachments';
+
+    if (!rawSupabaseUrl || !serviceKey) {
+      throw new ServiceUnavailableException(
+        'Chưa cấu hình SUPABASE_URL hoặc SUPABASE_SERVICE_ROLE_KEY trên server để tải tệp.',
+      );
+    }
+
+    let supabaseUrl: string;
+    try {
+      const normalizedInput = /^https?:\/\//i.test(rawSupabaseUrl)
+        ? rawSupabaseUrl
+        : `https://${rawSupabaseUrl}`;
+      const parsed = new URL(normalizedInput);
+      const dashboardMatch = parsed.pathname.match(/\/project\/([a-z0-9]+)/i);
+      if (parsed.hostname === 'supabase.com' && dashboardMatch?.[1]) {
+        supabaseUrl = `https://${dashboardMatch[1]}.supabase.co`;
+      } else {
+        supabaseUrl = parsed.origin.replace('.storage.supabase.co', '.supabase.co');
+      }
+    } catch {
+      throw new ServiceUnavailableException(
+        'SUPABASE_URL trong backend/.env không hợp lệ (cần dạng https://<project-ref>.supabase.co).',
+      );
+    }
+
+    return { supabaseUrl, serviceKey, bucket };
+  }
+
+  private async ensurePrivateBucket() {
+    const { supabaseUrl, serviceKey, bucket } = this.getAttachmentStorage();
+    const headers = { Authorization: `Bearer ${serviceKey}`, apikey: serviceKey };
+    const response = await fetch(`${supabaseUrl}/storage/v1/bucket/${encodeURIComponent(bucket)}`, {
+      headers, signal: AbortSignal.timeout(10_000),
+    });
+    if (response.status === 404) {
+      const created = await fetch(`${supabaseUrl}/storage/v1/bucket`, {
+        method: 'POST',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: bucket, name: bucket, public: false }),
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (created.ok) return;
+      throw new ServiceUnavailableException('Không thể tạo kho tệp riêng tư');
+    }
+    if (!response.ok || (await response.json()).public !== false) {
+      throw new ServiceUnavailableException('Kho tệp chat phải được cấu hình private trên Supabase');
+    }
+  }
+
+  private attachmentPath(value: string, groupId: string): string | null {
+    const { supabaseUrl, bucket } = this.getAttachmentStorage();
+    try {
+      const url = new URL(value);
+      if (url.origin !== supabaseUrl) return null;
+      const match = /^\/storage\/v1\/object\/(?:public|authenticated|sign)\/(.+)$/.exec(url.pathname);
+      if (!match) return null;
+      const parts = match[1].split('/').map(decodeURIComponent);
+      if (parts.length !== 3 || parts[0] !== bucket || parts[1] !== groupId ||
+          parts.some((part) => !part || part === '.' || part === '..' || /[\\/\x00]/.test(part))) return null;
+      return parts.slice(1).join('/');
+    } catch {
+      return null;
+    }
+  }
+
+  private async signAttachments<T extends { attachmentUrl?: string | null }>(messages: T[], groupId: string): Promise<T[]> {
+    if (!messages.some((message) => message.attachmentUrl)) return messages;
+    const { supabaseUrl, serviceKey, bucket } = this.getAttachmentStorage();
+    const paths = [...new Set(messages.map((message) => message.attachmentUrl
+      ? this.attachmentPath(message.attachmentUrl, groupId) : null).filter((path): path is string => !!path))];
+    const signed = new Map<string, string>();
+    if (paths.length) {
+      await this.ensurePrivateBucket();
+      const response = await fetch(`${supabaseUrl}/storage/v1/object/sign/${encodeURIComponent(bucket)}`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${serviceKey}`, apikey: serviceKey, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ paths, expiresIn: 900 }),
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (!response.ok) throw new ServiceUnavailableException('Không thể cấp quyền tải tệp');
+      const results = await response.json() as { path: string; signedURL?: string; error?: string }[];
+      for (const result of results) {
+        if (!result.error && result.signedURL) {
+          signed.set(result.path, `${supabaseUrl}/storage/v1${result.signedURL}`);
+        }
+      }
+    }
+    return messages.map((message) => ({
+      ...message,
+      attachmentUrl: message.attachmentUrl
+        ? signed.get(this.attachmentPath(message.attachmentUrl, groupId) || '') || null
+        : message.attachmentUrl,
+    }));
+  }
+
   /**
    * Tải ảnh hoặc tài liệu (PDF/Word/Excel) lên Supabase Storage
    */
@@ -976,7 +1060,7 @@ export class ChatGroupsService implements OnModuleInit {
     const allowedExt = /\.(jpe?g|png|webp|gif|pdf|docx?|xlsx?|csv|txt)$/i;
 
     if (
-      !allowedMimeTypes.has(file.mimetype) &&
+      !allowedMimeTypes.has(file.mimetype) ||
       !allowedExt.test(file.originalname || '')
     ) {
       throw new BadRequestException(
@@ -984,36 +1068,27 @@ export class ChatGroupsService implements OnModuleInit {
       );
     }
 
+    const ext = file.originalname.split('.').pop()?.toLowerCase();
+    const startsWith = (hex: string) => file.buffer.subarray(0, hex.length / 2).equals(Buffer.from(hex, 'hex'));
+    const validContent =
+      (['jpg', 'jpeg'].includes(ext || '') && file.mimetype === 'image/jpeg' && startsWith('ffd8ff')) ||
+      (ext === 'png' && file.mimetype === 'image/png' && startsWith('89504e470d0a1a0a')) ||
+      (ext === 'gif' && file.mimetype === 'image/gif' && /^GIF8[79]a/.test(file.buffer.subarray(0, 6).toString('ascii'))) ||
+      (ext === 'webp' && file.mimetype === 'image/webp' && file.buffer.subarray(0, 4).toString() === 'RIFF' && file.buffer.subarray(8, 12).toString() === 'WEBP') ||
+      (ext === 'pdf' && file.mimetype === 'application/pdf' && startsWith('255044462d')) ||
+      (ext === 'doc' && file.mimetype === 'application/msword' && startsWith('d0cf11e0a1b11ae1')) ||
+      (ext === 'xls' && file.mimetype === 'application/vnd.ms-excel' && startsWith('d0cf11e0a1b11ae1')) ||
+      (ext === 'docx' && file.mimetype === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' && startsWith('504b0304')) ||
+      (ext === 'xlsx' && file.mimetype === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' && startsWith('504b0304')) ||
+      (['csv', 'txt'].includes(ext || '') && ['text/csv', 'text/plain'].includes(file.mimetype) && !file.buffer.includes(0));
+    if (!validContent) {
+      throw new BadRequestException('Nội dung tệp không khớp định dạng được khai báo');
+    }
+
     const meta = await this.resolveAuthorizedGroupMeta(groupIdOrFarmId, user);
 
-    const rawSupabaseUrl = process.env.SUPABASE_URL?.trim();
-    const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
-    const bucket =
-      process.env.SUPABASE_STORAGE_BUCKET?.trim() || 'chat-attachments';
-
-    if (!rawSupabaseUrl || !serviceKey) {
-      throw new ServiceUnavailableException(
-        'Chưa cấu hình SUPABASE_URL hoặc SUPABASE_SERVICE_ROLE_KEY trên server để tải tệp.',
-      );
-    }
-
-    let supabaseUrl: string;
-    try {
-      const normalizedInput = /^https?:\/\//i.test(rawSupabaseUrl)
-        ? rawSupabaseUrl
-        : `https://${rawSupabaseUrl}`;
-      const parsed = new URL(normalizedInput);
-      const dashboardMatch = parsed.pathname.match(/\/project\/([a-z0-9]+)/i);
-      if (parsed.hostname === 'supabase.com' && dashboardMatch?.[1]) {
-        supabaseUrl = `https://${dashboardMatch[1]}.supabase.co`;
-      } else {
-        supabaseUrl = parsed.origin.replace('.storage.supabase.co', '.supabase.co');
-      }
-    } catch {
-      throw new ServiceUnavailableException(
-        'SUPABASE_URL trong backend/.env không hợp lệ (cần dạng https://<project-ref>.supabase.co).',
-      );
-    }
+    const { supabaseUrl, serviceKey, bucket } = this.getAttachmentStorage();
+    await this.ensurePrivateBucket();
 
     const safeName = (file.originalname || 'file')
       .normalize('NFD')
@@ -1036,28 +1111,10 @@ export class ChatGroupsService implements OnModuleInit {
           'x-upsert': 'true',
         },
         body: new Uint8Array(file.buffer),
+        signal: AbortSignal.timeout(10_000),
       });
 
-    let res = await doUpload();
-    if (!res.ok && (res.status === 404 || res.status === 400)) {
-      const errText = await res.text();
-      if (errText.toLowerCase().includes('bucket')) {
-        await fetch(`${supabaseUrl}/storage/v1/bucket`, {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${serviceKey}`,
-            apikey: serviceKey,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({ id: bucket, name: bucket, public: true }),
-        });
-        res = await doUpload();
-      } else {
-        throw new ServiceUnavailableException(
-          `Không thể tải tệp lên Supabase Storage: ${errText}`,
-        );
-      }
-    }
+    const res = await doUpload();
 
     if (!res.ok) {
       const errText = await res.text();
@@ -1066,7 +1123,7 @@ export class ChatGroupsService implements OnModuleInit {
       );
     }
 
-    const attachmentUrl = `${supabaseUrl}/storage/v1/object/public/${encodeURIComponent(bucket)}/${encodedPath}`;
+    const attachmentUrl = `${supabaseUrl}/storage/v1/object/authenticated/${encodeURIComponent(bucket)}/${encodedPath}`;
 
     return {
       attachmentUrl,
@@ -1077,14 +1134,14 @@ export class ChatGroupsService implements OnModuleInit {
   }
 
   /**
-   * Gửi tin nhắn với cache in-memory + phát Socket.IO ngay trước khi ghi DB
+   * Lưu tin nhắn trước khi xác nhận và phát Socket.IO; retry dùng cùng clientMessageId.
    */
   async sendMessage(
     groupIdOrFarmId: string,
     content: string,
     user: AuthUser,
     options?: {
-      asyncPersist?: boolean;
+      clientMessageId?: string;
       attachmentUrl?: string;
       attachmentName?: string;
       attachmentType?: string;
@@ -1093,9 +1150,9 @@ export class ChatGroupsService implements OnModuleInit {
     },
   ) {
     const trimmed = content?.trim() || '';
-    const attachmentUrl = options?.attachmentUrl?.trim() || null;
+    const rawAttachmentUrl = options?.attachmentUrl?.trim() || null;
 
-    if (!trimmed && !attachmentUrl) {
+    if (!trimmed && !rawAttachmentUrl) {
       throw new BadRequestException('Nội dung tin nhắn không được để trống');
     }
     if (trimmed.length > 2000) {
@@ -1105,6 +1162,15 @@ export class ChatGroupsService implements OnModuleInit {
     }
 
     const meta = await this.resolveAuthorizedGroupMeta(groupIdOrFarmId, user);
+    const attachmentPath = rawAttachmentUrl
+      ? this.attachmentPath(rawAttachmentUrl, meta.id)
+      : null;
+    if (rawAttachmentUrl && !attachmentPath) {
+      throw new BadRequestException('Tệp đính kèm không thuộc cuộc trò chuyện này');
+    }
+    const attachmentUrl = attachmentPath
+      ? `${this.getAttachmentStorage().supabaseUrl}/storage/v1/object/authenticated/${encodeURIComponent(this.getAttachmentStorage().bucket)}/${attachmentPath.split('/').map(encodeURIComponent).join('/')}`
+      : null;
 
     let replyTo: {
       id: string;
@@ -1145,61 +1211,38 @@ export class ChatGroupsService implements OnModuleInit {
       replyToId: replyTo?.id || null,
     };
 
-    const cachedSender = meta.memberSenders.get(user.userId);
-    const messageId = randomUUID();
+    const messageId = options?.clientMessageId
+      ? createHash('sha256').update(JSON.stringify([user.userId, meta.id, options.clientMessageId])).digest('hex')
+      : randomUUID();
     const createdAt = new Date();
 
-    if (cachedSender) {
-      const instantMessage = {
-        id: messageId,
-        groupId: meta.id,
-        senderId: user.userId,
-        content: trimmed,
-        ...attachmentData,
-        replyTo,
-        isSystem: false,
-        createdAt,
-        sender: cachedSender,
-      };
-
-      // Phát ngay qua WebSocket cho tất cả thành viên trước khi chờ Supabase ghi xong
-      this.notificationsGateway?.sendChatMessageToUsers(meta.memberIds, {
-        ...instantMessage,
-        farmId: meta.farmId,
-      });
-
-      const persistPromise = this.prisma.chatMessage
-        .create({
-          data: {
-            id: messageId,
-            groupId: meta.id,
-            senderId: user.userId,
-            content: trimmed,
-            ...attachmentData,
-            isSystem: false,
-            createdAt,
+    const include = {
+      sender: {
+        select: {
+          id: true,
+          fullName: true,
+          email: true,
+          role: true,
+          avatarUrl: true,
+        },
+      },
+      replyTo: {
+        select: {
+          id: true,
+          content: true,
+          attachmentName: true,
+          attachmentType: true,
+          senderId: true,
+          sender: {
+            select: {
+              id: true,
+              fullName: true,
+            },
           },
-        })
-        .then(() => {
-          void this.prisma.chatGroup
-            .update({
-              where: { id: meta.id },
-              data: { updatedAt: createdAt },
-            })
-            .catch(() => {});
-        });
-
-      if (options?.asyncPersist) {
-        void persistPromise.catch((err) => {
-          this.logger.error(`Async chatMessage persist failed: ${err}`);
-        });
-        return instantMessage;
-      }
-
-      await persistPromise;
-      return instantMessage;
-    }
-
+        },
+      },
+    } as const;
+    let replay = false;
     const message = await this.prisma.chatMessage.create({
       data: {
         id: messageId,
@@ -1210,47 +1253,27 @@ export class ChatGroupsService implements OnModuleInit {
         isSystem: false,
         createdAt,
       },
-      include: {
-        sender: {
-          select: {
-            id: true,
-            fullName: true,
-            email: true,
-            role: true,
-            avatarUrl: true,
-          },
-        },
-        replyTo: {
-          select: {
-            id: true,
-            content: true,
-            attachmentName: true,
-            attachmentType: true,
-            senderId: true,
-            sender: {
-              select: {
-                id: true,
-                fullName: true,
-              },
-            },
-          },
-        },
-      },
+      include,
+    }).catch(async (error: unknown) => {
+      if (!options?.clientMessageId || (error as { code?: string })?.code !== 'P2002') throw error;
+      replay = true;
+      return this.prisma.chatMessage.findUniqueOrThrow({ where: { id: messageId }, include });
     });
 
-    void this.prisma.chatGroup
+    if (!replay) void this.prisma.chatGroup
       .update({
         where: { id: meta.id },
         data: { updatedAt: createdAt },
       })
       .catch(() => {});
 
-    this.notificationsGateway?.sendChatMessageToUsers(meta.memberIds, {
-      ...message,
+    const [deliveredMessage] = await this.signAttachments([message], meta.id);
+    if (!replay) this.notificationsGateway?.sendChatMessageToUsers(meta.memberIds, {
+      ...deliveredMessage,
       farmId: meta.farmId,
     });
 
-    return message;
+    return deliveredMessage;
   }
 }
 

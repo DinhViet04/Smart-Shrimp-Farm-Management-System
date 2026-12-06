@@ -9,6 +9,11 @@ import {
 
 export class SendChatMessageDto {
   @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  clientMessageId?: string;
+
+  @IsOptional()
   @IsString({ message: 'Nội dung tin nhắn phải là chuỗi ký tự' })
   @MaxLength(2000, { message: 'Tin nhắn không được vượt quá 2000 ký tự' })
   content?: string;

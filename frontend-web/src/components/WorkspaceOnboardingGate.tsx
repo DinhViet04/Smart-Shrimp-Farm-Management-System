@@ -22,7 +22,6 @@ import {
 import { io, type Socket } from 'socket.io-client';
 import { apiFetch } from '../utils/api';
 import { useRealtimeRefresh } from '../hooks/useRealtimeRefresh';
-import NotificationDropdown from './NotificationDropdown';
 import AccountSettings from './AccountSettings';
 
 const apiUrl = import.meta.env.VITE_API_URL || 'http://localhost:3000';
@@ -567,7 +566,6 @@ export default function WorkspaceOnboardingGate({
                 </div>
 
                 <div className="flex items-center gap-2">
-                  <NotificationDropdown themeColor="blue" />
                   <button
                     type="button"
                     onClick={() => setShowProfile(true)}

@@ -868,7 +868,7 @@ Hãy thực hiện đầy đủ các nội dung theo cấu trúc sau:
         },
       ]);
     } catch (err) {
-      setAiError(err instanceof Error ? err.message : 'Không thể lấy kết quả phân tích từ AI.');
+      setAiError(err instanceof Error ? err.message : 'Không thể lấy kết quả phân tích từ Bác sĩ Tôm.');
     } finally {
       setAiLoading(false);
     }
@@ -907,7 +907,7 @@ Hãy thực hiện đầy đủ các nội dung theo cấu trúc sau:
       };
       setChatHistory((prev) => [...prev, aiMsg]);
     } catch {
-      addToast('Lỗi kết nối', 'Không thể kết nối tới AI lúc này. Vui lòng thử lại.', 'error');
+      addToast('Lỗi kết nối', 'Không thể kết nối tới Bác sĩ Tôm lúc này. Vui lòng thử lại.', 'error');
     } finally {
       setAiLoading(false);
     }
@@ -965,7 +965,7 @@ Hãy thực hiện đầy đủ các nội dung theo cấu trúc sau:
       noteText = aiText.slice(contentStartIndex).trim();
     } else {
       noteText =
-        'Can thiệp theo phác đồ Chuyên Gia AI: Tạt đều mặt ao lúc chiều mát, kết hợp chạy quạt nước 2 tiếng và đo lại kiểm tra sau 3 giờ.';
+        'Can thiệp theo phác đồ Bác sĩ Tôm: Tạt đều mặt ao lúc chiều mát, kết hợp chạy quạt nước 2 tiếng và đo lại kiểm tra sau 3 giờ.';
     }
 
     const cleanedNote = noteText.replace(/[*#_`]/g, '').trim().slice(0, 500);
@@ -1643,7 +1643,7 @@ Hãy thực hiện đầy đủ các nội dung theo cấu trúc sau:
                     <div className="space-y-0.5">
                       <p className="text-xs font-extrabold text-slate-700">Chưa có hóa chất hoặc chế phẩm nào trong đơn</p>
                       <p className="text-[11px] text-slate-400 max-w-sm">
-                        Chọn từ danh sách kho ở trên hoặc nhấn nút <strong>"Áp dụng phác đồ"</strong> từ gợi ý Chuyên Gia AI bên phải.
+                        Chọn từ danh sách kho ở trên hoặc nhấn nút <strong>"Áp dụng phác đồ"</strong> từ gợi ý Bác sĩ Tôm bên phải.
                       </p>
                     </div>
                   </div>
@@ -1801,10 +1801,10 @@ Hãy thực hiện đầy đủ các nội dung theo cấu trúc sau:
                 <div>
                   <div className="flex items-center gap-1.5">
                     <h3 className="text-sm font-black text-sky-950 tracking-tight">
-                      Chuyên Gia Môi Trường Nước AI
+                      Bác Sĩ Tôm
                     </h3>
                     <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-sky-100 text-[10px] font-bold text-sky-700">
-                      <Sparkles className="w-3 h-3 text-amber-500" /> Trợ lý
+                      <Sparkles className="w-3 h-3 text-amber-500" /> Môi trường nước
                     </span>
                   </div>
                   <p className="text-[11px] text-sky-700 font-medium">
@@ -1831,7 +1831,7 @@ Hãy thực hiện đầy đủ các nội dung theo cấu trúc sau:
                   <div className="relative flex h-12 w-12 items-center justify-center rounded-2xl bg-white shadow-md border border-sky-200">
                     <Bot className="w-7 h-7 text-sky-600 animate-pulse" />
                   </div>
-                  <h4 className="text-xs font-black text-sky-950">AI đang phân tích thông số môi trường...</h4>
+                  <h4 className="text-xs font-black text-sky-950">Bác sĩ Tôm đang phân tích thông số môi trường...</h4>
                   <p className="max-w-xs text-[11px] text-sky-700/80 leading-relaxed font-medium">
                     Đang tính toán liều lượng cho thể tích {waterVolume > 0 ? `${waterVolume.toLocaleString('vi-VN')} m³` : 'ao nuôi'} và đối chiếu kho hóa chất trang trại...
                   </p>
@@ -1839,7 +1839,7 @@ Hãy thực hiện đầy đủ các nội dung theo cấu trúc sau:
               ) : aiError ? (
                 <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-xs space-y-2">
                   <p className="font-bold flex items-center gap-1.5">
-                    <AlertTriangle className="w-4 h-4 text-rose-600" /> Lỗi phân tích AI
+                    <AlertTriangle className="w-4 h-4 text-rose-600" /> Lỗi phân tích
                   </p>
                   <p>{aiError}</p>
                   <button
@@ -1901,7 +1901,7 @@ Hãy thực hiện đầy đủ các nội dung theo cấu trúc sau:
                   {aiLoading && (
                     <div className="flex items-center gap-2 text-xs text-sky-800 font-bold p-3 rounded-xl bg-sky-50 border border-sky-200/70">
                       <RefreshCw className="w-3.5 h-3.5 animate-spin text-sky-600" />
-                      <span>Chuyên gia AI đang soạn câu trả lời chuyên sâu...</span>
+                      <span>Bác sĩ Tôm đang soạn câu trả lời...</span>
                     </div>
                   )}
                 </div>
@@ -1921,7 +1921,7 @@ Hãy thực hiện đầy đủ các nội dung theo cấu trúc sau:
                   type="text"
                   value={aiChatInput}
                   onChange={(e) => setAiChatInput(e.target.value)}
-                  placeholder="Hỏi chuyên gia AI thêm về phác đồ ao này..."
+                  placeholder="Hỏi Bác sĩ Tôm thêm về phác đồ ao này..."
                   disabled={aiLoading}
                   className="flex-1 rounded-2xl border border-sky-200 bg-slate-50/60 px-4 py-2.5 text-xs text-slate-800 placeholder-slate-400 outline-none transition-all focus:border-sky-500 focus:bg-white focus:ring-2 focus:ring-sky-100 shadow-2xs font-medium"
                 />

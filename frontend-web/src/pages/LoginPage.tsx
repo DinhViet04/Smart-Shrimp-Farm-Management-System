@@ -98,9 +98,7 @@ export default function LoginPage() {
       : 'Nông Dân';
 
   const finishGoogleLogin = (data: { accessToken: string; refreshToken?: string; user: StoredUser; joinedFarm?: { name: string } | null }) => {
-    if (data.refreshToken) {
-      localStorage.setItem('refreshToken', data.refreshToken);
-    }
+    localStorage.removeItem('refreshToken');
     localStorage.setItem('accessToken', data.accessToken);
     localStorage.setItem('user', JSON.stringify(data.user));
     let redirectPath = '/dashboard';
@@ -122,7 +120,7 @@ export default function LoginPage() {
       const res = await fetch(`${apiUrl}/api/auth/google/complete`, {
         method: 'POST',
         credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'X-Auth-Transport': 'cookie' },
         body: JSON.stringify({
           signupToken: googleSelection.signupToken,
           role,
@@ -151,7 +149,7 @@ export default function LoginPage() {
       const res = await fetch(`${apiUrl}/api/auth/google`, {
         method: 'POST',
         credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'X-Auth-Transport': 'cookie' },
         body: JSON.stringify({
           credential: response.credential,
           ...(inviteTokenFromUrl ? { inviteToken: inviteTokenFromUrl } : {}),
@@ -254,7 +252,7 @@ export default function LoginPage() {
       const response = await fetch(`${apiUrl}/api/auth/login`, {
         method: 'POST',
         credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'X-Auth-Transport': 'cookie' },
         body: JSON.stringify({
           email,
           password,

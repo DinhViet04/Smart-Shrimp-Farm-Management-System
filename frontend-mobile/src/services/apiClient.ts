@@ -27,7 +27,7 @@ export function setOnUnauthorizedListener(listener: (() => void) | null) {
   unauthorizedListener = listener;
 }
 
-async function refreshAccessToken(): Promise<string | null> {
+export async function refreshAccessToken(): Promise<string | null> {
   if (!refreshRequestPromise) {
     refreshRequestPromise = (async () => {
       try {

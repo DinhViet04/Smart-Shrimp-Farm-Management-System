@@ -1,4 +1,4 @@
-import { IsString, IsNotEmpty, IsOptional, IsArray, IsObject } from 'class-validator';
+import { IsString, IsNotEmpty, IsOptional, IsArray, IsObject, IsIn } from 'class-validator';
 
 export class AskChatbotDto {
   @IsString()
@@ -12,6 +12,11 @@ export class AskChatbotDto {
   @IsString()
   @IsOptional()
   farmId?: string;
+
+  /** Ngữ cảnh chuyên môn của màn hình gọi AI (vd: màn hình điều trị sức khỏe tôm) */
+  @IsOptional()
+  @IsIn(['SHRIMP_TREATMENT'])
+  mode?: 'SHRIMP_TREATMENT';
 
   @IsArray()
   @IsOptional()

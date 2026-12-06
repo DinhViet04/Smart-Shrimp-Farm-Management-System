@@ -11,12 +11,14 @@ import { Server, Socket } from 'socket.io';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import { getAllowedOrigins } from '../../config/environment.js';
+import { PrismaService } from '../../prisma/prisma.service.js';
 
 // Tính lúc có request đầu tiên (không phải lúc import file): decorator chạy TRƯỚC khi
 // ConfigModule nạp .env, nên tính sớm sẽ ra danh sách rỗng khi chạy bằng file .env.
 let allowedOrigins: string[] | null = null;
 
 @WebSocketGateway({
+  maxHttpBufferSize: 64 * 1024,
   cors: {
     origin: (origin, callback) => {
       if (!origin) return callback(null, true);
@@ -41,6 +43,32 @@ export class NotificationsGateway
 
   // Map of userId to their active socket IDs
   private userSockets: Map<string, Set<string>> = new Map();
+  private eventBudgets = new Map<string, { count: number; resetAt: number }>();
+
+  private async authorizeEvent(client: Socket) {
+    const payload = client.data?.user;
+    if (!payload?.sub || !Number.isFinite(payload.exp) || payload.exp * 1000 <= Date.now()) {
+      client.disconnect(true);
+      return null;
+    }
+    const now = Date.now();
+    const budget = this.eventBudgets.get(payload.sub);
+    if (budget && budget.resetAt > now && budget.count >= 60) return null;
+    if (!budget || budget.resetAt <= now) {
+      this.eventBudgets.set(payload.sub, { count: 1, resetAt: now + 60_000 });
+    } else {
+      budget.count += 1;
+    }
+    const user = await this.prisma.user.findUnique({
+      where: { id: payload.sub },
+      select: { id: true, role: true, isActive: true, deletedAt: true, deletionScheduledAt: true },
+    });
+    if (!user?.isActive || user.deletedAt || user.deletionScheduledAt) {
+      client.disconnect(true);
+      return null;
+    }
+    return { userId: user.id, role: user.role };
+  }
   private chatMessageHandler?: (payload: {
     groupId: string;
     content: string;
@@ -49,6 +77,7 @@ export class NotificationsGateway
     attachmentType?: string;
     attachmentSize?: number;
     replyToId?: string;
+    clientMessageId?: string;
     user: { userId: string; role: any };
   }) => Promise<any>;
 
@@ -67,6 +96,7 @@ export class NotificationsGateway
       attachmentType?: string;
       attachmentSize?: number;
       replyToId?: string;
+      clientMessageId?: string;
       user: { userId: string; role: any };
     }) => Promise<any>,
   ) {
@@ -95,17 +125,29 @@ export class NotificationsGateway
       attachmentType?: string;
       attachmentSize?: number;
       replyToId?: string;
+      clientMessageId?: string;
     },
   ) {
-    const user = client.data?.user;
-    const userId = user?.sub || user?.userId || user?.id;
-    if (!userId) {
-      return { ok: false, error: 'Chưa xác thực kết nối' };
-    }
     if (!this.chatMessageHandler) {
       return { ok: false, error: 'Dịch vụ chat chưa sẵn sàng' };
     }
     try {
+      const user = await this.authorizeEvent(client);
+      if (!user) return { ok: false, error: 'Phiên hết hạn hoặc vượt giới hạn gửi sự kiện' };
+      if (!payload || typeof payload.groupId !== 'string' ||
+          (payload.content !== undefined && typeof payload.content !== 'string') ||
+          (payload.content?.length ?? 0) > 2000 ||
+          (['attachmentUrl', 'attachmentName', 'attachmentType', 'replyToId'] as const).some(
+            (key) => payload[key] !== undefined &&
+              (typeof payload[key] !== 'string' || payload[key].length > 2000),
+          ) ||
+          (payload.clientMessageId !== undefined &&
+            (typeof payload.clientMessageId !== 'string' || payload.clientMessageId.length > 100)) ||
+          (payload.attachmentSize !== undefined &&
+            (!Number.isInteger(payload.attachmentSize) || payload.attachmentSize < 0 ||
+              payload.attachmentSize > 10 * 1024 * 1024))) {
+        return { ok: false, error: 'Dữ liệu tin nhắn không hợp lệ' };
+      }
       const message = await this.chatMessageHandler({
         groupId: payload?.groupId || '',
         content: payload?.content || '',
@@ -114,7 +156,8 @@ export class NotificationsGateway
         attachmentType: payload?.attachmentType,
         attachmentSize: payload?.attachmentSize,
         replyToId: payload?.replyToId,
-        user: { userId, role: user.role },
+        clientMessageId: payload?.clientMessageId,
+        user,
       });
       return { ok: true, message };
     } catch (err: any) {
@@ -134,16 +177,16 @@ export class NotificationsGateway
       type?: 'DELIVERED' | 'READ';
     },
   ) {
-    const user = client.data?.user;
-    const userId = user?.sub || user?.userId || user?.id;
-    if (!userId || !this.chatReceiptHandler || !payload?.groupId) {
+    if (!this.chatReceiptHandler || typeof payload?.groupId !== 'string') {
       return { ok: false };
     }
     try {
+      const user = await this.authorizeEvent(client);
+      if (!user) return { ok: false };
       await this.chatReceiptHandler({
         groupId: payload.groupId,
         type: payload.type === 'READ' ? 'READ' : 'DELIVERED',
-        user: { userId, role: user.role },
+        user,
       });
       return { ok: true };
     } catch {
@@ -154,10 +197,14 @@ export class NotificationsGateway
   constructor(
     private readonly jwtService: JwtService,
     private readonly configService: ConfigService,
+    private readonly prisma: PrismaService,
   ) {}
 
   async handleConnection(client: Socket) {
     try {
+      for (const [userId, budget] of this.eventBudgets) {
+        if (budget.resetAt <= Date.now()) this.eventBudgets.delete(userId);
+      }
       const token =
         client.handshake.auth?.token ||
         client.handshake.headers?.authorization?.split(' ')[1];
@@ -170,24 +217,53 @@ export class NotificationsGateway
         secret: this.configService.get<string>('JWT_SECRET'),
       });
 
-      const userId = payload.sub || payload.userId || payload.id;
-      client.data.user = payload; // store user info in socket
+      if (typeof payload.sub !== 'string' || !Number.isFinite(payload.exp) ||
+          payload.exp * 1000 <= Date.now() || (payload.type && payload.type !== 'access')) {
+        client.disconnect(true);
+        return;
+      }
+      const user = await this.prisma.user.findUnique({
+        where: { id: payload.sub },
+        select: { id: true, role: true, isActive: true, deletedAt: true, deletionScheduledAt: true },
+      });
+      const userId = payload.sub;
+      if (!client.connected || !user?.isActive || user.deletedAt || user.deletionScheduledAt ||
+          (this.userSockets.get(userId)?.size ?? 0) >= 5) {
+        client.disconnect(true);
+        return;
+      }
+      client.data.user = { ...payload, role: user.role };
+      if (!this.userSockets.has(userId)) this.userSockets.set(userId, new Set());
+      this.userSockets.get(userId)!.add(client.id);
+      client.data.expirationTimer = setTimeout(
+        () => client.disconnect(true),
+        Math.min(payload.exp * 1000 - Date.now(), 2_147_483_647),
+      );
+      client.data.expirationTimer.unref?.();
+      client.data.accountTimer = setInterval(() => {
+        void this.prisma.user.findUnique({
+          where: { id: userId },
+          select: { isActive: true, deletedAt: true, deletionScheduledAt: true, role: true },
+        }).then((current) => {
+          if (!current?.isActive || current.deletedAt || current.deletionScheduledAt || current.role !== user.role) {
+            client.disconnect(true);
+          }
+        }).catch(() => client.disconnect(true));
+      }, 30_000);
+      client.data.accountTimer.unref?.();
 
       // Join a room specific to this user to easily emit to all their devices
       await client.join(`user_${userId}`);
-      if (payload.role === 'ADMIN') await client.join('role_ADMIN');
-
-      // Also track in memory if needed
-      if (!this.userSockets.has(userId)) {
-        this.userSockets.set(userId, new Set());
-      }
-      this.userSockets.get(userId)!.add(client.id);
+      if (user.role === 'ADMIN') await client.join('role_ADMIN');
     } catch {
+      this.handleDisconnect(client);
       client.disconnect();
     }
   }
 
   handleDisconnect(client: Socket) {
+    clearTimeout(client.data?.expirationTimer);
+    clearInterval(client.data?.accountTimer);
     const userId =
       client.data.user?.sub || client.data.user?.userId || client.data.user?.id;
     if (userId && this.userSockets.has(userId)) {

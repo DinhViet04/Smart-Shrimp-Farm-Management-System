@@ -687,7 +687,6 @@ export default function Dashboard() {
               initialPondId={healthConfig?.pondId}
               initialSubTab="history"
               role="FARM_MANAGER"
-              onOpenIncidentTab={() => setActiveTab('Báo cáo sự cố')}
             />
           ) : activeTab === 'Sự cố trang trại' || activeTab === 'Báo cáo sự cố' || activeTab === 'Sự cố & Điều trị' ? (
             <div className="w-full max-w-7xl mx-auto">

@@ -2,6 +2,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { NotificationsGateway } from './notifications.gateway';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
+import { PrismaService } from '../../prisma/prisma.service.js';
 
 describe('NotificationsGateway', () => {
   let gateway: NotificationsGateway;
@@ -10,6 +11,7 @@ describe('NotificationsGateway', () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         NotificationsGateway,
+        { provide: PrismaService, useValue: { user: { findUnique: jest.fn() } } },
         {
           provide: JwtService,
           useValue: { verifyAsync: jest.fn() },

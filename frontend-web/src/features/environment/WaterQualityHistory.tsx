@@ -743,7 +743,7 @@ export default function WaterQualityHistory({
                   {/* Card Footer: Detail Link indicator */}
                   <div className="flex items-center justify-end pt-3 border-t border-slate-100/60 mt-1">
                     <span className={`text-xs font-bold ${isFarmer ? 'text-teal-600' : 'text-indigo-600'} flex items-center gap-1 group-hover:translate-x-0.5 transition-transform`}>
-                      <Eye className="w-3.5 h-3.5" /> Chi tiết & Đánh giá AI
+                      <Eye className="w-3.5 h-3.5" /> Chi tiết & Đánh giá
                     </span>
                   </div>
                 </div>
@@ -789,7 +789,7 @@ export default function WaterQualityHistory({
             <div className="px-6 py-4 border-b border-slate-100 flex items-start justify-between bg-slate-50/70 flex-shrink-0">
               <div>
                 <div className="flex items-center gap-2">
-                  <span className={`text-[10px] font-extrabold ${themeText500} uppercase tracking-widest`}>Chi tiết bản ghi & Đánh giá AI</span>
+                  <span className={`text-[10px] font-extrabold ${themeText500} uppercase tracking-widest`}>Chi tiết bản ghi & Đánh giá của Bác sĩ Tôm</span>
                   {getStatusBadge(selectedRecord.overallStatus)}
                 </div>
                 <h3 className="text-xl font-bold text-slate-800 mt-0.5 flex flex-wrap items-center gap-2">
@@ -876,7 +876,7 @@ export default function WaterQualityHistory({
               <div className="p-4 bg-indigo-50/50 border border-indigo-100 rounded-2xl space-y-3">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2 text-xs font-bold text-indigo-950">
-                    <Sparkles className="w-4 h-4 text-indigo-600 animate-pulse" /> Đánh Giá Chuyên Sâu & Khuyến Nghị AI
+                    <Sparkles className="w-4 h-4 text-indigo-600 animate-pulse" /> Đánh Giá & Khuyến Nghị Của Bác Sĩ Tôm
                   </div>
                   <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-indigo-100 text-indigo-700">
                     {selectedRecord.overallStatus === 'Optimal' ? 'Sinh trưởng tối ưu' : selectedRecord.overallStatus === 'Warning' ? 'Cần theo dõi sát' : 'Cần xử lý khẩn cấp'}

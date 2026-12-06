@@ -24,7 +24,7 @@ export default function RestoreAccountModal({ pending, onRestored, onCancel }: P
       const res = await fetch(`${apiUrl}/api/auth/restore-account`, {
         method: 'POST',
         credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'X-Auth-Transport': 'cookie' },
         body: JSON.stringify({ restoreToken: pending.restoreToken }),
       });
       const data = await res.json();

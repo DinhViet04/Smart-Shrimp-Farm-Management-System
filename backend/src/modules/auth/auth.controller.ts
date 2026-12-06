@@ -1,5 +1,6 @@
 import {
   Controller,
+  Headers,
   Post,
   Get,
   Body,
@@ -39,10 +40,12 @@ export class AuthController {
   async register(
     @Body() dto: RegisterDto,
     @Res({ passthrough: true }) response: Response,
+    @Headers('x-auth-transport') transport?: string,
   ) {
     return this.attachRefreshCookie(
       await this.authService.register(dto),
       response,
+      transport,
     );
   }
 
@@ -52,10 +55,12 @@ export class AuthController {
   async login(
     @Body() dto: LoginDto,
     @Res({ passthrough: true }) response: Response,
+    @Headers('x-auth-transport') transport?: string,
   ) {
     return this.attachRefreshCookie(
       await this.authService.login(dto),
       response,
+      transport,
     );
   }
 
@@ -65,6 +70,7 @@ export class AuthController {
   async googleLogin(
     @Body() dto: GoogleLoginDto,
     @Res({ passthrough: true }) response: Response,
+    @Headers('x-auth-transport') transport?: string,
   ) {
     const result = await this.authService.loginWithGoogle(
       dto.credential,
@@ -75,7 +81,7 @@ export class AuthController {
       response.setHeader('Cache-Control', 'no-store');
       return result;
     }
-    return this.attachRefreshCookie(result, response);
+    return this.attachRefreshCookie(result, response, transport);
   }
 
   @Post('google/complete')
@@ -84,6 +90,7 @@ export class AuthController {
   async completeGoogleSignup(
     @Body() dto: CompleteGoogleSignupDto,
     @Res({ passthrough: true }) response: Response,
+    @Headers('x-auth-transport') transport?: string,
   ) {
     return this.attachRefreshCookie(
       await this.authService.completeGoogleSignup(
@@ -92,6 +99,7 @@ export class AuthController {
         dto.inviteToken,
       ),
       response,
+      transport,
     );
   }
 
@@ -101,10 +109,12 @@ export class AuthController {
   async restoreAccount(
     @Body() dto: RestoreAccountDto,
     @Res({ passthrough: true }) response: Response,
+    @Headers('x-auth-transport') transport?: string,
   ) {
     return this.attachRefreshCookie(
       await this.authService.restoreAccount(dto.restoreToken),
       response,
+      transport,
     );
   }
 
@@ -129,13 +139,14 @@ export class AuthController {
     @Req() request: Request,
     @Res({ passthrough: true }) response: Response,
     @Body('refreshToken') bodyToken?: string,
+    @Headers('x-auth-transport') transport?: string,
   ) {
-    const token = this.getRefreshCookie(request) || bodyToken;
+    const token = bodyToken || this.getRefreshCookie(request);
     if (!bodyToken) {
       this.assertCsrfHeader(request);
     }
     const result = await this.authService.refreshToken(token ?? '');
-    return this.attachRefreshCookie(result, response);
+    return this.attachRefreshCookie(result, response, !bodyToken ? 'cookie' : transport);
   }
 
   @UseGuards(JwtAuthGuard)
@@ -151,7 +162,7 @@ export class AuthController {
     @Res({ passthrough: true }) response: Response,
     @Body('refreshToken') bodyToken?: string,
   ) {
-    const token = this.getRefreshCookie(request) || bodyToken;
+    const token = bodyToken || this.getRefreshCookie(request);
     if (!bodyToken) {
       this.assertCsrfHeader(request);
     }
@@ -192,13 +203,18 @@ export class AuthController {
   private attachRefreshCookie<T extends { refreshToken: string }>(
     result: T,
     response: Response,
-  ): T {
-    response.cookie(
-      'ssfm_refresh_token',
-      result.refreshToken,
-      this.getCookieOptions(),
-    );
+    transport?: string,
+  ): T | Omit<T, 'refreshToken'> {
     response.setHeader('Cache-Control', 'no-store');
+    if (transport === 'cookie') {
+      response.cookie(
+        'ssfm_refresh_token',
+        result.refreshToken,
+        this.getCookieOptions(),
+      );
+      const { refreshToken, ...body } = result;
+      return body;
+    }
     return result;
   }
 
@@ -209,7 +225,11 @@ export class AuthController {
     for (const part of rawCookie.split(';')) {
       const [name, ...valueParts] = part.trim().split('=');
       if (name === 'ssfm_refresh_token') {
-        return decodeURIComponent(valueParts.join('='));
+        try {
+          return decodeURIComponent(valueParts.join('='));
+        } catch {
+          throw new ForbiddenException('Cookie xác thực không hợp lệ');
+        }
       }
     }
     return undefined;

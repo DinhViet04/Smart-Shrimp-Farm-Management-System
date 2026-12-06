@@ -134,7 +134,7 @@ export default function HomePage() {
 
             {/* Links */}
             <div className="hidden md:flex space-x-7 lg:space-x-9 items-center">
-              {['Quy trình nuôi', 'Bản đồ', 'Tính năng', 'Trợ lý AI'].map((item, idx) => {
+              {['Quy trình nuôi', 'Bản đồ', 'Tính năng', 'Trợ lý Tôm'].map((item, idx) => {
                 const sectionId = item.toLowerCase().replace(/ /g, '-');
                 const isActive = activeSection === sectionId;
 

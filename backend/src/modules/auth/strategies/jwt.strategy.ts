@@ -8,6 +8,7 @@ export interface JwtPayload {
   sub: string;
   email: string;
   role: string;
+  type?: string;
 }
 
 @Injectable()
@@ -29,6 +30,9 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
   }
 
   async validate(payload: JwtPayload) {
+    if (!payload.sub || (payload.type && payload.type !== 'access')) {
+      throw new UnauthorizedException('Token không hợp lệ');
+    }
     const user = await this.usersService.findById(payload.sub);
     if (!user || user.deletedAt) {
       throw new UnauthorizedException('User không tồn tại');

@@ -72,6 +72,7 @@ export class ChatGroupsController {
       dto.content || '',
       this.getAuthUser(req),
       {
+        clientMessageId: dto.clientMessageId,
         attachmentUrl: dto.attachmentUrl,
         attachmentName: dto.attachmentName,
         attachmentType: dto.attachmentType,

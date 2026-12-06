@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback, useContext, useRef, useMemo } from 'react';
 import {
+  AppState,
   View,
   Text,
   StyleSheet,
@@ -51,6 +52,7 @@ import {
   MobileChatMessage,
 } from '../services/chatGroupService';
 import { farmService } from '../services/farmService';
+import { configureSocketAuth } from '../services/socketAuth';
 
 const ROLE_BADGE: Record<string, { label: string; color: string; bg: string }> = {
   FARM_MANAGER: { label: 'Quản lý trại', color: '#1d4ed8', bg: '#dbeafe' },
@@ -269,6 +271,19 @@ export default function ChatGroupScreen() {
     }
   }, [selectedGroupId, loadMessages]);
 
+  useEffect(() => {
+    if (!selectedGroupId) return;
+    const refresh = () => { void loadMessages(selectedGroupId, true); };
+    const timer = setInterval(refresh, 10 * 60_000);
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') refresh();
+    });
+    return () => {
+      clearInterval(timer);
+      subscription.remove();
+    };
+  }, [selectedGroupId, loadMessages]);
+
   const userTokenRef = useRef<string | null>(userToken);
   useEffect(() => {
     userTokenRef.current = userToken;
@@ -290,6 +305,7 @@ export default function ChatGroupScreen() {
       reconnectionDelay: 1000,
     });
     socketRef.current = socket;
+    const cleanupSocketAuth = configureSocketAuth(socket);
 
     socket.on('connect', () => {
       void loadGroups(true);
@@ -397,6 +413,7 @@ export default function ChatGroupScreen() {
     });
 
     return () => {
+      cleanupSocketAuth();
       socketRef.current = null;
       socket.disconnect();
     };
@@ -593,11 +610,12 @@ export default function ChatGroupScreen() {
         const created = await new Promise<MobileChatMessage>(
           (resolve, reject) => {
             socket
-              .timeout(4000)
+              .timeout(15000)
               .emit(
                 'sendChatMessage',
                 {
                   groupId: activeGroup.id,
+                  clientMessageId: tempId,
                   content: trimmed,
                   ...(uploadedAttachment || {}),
                   ...(replyTarget ? { replyToId: replyTarget.id } : {}),
@@ -624,6 +642,7 @@ export default function ChatGroupScreen() {
             trimmed,
             uploadedAttachment,
             replyTarget?.id,
+            tempId,
           ),
         );
         applyCreatedMessage(created);
@@ -633,6 +652,7 @@ export default function ChatGroupScreen() {
           trimmed,
           uploadedAttachment,
           replyTarget?.id,
+          tempId,
         );
         applyCreatedMessage(created);
       }

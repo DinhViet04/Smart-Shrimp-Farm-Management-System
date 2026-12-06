@@ -144,3 +144,58 @@ describe('ChatbotService – OpenAI phân loại muốn cho ăn / chỉ hỏi', 
     expect(create.mock.calls[0][0].tool_choice).toEqual({ type: 'function', function: { name: 'draft_record_feeding' } });
   });
 });
+
+describe('ChatbotService – AI điều trị sức khỏe tôm (SHRIMP_TREATMENT)', () => {
+  const makeService = (farmIds: string[]) => {
+    const prisma = {
+      pond: {
+        findUnique: jest.fn().mockResolvedValue({
+          name: 'Ao 1', areaSize: 1000, depth: 1.5, farmId: 'f1', farm: { name: 'Trại A' },
+        }),
+      },
+      inventory: {
+        findMany: jest.fn().mockResolvedValue([
+          { itemName: 'Men tiêu hóa Bio', category: 'MEDICINE', quantity: 5, unit: 'kg', description: 'Đường ruột' },
+          { itemName: 'Iodine 90', category: 'CHEMICAL', quantity: 0, unit: 'lít', description: 'Sát trùng' },
+        ]),
+      },
+    };
+    const agentActionService = { handleAgentConversation: jest.fn() };
+    const chatDataScope = { resolveScope: jest.fn().mockResolvedValue({ userId: 'u1', role: 'TECHNICIAN', farmIds }) };
+    const create = jest.fn().mockResolvedValue({ choices: [{ message: { content: '1. Chẩn đoán...' } }] });
+    const service = new ChatbotService(
+      prisma as any, {} as any, {} as any, agentActionService as any, {} as any, chatDataScope as any, {} as any,
+    );
+    (service as any).openai = { chat: { completions: { create } } };
+    return { service, create, agentActionService };
+  };
+
+  it('gọi thẳng OpenAI với kho thực tế, chỉ liệt kê hàng còn tồn', async () => {
+    const { service, create, agentActionService } = makeService(['f1']);
+
+    const res = await service.ask(
+      { question: 'Phác đồ đợt 1?', pondId: 'pond-1', mode: 'SHRIMP_TREATMENT' },
+      { userId: 'u1', role: 'TECHNICIAN' },
+    );
+
+    expect(res.answer).toBe('1. Chẩn đoán...');
+    expect(agentActionService.handleAgentConversation).not.toHaveBeenCalled();
+    const systemPrompt = create.mock.calls[0][0].messages[0].content as string;
+    expect(systemPrompt).toContain('"Men tiêu hóa Bio"');
+    expect(systemPrompt).not.toContain('Iodine 90'); // hết tồn -> không coi là có sẵn
+    expect(systemPrompt).toContain('Số lượng cần nhập');
+    expect(systemPrompt).toContain('1500 m³');
+  });
+
+  it('không dùng dữ liệu ao ngoài phạm vi trang trại của người dùng', async () => {
+    const { service, create } = makeService(['other-farm']);
+
+    const res = await service.ask(
+      { question: 'Phác đồ?', pondId: 'pond-1', mode: 'SHRIMP_TREATMENT' },
+      { userId: 'u1', role: 'TECHNICIAN' },
+    );
+
+    expect(res.answer).toContain('không có quyền');
+    expect(create).not.toHaveBeenCalled();
+  });
+});

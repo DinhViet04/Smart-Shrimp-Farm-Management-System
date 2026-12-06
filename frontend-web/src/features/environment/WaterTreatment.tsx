@@ -848,7 +848,7 @@ export default function WaterTreatment({
                           className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-700 hover:to-blue-700 text-white font-bold text-xs transition-all shadow-sm shadow-indigo-600/20 cursor-pointer"
                         >
                           <Wrench className="w-3.5 h-3.5" />
-                          <span>Xử lý & Xuất kho (Gợi ý AI)</span>
+                          <span>Xử lý & Xuất kho (Gợi ý Bác sĩ Tôm)</span>
                           <ArrowRight className="w-3.5 h-3.5" />
                         </button>
                       ) : (

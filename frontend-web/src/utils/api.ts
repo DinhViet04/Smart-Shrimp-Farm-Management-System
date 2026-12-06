@@ -4,28 +4,22 @@ let refreshRequest: Promise<string | null> | null = null;
 
 export const refreshAccessToken = () => {
   if (!refreshRequest) {
-    const storedRefreshToken = localStorage.getItem('refreshToken');
+    localStorage.removeItem('refreshToken');
     const headers: Record<string, string> = {
       'X-SSFM-CSRF': '1',
+      'X-Auth-Transport': 'cookie',
     };
-    if (storedRefreshToken) {
-      headers['Content-Type'] = 'application/json';
-    }
 
     refreshRequest = fetch(`${apiUrl}/api/auth/refresh`, {
       method: 'POST',
       credentials: 'include',
       headers,
-      body: storedRefreshToken ? JSON.stringify({ refreshToken: storedRefreshToken }) : undefined,
     })
       .then(async (response) => {
         if (!response.ok) return null;
         const data = await response.json();
         if (data.accessToken) {
           localStorage.setItem('accessToken', data.accessToken);
-        }
-        if (data.refreshToken) {
-          localStorage.setItem('refreshToken', data.refreshToken);
         }
         return data.accessToken as string;
       })
@@ -42,6 +36,7 @@ export const apiFetch = async (url: string, options: RequestInit = {}) => {
   
   // Create Headers object to manipulate headers easily
   const headers = new Headers(options.headers || {});
+  headers.set('X-Auth-Transport', 'cookie');
   
   // Set default Content-Type to application/json if not set and body is string
   if (!headers.has('Content-Type') && typeof options.body === 'string') {

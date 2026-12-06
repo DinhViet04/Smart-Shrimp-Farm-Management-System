@@ -1,6 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { io, Socket } from 'socket.io-client';
 import { API_BASE_URL } from '../config/api';
+import { configureSocketAuth } from './socketAuth';
 
 /** Tên các nhóm dữ liệu backend phát qua sự kiện `dataChanged`. */
 export type RealtimeResource =
@@ -38,6 +39,7 @@ type ReconnectListener = () => void;
 
 let socket: Socket | null = null;
 let socketToken: string | null = null;
+let cleanupSocketAuth: (() => void) | null = null;
 let hasConnectedOnce = false;
 const listeners = new Set<Listener>();
 const reconnectListeners = new Set<ReconnectListener>();
@@ -45,6 +47,7 @@ const reconnectListeners = new Set<ReconnectListener>();
 function ensureSocket(token: string): Socket {
   // Đổi tài khoản → mở kết nối mới.
   if (socket && socketToken !== token) {
+    cleanupSocketAuth?.();
     socket.disconnect();
     socket = null;
   }
@@ -64,6 +67,7 @@ function ensureSocket(token: string): Socket {
     reconnectionDelay: 1000,
     reconnectionDelayMax: 10000,
   });
+  cleanupSocketAuth = configureSocketAuth(socket);
 
   socket.on('connect', () => {
     // Có thể đã bỏ lỡ sự kiện khi mất mạng → yêu cầu các màn hình tải lại.
@@ -111,6 +115,8 @@ export function subscribeDataChanged(
 
 /** Đóng kết nối realtime (gọi khi đăng xuất). */
 export function disconnectRealtime() {
+  cleanupSocketAuth?.();
+  cleanupSocketAuth = null;
   if (socket) {
     socket.disconnect();
     socket = null;

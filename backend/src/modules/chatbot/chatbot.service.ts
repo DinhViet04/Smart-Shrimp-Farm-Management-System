@@ -386,6 +386,12 @@ export class ChatbotService implements OnModuleInit {
       return { answer: 'Vui lòng nhập câu hỏi của bạn.' };
     }
 
+    // Màn hình điều trị sức khỏe tôm: luôn trả lời bằng OpenAI với kho thuốc/hóa chất THỰC TẾ của trang trại
+    if (dto.mode === 'SHRIMP_TREATMENT' && this.openai) {
+      const treatmentAnswer = await this.answerShrimpTreatment(question, currentUser, dto);
+      if (treatmentAnswer) return treatmentAnswer;
+    }
+
     let targetPondName = '';
     let pondContextPayload: any = null;
     let pondRealtimeContext = '';
@@ -832,6 +838,136 @@ NGUYÊN TẮC XỬ LÝ NGUỒN TRI THỨC (BẮT BUỘC TUÂN THỦ):
    * Vòng lặp tool-calling: AI quyết định gọi công cụ tra cứu dữ liệu lịch sử.
    * Trả về null nếu câu hỏi là kiến thức chung (để luồng RAG hiện có xử lý).
    */
+  /**
+   * Trả lời cho màn hình điều trị sức khỏe tôm (mode SHRIMP_TREATMENT).
+   * Khác xử lý môi trường nước: điều trị BỆNH TÔM nhiều đợt. Luôn đối chiếu kho thuốc/hóa chất thực tế:
+   * ưu tiên dùng hàng có sẵn (kể cả hàng thay thế cùng công dụng), chỉ đề xuất nhập những gì kho không đáp ứng được.
+   * Trả về null nếu OpenAI lỗi -> rơi về luồng trả lời chung.
+   */
+  private async answerShrimpTreatment(
+    question: string,
+    currentUser: AuthUser,
+    dto: AskChatbotDto,
+  ) {
+    if (!this.openai) return null;
+    const scope = await this.chatDataScope.resolveScope(currentUser);
+    const canSeeFarm = (farmId: string) =>
+      scope.farmIds === undefined || scope.farmIds.includes(farmId);
+
+    const pond = dto.pondId
+      ? await this.prisma.pond
+          .findUnique({
+            where: { id: dto.pondId },
+            select: { name: true, areaSize: true, depth: true, farmId: true, farm: { select: { name: true } } },
+          })
+          .catch(() => null)
+      : null;
+    if (pond && !canSeeFarm(pond.farmId)) {
+      return { answer: 'Bạn không có quyền truy cập dữ liệu ao nuôi này.', sources: [] };
+    }
+
+    const inventory = pond
+      ? await this.prisma.inventory
+          .findMany({
+            where: {
+              farmId: pond.farmId,
+              deletedAt: null,
+              category: { in: ['MEDICINE', 'CHEMICAL'] },
+            },
+            select: { itemName: true, category: true, quantity: true, unit: true, description: true },
+            orderBy: [{ category: 'asc' }, { itemName: 'asc' }],
+          })
+          .catch(() => [])
+      : [];
+
+    const inStock = inventory.filter((i) => i.quantity > 0);
+    const inventoryText = inStock.length
+      ? inStock
+          .map(
+            (i) =>
+              `- "${i.itemName}" | ${i.category === 'MEDICINE' ? 'Thuốc / Men vi sinh' : 'Hóa chất / Khoáng'} | Tồn: ${i.quantity} ${i.unit}${
+                i.description ? ` | Công dụng: ${i.description}` : ''
+              }`,
+          )
+          .join('\n')
+      : '(Kho hiện KHÔNG có thuốc / hóa chất nào còn tồn)';
+    const volume = pond ? Math.round(pond.areaSize * pond.depth * 10) / 10 : null;
+
+    const systemPrompt = `Bạn là Bác sĩ Tôm của hệ thống Smart Shrimp Farm Management, trả lời bằng tiếng Việt. Xưng là "Bác sĩ Tôm"; không tự nhận hay nhắc mình là AI / trí tuệ nhân tạo / chatbot.
+${this.buildModeHint()}
+${pond ? `AO ĐANG ĐIỀU TRỊ: ${pond.name} (${pond.farm?.name || ''}) — Diện tích ${pond.areaSize} m², độ sâu ${pond.depth} m, thể tích nước ≈ ${volume} m³.` : ''}
+
+KHO THUỐC & HÓA CHẤT THỰC TẾ CỦA TRANG TRẠI (chỉ những mặt hàng còn tồn):
+${inventoryText}
+
+QUY TẮC ĐỐI CHIẾU KHO (BẮT BUỘC):
+A. Với mỗi nhu cầu điều trị (diệt khuẩn, men tiêu hóa, gan tụy, khoáng, vitamin, sát trùng, xử lý đáy...), XEM KHO TRƯỚC:
+   - Có đúng sản phẩm hoặc sản phẩm KHÁC nhưng CÙNG CÔNG DỤNG dùng được -> dùng hàng trong kho. Ghi ĐÚNG NGUYÊN VĂN tên mặt hàng như trong danh sách kho. Nếu là hàng thay thế thì thêm dòng "Thay thế cho: <thuốc chuẩn>".
+   - Không dùng hàng kho nếu không phù hợp chuyên môn (sai công dụng, chống chỉ định).
+B. CHỈ khi KHÔNG có mặt hàng nào trong kho đáp ứng được nhu cầu đó -> đưa vào nhóm cần nhập: tên thuốc/hoạt chất, công dụng, liều lượng, cách dùng và "Số lượng cần nhập" đủ cho cả liệu trình đợt này (tính theo thể tích ao hoặc lượng thức ăn).
+C. Không đưa vào nhóm cần nhập một mặt hàng mà kho đã có đủ. Liều dùng của hàng trong kho không được vượt tồn kho; nếu tồn không đủ cả liệu trình thì dùng phần đang có và ghi phần thiếu vào nhóm cần nhập.
+
+ĐỊNH DẠNG MỤC 2 (để hệ thống tự đọc và áp dụng vào đơn thuốc):
+2. Đối chiếu kho trang trại:
+✅ CÓ SẴN TRONG KHO
+- **<tên đúng như trong kho>**
+  - Tồn kho: <số lượng đơn vị>
+  - Công dụng: ...
+  - Liều lượng: ... (tổng lượng dùng cho đợt này, cùng đơn vị với tồn kho)
+  - Cách dùng: ...
+⚠️ KHO HIỆN CHƯA CÓ - Cần mua bổ sung
+- **<tên thuốc / hoạt chất cần nhập>**
+  - Công dụng: ...
+  - Liều lượng: ...
+  - Số lượng cần nhập: ...
+  - Cách dùng: ...
+Nếu một nhóm không có mặt hàng nào thì ghi "(Không có)" dưới tiêu đề nhóm đó.
+Không thêm ghi chú về nguồn tham khảo ở cuối câu trả lời.`;
+
+    try {
+      const completion = await this.openai.chat.completions.create({
+        model: 'gpt-4o-mini',
+        messages: [
+          { role: 'system', content: systemPrompt },
+          ...(dto.history || []).slice(-6).map((h) => ({
+            role: (h.sender === 'user' ? 'user' : 'assistant') as 'user' | 'assistant',
+            content: String(h.text || '').slice(0, 3000),
+          })),
+          { role: 'user', content: question },
+        ],
+        temperature: 0.3,
+      });
+      const answer = completion.choices[0]?.message?.content?.trim();
+      if (!answer) return null;
+      return {
+        answer: this.stripReferenceSources(answer),
+        sources: [],
+        hasLocalKnowledge: false,
+        sourceType: 'OPENAI_KNOWLEDGE',
+        poweredBy: 'SSFM Shrimp Treatment AI (OpenAI)',
+      };
+    } catch (err) {
+      this.logger.error('Shrimp treatment AI failed:', err);
+      return null;
+    }
+  }
+
+  /** Hướng dẫn chuyên môn cho điều trị BỆNH TÔM nhiều đợt (khác xử lý môi trường nước: can thiệp 1 lần theo chỉ số nước). */
+  private buildModeHint(): string {
+    return `
+CHẾ ĐỘ CHUYÊN GIA: BÁC SĨ ĐIỀU TRỊ SỨC KHỎE TÔM (ca điều trị nhiều đợt).
+Đây KHÔNG phải xử lý môi trường nước và KHÔNG phải sự cố trang trại. Áp dụng các quy tắc sau, ưu tiên hơn quy tắc xử lý nước:
+- Trọng tâm là chẩn đoán BỆNH TÔM từ triệu chứng (tấp mé, lờ đờ, bỏ ăn, phân trắng, gan tụy teo/nhạt màu, đốm trắng, đen mang, đục cơ, mềm vỏ...), tỷ lệ tôm bị ảnh hưởng, mức độ và DOC. Môi trường nước chỉ nhắc tới như yếu tố liên quan.
+- Phác đồ theo LIỆU TRÌNH nhiều ngày: thuốc trộn thức ăn (liều theo g hoặc mL trên kg thức ăn, số cữ/ngày), thuốc tạt ao (liều theo thể tích ao), men tiêu hóa, vitamin/khoáng hỗ trợ; ghi rõ số ngày dùng và điều chỉnh lượng cho ăn trong thời gian điều trị.
+- Với thuốc/kháng sinh: nêu THỜI GIAN NGƯNG THUỐC trước thu hoạch; tuyệt đối không đề xuất kháng sinh, hóa chất cấm trong nuôi trồng thủy sản.
+- Nếu có lịch sử các đợt điều trị trước: đánh giá hiệu quả từng đợt rồi đề xuất ĐỢT TIẾP THEO (tiếp tục, đổi thuốc hay giảm liều). Chỉ khuyên hoàn tất ca khi đủ dấu hiệu hết bệnh: tôm bắt mồi lại, ruột đầy, gan tụy màu bình thường, tỷ lệ ảnh hưởng gần 0%.
+- Trình bày đúng 3 mục:
+  1. Chẩn đoán & mức độ nguy cơ (có dòng "Mức độ rủi ro: ...").
+  2. Đối chiếu kho trang trại (thuốc dùng đợt này: hàng có sẵn trước, hàng cần nhập sau).
+  3. Hướng dẫn các bước điều trị đợt này (thời điểm tạt / trộn thức ăn, số ngày, thời gian ngưng thuốc) và tiêu chí đánh giá ở lần kiểm tra lại.
+`;
+  }
+
   private async answerWithDataTools(
     question: string,
     scope: ChatScope,

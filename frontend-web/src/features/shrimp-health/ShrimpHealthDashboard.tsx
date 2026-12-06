@@ -1,10 +1,17 @@
-import { useState, useEffect } from 'react';
-import { ClipboardList, History } from 'lucide-react';
+import { useState, useEffect, useCallback } from 'react';
+import { ClipboardList, History, Stethoscope } from 'lucide-react';
 import CreateShrimpHealth from './CreateShrimpHealth';
 import ShrimpHealthList from './ShrimpHealthList';
+import ShrimpTreatmentList from './ShrimpTreatmentList';
 import type { StoredUser } from '../../types/user';
 
-export type ShrimpHealthSubTab = 'record' | 'incident' | 'history';
+/** 'incident' giữ lại cho tương thích cũ (trang Nông dân "Sự cố & Điều trị") -> mở tab Điều trị */
+export type ShrimpHealthSubTab = 'record' | 'treatment' | 'incident' | 'history';
+
+type ViewTab = 'record' | 'treatment' | 'history';
+
+const toViewTab = (tab?: ShrimpHealthSubTab): ViewTab | undefined =>
+  tab === 'incident' ? 'treatment' : tab;
 
 interface ShrimpHealthDashboardProps {
   viewOnly?: boolean;
@@ -13,7 +20,6 @@ interface ShrimpHealthDashboardProps {
   initialSubTab?: ShrimpHealthSubTab;
   initialIncidentSubTab?: 'board' | 'history';
   role?: 'ADMIN' | 'FARM_MANAGER' | 'TECHNICIAN' | 'FARMER';
-  onOpenIncidentTab?: () => void;
 }
 
 export default function ShrimpHealthDashboard({
@@ -22,7 +28,6 @@ export default function ShrimpHealthDashboard({
   initialPondId,
   initialSubTab,
   role,
-  onOpenIncidentTab,
 }: ShrimpHealthDashboardProps) {
   const [currentUser, setCurrentUser] = useState<StoredUser | null>(() => {
     try {
@@ -36,18 +41,24 @@ export default function ShrimpHealthDashboard({
   const userRole = role || currentUser?.role || (viewOnly ? 'FARMER' : 'TECHNICIAN');
   const canRecord = !viewOnly && userRole !== 'FARMER' && userRole !== 'FARM_MANAGER' && userRole !== 'ADMIN';
 
-  const [subTab, setSubTab] = useState<'record' | 'history'>(() => {
+  const [subTab, setSubTab] = useState<ViewTab>(() => {
+    const requested = toViewTab(initialSubTab);
+    if (requested === 'treatment' || requested === 'history') return requested;
     if (!canRecord) return 'history';
-    if (initialSubTab === 'history') return 'history';
     if (initialPondId && !initialSubTab) return 'history';
     return 'record';
   });
+  // Ca điều trị cần mở ngay (sau khi Kỹ thuật viên ghi nhận bất thường)
+  const [openCaseId, setOpenCaseId] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!canRecord) {
+    const requested = toViewTab(initialSubTab);
+    if (requested === 'treatment' || requested === 'history') {
+      setSubTab(requested);
+    } else if (!canRecord) {
       setSubTab('history');
-    } else if (initialSubTab === 'record' || initialSubTab === 'history') {
-      setSubTab(initialSubTab);
+    } else if (requested === 'record') {
+      setSubTab('record');
     }
   }, [initialSubTab, canRecord]);
 
@@ -69,17 +80,16 @@ export default function ShrimpHealthDashboard({
     }
   }, []);
 
-  const handleNavigateToIncident = () => {
-    if (onOpenIncidentTab) {
-      onOpenIncidentTab();
-    } else {
-      setSubTab('history');
-    }
-  };
-
   const handleNavigateToHistory = () => {
     setSubTab('history');
   };
+
+  const handleNavigateToTreatment = (caseId?: string | null) => {
+    setOpenCaseId(caseId ?? null);
+    setSubTab('treatment');
+  };
+
+  const clearOpenCase = useCallback(() => setOpenCaseId(null), []);
 
   const isFarmer = userRole === 'FARMER';
   const activeTabClass = isFarmer
@@ -90,9 +100,9 @@ export default function ShrimpHealthDashboard({
 
   return (
     <div className="w-full max-w-7xl mx-auto space-y-6">
-      {/* ── Sub Navigation Tabs (Chỉ hiện khi có quyền ghi kiểm tra định kỳ) ── */}
-      {canRecord && (
-        <div className="flex border-b border-slate-200 gap-6 overflow-x-auto">
+      {/* ── Sub Navigation Tabs (tab Kiểm tra chỉ hiện khi có quyền ghi) ── */}
+      <div className="flex border-b border-slate-200 gap-6 overflow-x-auto">
+        {canRecord && (
           <button
             onClick={() => setSubTab('record')}
             className={`pb-3.5 text-sm font-bold flex items-center gap-2 transition-all outline-none border-b-2 whitespace-nowrap cursor-pointer ${
@@ -104,28 +114,46 @@ export default function ShrimpHealthDashboard({
             <ClipboardList className="w-4 h-4" />
             Kiểm tra sức khỏe
           </button>
+        )}
 
-          <button
-            onClick={() => setSubTab('history')}
-            className={`pb-3.5 text-sm font-bold flex items-center gap-2 transition-all outline-none border-b-2 whitespace-nowrap cursor-pointer ${
-              subTab === 'history'
-                ? activeTabClass
-                : 'border-transparent text-slate-500 hover:text-slate-800'
-            }`}
-          >
-            <History className="w-4 h-4" />
-            Nhật ký kiểm tra định kỳ
-          </button>
-        </div>
-      )}
+        <button
+          onClick={() => setSubTab('treatment')}
+          className={`pb-3.5 text-sm font-bold flex items-center gap-2 transition-all outline-none border-b-2 whitespace-nowrap cursor-pointer ${
+            subTab === 'treatment'
+              ? activeTabClass
+              : 'border-transparent text-slate-500 hover:text-slate-800'
+          }`}
+        >
+          <Stethoscope className="w-4 h-4" />
+          Quá trình điều trị
+        </button>
+
+        <button
+          onClick={() => setSubTab('history')}
+          className={`pb-3.5 text-sm font-bold flex items-center gap-2 transition-all outline-none border-b-2 whitespace-nowrap cursor-pointer ${
+            subTab === 'history'
+              ? activeTabClass
+              : 'border-transparent text-slate-500 hover:text-slate-800'
+          }`}
+        >
+          <History className="w-4 h-4" />
+          Nhật ký kiểm tra định kỳ
+        </button>
+      </div>
 
       {/* ── Active Component View ─────────────────────────────────────────── */}
       <div className="animate-in fade-in duration-300">
         {subTab === 'record' && canRecord ? (
           <CreateShrimpHealth
-            onNavigateToIncident={handleNavigateToIncident}
             onNavigateToHistory={handleNavigateToHistory}
+            onNavigateToTreatment={handleNavigateToTreatment}
             isFarmer={isFarmer}
+          />
+        ) : subTab === 'treatment' ? (
+          <ShrimpTreatmentList
+            role={userRole}
+            initialCaseId={openCaseId}
+            onCaseOpened={clearOpenCase}
           />
         ) : (
           <ShrimpHealthList

@@ -689,7 +689,6 @@ export default function HomePage() {
                 {[
                   'Đăng nhập Portal',
                   'Tài liệu API',
-                  'Hướng dẫn sử dụng',
                   'Hỏi đáp (FAQ)'
                 ].map((item, idx) => (
                   <li key={idx}>
@@ -699,6 +698,12 @@ export default function HomePage() {
                     </a>
                   </li>
                 ))}
+                <li>
+                  <Link to="/huong-dan" className="group text-slate-400 hover:text-white text-sm flex items-start gap-2 transition-all duration-300">
+                    <ChevronRight className="w-3.5 h-3.5 mt-1 shrink-0 text-slate-600 group-hover:text-white transition-colors" />
+                    <span className="group-hover:translate-x-1 transition-transform duration-300">Hướng dẫn sử dụng</span>
+                  </Link>
+                </li>
               </ul>
             </div>
           </div>

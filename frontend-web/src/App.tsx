@@ -7,6 +7,7 @@ const HomePage = lazy(() => import('./pages/HomePage'));
 const LoginPage = lazy(() => import('./pages/LoginPage'));
 const RegisterPage = lazy(() => import('./pages/RegisterPage'));
 const ForgotPasswordPage = lazy(() => import('./pages/ForgotPasswordPage'));
+const UserGuidePage = lazy(() => import('./pages/UserGuidePage'));
 const Dashboard = lazy(() => import('./pages/Dashboard'));
 const AdminDashboard = lazy(() => import('./pages/AdminDashboard'));
 const FarmerDashboard = lazy(() => import('./pages/FarmerDashboard'));
@@ -31,6 +32,7 @@ function App() {
           <Route path="/login" element={<LoginPage />} />
           <Route path="/register" element={<RegisterPage />} />
           <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+          <Route path="/huong-dan" element={<UserGuidePage />} />
 
         {/* Protected Routes for Admin */}
         <Route element={<ProtectedRoute allowedRoles={['ADMIN']} />}>

@@ -37,6 +37,8 @@ import {
   X,
 } from "lucide-react";
 import NotificationDropdown from "../components/NotificationDropdown";
+import SupportMenu from "../components/SupportMenu";
+import { isSupportTab, type SupportTab } from "../components/supportNavigation";
 import LoadingMotion from "../components/LoadingMotion";
 import { chatbotService, type KnowledgeDoc } from "../services/chatbot.service";
 import { apiFetch, logoutSession } from "../utils/api";
@@ -44,6 +46,7 @@ import { useRealtimeRefresh } from "../hooks/useRealtimeRefresh";
 import { useActionBadgeCounts } from "../hooks/useActionBadgeCounts";
 
 const AccountSettings = lazy(() => import("../components/AccountSettings"));
+const SupportContent = lazy(() => import("../components/SupportContent"));
 const FarmList = lazy(() => import("../features/farms/FarmList"));
 const PondCropDashboard = lazy(() => import("../components/PondCropDashboard"));
 const IncidentDashboard = lazy(
@@ -57,6 +60,7 @@ type PendingUserChange = {
   value: Role | boolean;
 };
 type AdminTab =
+  | SupportTab
   | "Tổng quan"
   | "Người dùng"
   | "Workspace"
@@ -323,10 +327,8 @@ export default function AdminDashboard() {
   const actionBadges = useActionBadgeCounts("ADMIN");
   const [activeTab, setActiveTab] = useState<AdminTab>(() => {
     const saved = localStorage.getItem("adminActiveTab") as AdminTab | null;
-    return [...navItems.map((item) => item.label), "Cài đặt"].includes(
-      saved || "",
-    )
-      ? saved!
+    return saved && (isSupportTab(saved) || saved === "Cài đặt" || navItems.some(({ label }) => label === saved))
+      ? saved
       : "Tổng quan";
   });
 
@@ -480,6 +482,9 @@ export default function AdminDashboard() {
             </button>
           </div>
         </nav>
+        <div className={`shrink-0 px-4 pb-2 ${isSidebarCollapsed ? "lg:px-2" : ""}`}>
+          <SupportMenu activeTab={activeTab} onSelect={changeTab} collapsed={isSidebarCollapsed} expandedOnMobile />
+        </div>
         <div
           className={`shrink-0 border-t border-slate-100 ${isSidebarCollapsed ? "p-2 lg:py-3" : "p-4"}`}
         >
@@ -610,6 +615,17 @@ export default function AdminDashboard() {
               />
             )}
             {activeTab === "Cài đặt" && <AccountSettings />}
+            {isSupportTab(activeTab) && (
+              <SupportContent
+                activeTab={activeTab}
+                role="ADMIN"
+                onSelect={changeTab}
+                onNavigate={(destination) => {
+                  const item = navItems.find(({ label }) => label === destination);
+                  if (item) changeTab(item.label);
+                }}
+              />
+            )}
           </Suspense>
         </main>
       </div>

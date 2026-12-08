@@ -16,6 +16,8 @@ import { HarvestCropDto } from './dto/harvest-crop.dto.js';
 import { CloseCycleDto } from './dto/close-cycle.dto.js';
 import { generateHarvestReview } from './crop-review.generator.js';
 
+const MAX_SPLIT_DENSITY = 250;
+
 export interface TrajectoryItem {
   doc: number;
   sr: number;
@@ -1745,13 +1747,17 @@ export class CropsService {
     const pondMap = new Map(targetPonds.map((p) => [p.id, p]));
     for (const dest of dto.destinations) {
       const p = pondMap.get(dest.pondId);
-      if (p && p.areaSize && p.areaSize > 0) {
-        const density = dest.shrimpCount / p.areaSize;
-        if (density > 250) {
-          throw new BadRequestException(
-            `Mật độ thả của ao "${p.name}" (${density.toFixed(1)} con/m²) vượt ngưỡng tối đa cho phép (> 250 con/m²).`,
-          );
-        }
+      if (!p || !Number.isFinite(p.areaSize) || p.areaSize <= 0) {
+        throw new BadRequestException(
+          `Ao "${p?.name ?? dest.pondId}" chưa có diện tích hợp lệ để phân bổ tôm.`,
+        );
+      }
+
+      const capacity = Math.floor(p.areaSize * MAX_SPLIT_DENSITY);
+      if (dest.shrimpCount > capacity) {
+        throw new BadRequestException(
+          `Ao "${p.name}" nhận ${dest.shrimpCount.toLocaleString('vi-VN')} con, vượt sức chứa ${capacity.toLocaleString('vi-VN')} con theo giới hạn ${MAX_SPLIT_DENSITY} con/m².`,
+        );
       }
     }
 

@@ -41,6 +41,8 @@ import {
 
 
 import NotificationDropdown from '../components/NotificationDropdown';
+import SupportMenu from '../components/SupportMenu';
+import { isSupportTab } from '../components/supportNavigation';
 
 import WorkspaceSwitcher from '../components/WorkspaceSwitcher';
 
@@ -55,6 +57,7 @@ import LoadingMotion from '../components/LoadingMotion';
 
 
 const AccountSettings = lazy(() => import('../components/AccountSettings'));
+const SupportContent = lazy(() => import('../components/SupportContent'));
 
 const InventoryManagement = lazy(() => import('../features/inventory/InventoryManagement'));
 
@@ -510,7 +513,9 @@ export default function FarmerDashboard() {
 
         </div>
 
-
+        <div className={`shrink-0 pb-2 ${isSidebarCollapsed ? 'px-2' : 'px-6'}`}>
+          <SupportMenu activeTab={activeTab} onSelect={setActiveTab} collapsed={isSidebarCollapsed} />
+        </div>
 
         {/* Footer / User Profile */}
 
@@ -878,7 +883,14 @@ export default function FarmerDashboard() {
 
           }>
 
-          {activeTab === 'Cài đặt' ? (
+          {isSupportTab(activeTab) ? (
+            <SupportContent
+              activeTab={activeTab}
+              role="FARMER"
+              onSelect={setActiveTab}
+              onNavigate={(tab) => { if (canNavigateTo(tab)) setActiveTab(tab); }}
+            />
+          ) : activeTab === 'Cài đặt' ? (
 
              <AccountSettings
                initialTab={settingsTabRequest.tab}

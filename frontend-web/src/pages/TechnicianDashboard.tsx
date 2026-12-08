@@ -17,6 +17,8 @@ import {
 } from 'lucide-react';
 
 import NotificationDropdown from '../components/NotificationDropdown';
+import SupportMenu from '../components/SupportMenu';
+import { isSupportTab } from '../components/supportNavigation';
 import WorkspaceSwitcher from '../components/WorkspaceSwitcher';
 import TechnicianOverviewDashboard from '../features/growth/TechnicianOverviewDashboard';
 import { type GrowthTabType } from '../features/growth/GrowthHeaderTabs';
@@ -26,6 +28,7 @@ import { useUnreadChatConversations } from '../hooks/useUnreadChatConversations'
 import { useActionBadgeCounts } from '../hooks/useActionBadgeCounts';
 
 const AccountSettings = lazy(() => import('../components/AccountSettings'));
+const SupportContent = lazy(() => import('../components/SupportContent'));
 const EnvironmentDashboard = lazy(() => import('../features/environment/EnvironmentDashboard'));
 const FarmIncidentDashboard = lazy(() => import('../features/incidents/FarmIncidentDashboard'));
 const ShrimpHealthDashboard = lazy(() => import('../features/shrimp-health/ShrimpHealthDashboard'));
@@ -258,6 +261,10 @@ export default function TechnicianDashboard() {
           </nav>
         </div>
 
+        <div className={`shrink-0 pb-2 ${isSidebarCollapsed ? 'px-2' : 'px-6'}`}>
+          <SupportMenu activeTab={activeTab} onSelect={setActiveTab} collapsed={isSidebarCollapsed} />
+        </div>
+
         {/* Footer / User Profile */}
         {isSidebarCollapsed ? (
           <div className="py-2.5 px-2 border-t border-indigo-50/80 flex flex-col items-center gap-2 flex-shrink-0">
@@ -424,7 +431,9 @@ export default function TechnicianDashboard() {
               />
             </div>
           }>
-          {activeTab === 'Cài đặt' ? (
+          {isSupportTab(activeTab) ? (
+            <SupportContent activeTab={activeTab} role="TECHNICIAN" onSelect={setActiveTab} onNavigate={setActiveTab} />
+          ) : activeTab === 'Cài đặt' ? (
             <div className="w-full max-w-7xl mx-auto">
               <AccountSettings
                 initialTab={settingsTabRequest.tab}

@@ -5,6 +5,8 @@ import {
   TrendingUp, HeartPulse, PanelLeftClose, PanelLeftOpen, AlertTriangle, FileDown
 } from 'lucide-react';
 import NotificationDropdown from '../components/NotificationDropdown';
+import SupportMenu from '../components/SupportMenu';
+import { isSupportTab } from '../components/supportNavigation';
 import WorkspaceSwitcher from '../components/WorkspaceSwitcher';
 import WorkspaceOnboardingGate from '../components/WorkspaceOnboardingGate';
 import ManagerDashboardHome from '../features/manager/ManagerDashboardHome';
@@ -16,6 +18,7 @@ import { useActionBadgeCounts } from '../hooks/useActionBadgeCounts';
 import { useRealtimeRefresh } from '../hooks/useRealtimeRefresh';
 
 const AccountSettings = lazy(() => import('../components/AccountSettings'));
+const SupportContent = lazy(() => import('../components/SupportContent'));
 const FarmList = lazy(() => import('../features/farms/FarmList'));
 const PondCropDashboard = lazy(() => import('../components/PondCropDashboard'));
 const EnvironmentDashboard = lazy(() => import('../features/environment/EnvironmentDashboard'));
@@ -403,6 +406,10 @@ export default function Dashboard() {
           </nav>
         </div>
 
+        <div className={`shrink-0 pb-2 ${isSidebarCollapsed ? 'px-2' : 'px-6'}`}>
+          <SupportMenu activeTab={activeTab} onSelect={setActiveTab} collapsed={isSidebarCollapsed} />
+        </div>
+
         {/* Footer / User Profile */}
         {isSidebarCollapsed ? (
           <div className="py-2.5 px-2 border-t border-slate-100/80 flex flex-col items-center gap-2 flex-shrink-0">
@@ -584,7 +591,9 @@ export default function Dashboard() {
               />
             </div>
           }>
-          {activeTab === 'Cài đặt' ? (
+          {isSupportTab(activeTab) ? (
+            <SupportContent activeTab={activeTab} role="FARM_MANAGER" onSelect={setActiveTab} onNavigate={setActiveTab} />
+          ) : activeTab === 'Cài đặt' ? (
             <AccountSettings
               initialTab={settingsTabRequest.tab}
               tabRequestKey={settingsTabRequest.key}

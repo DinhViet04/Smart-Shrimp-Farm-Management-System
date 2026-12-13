@@ -38,7 +38,9 @@ import {
 } from "lucide-react";
 import NotificationDropdown from "../components/NotificationDropdown";
 import SupportMenu from "../components/SupportMenu";
-import { isSupportTab, type SupportTab } from "../components/supportNavigation";
+import SupportTicketAttachment from "../components/SupportTicketAttachment";
+import SupportReplyPublishing from "../features/user-guides/SupportReplyPublishing";
+import { UPDATES_TAB } from "../components/supportNavigation";
 import LoadingMotion from "../components/LoadingMotion";
 import { chatbotService, type KnowledgeDoc } from "../services/chatbot.service";
 import { apiFetch, logoutSession } from "../utils/api";
@@ -47,6 +49,7 @@ import { useActionBadgeCounts } from "../hooks/useActionBadgeCounts";
 
 const AccountSettings = lazy(() => import("../components/AccountSettings"));
 const SupportContent = lazy(() => import("../components/SupportContent"));
+const AdminUserGuides = lazy(() => import("../features/user-guides/AdminUserGuides"));
 const FarmList = lazy(() => import("../features/farms/FarmList"));
 const PondCropDashboard = lazy(() => import("../components/PondCropDashboard"));
 const IncidentDashboard = lazy(
@@ -60,7 +63,7 @@ type PendingUserChange = {
   value: Role | boolean;
 };
 type AdminTab =
-  | SupportTab
+  | typeof UPDATES_TAB
   | "Tổng quan"
   | "Người dùng"
   | "Workspace"
@@ -73,6 +76,7 @@ type AdminTab =
   | "Nhật ký"
   | "Hệ thống"
   | "Hỗ trợ"
+  | "Quản lý hướng dẫn"
   | "Cài đặt";
 interface CurrentUser {
   id: string;
@@ -179,6 +183,7 @@ interface SupportTicket {
   priority: "LOW" | "MEDIUM" | "HIGH" | "URGENT";
   status: "OPEN" | "IN_PROGRESS" | "RESOLVED" | "CLOSED";
   resolution?: string | null;
+  attachment?: { contentType: string } | null;
   createdAt: string;
   workspace: { id: string; name: string } | null;
   requester: { fullName: string; email: string };
@@ -285,6 +290,7 @@ const navGroups: Array<{
         { label: "Nhật ký", icon: ClipboardList },
         { label: "Hệ thống", icon: HeartPulse },
         { label: "Hỗ trợ", icon: LifeBuoy },
+        { label: "Quản lý hướng dẫn", icon: BookOpen },
       ],
     },
   ];
@@ -327,7 +333,7 @@ export default function AdminDashboard() {
   const actionBadges = useActionBadgeCounts("ADMIN");
   const [activeTab, setActiveTab] = useState<AdminTab>(() => {
     const saved = localStorage.getItem("adminActiveTab") as AdminTab | null;
-    return saved && (isSupportTab(saved) || saved === "Cài đặt" || navItems.some(({ label }) => label === saved))
+    return saved && (saved === UPDATES_TAB || saved === "Cài đặt" || navItems.some(({ label }) => label === saved))
       ? saved
       : "Tổng quan";
   });
@@ -483,7 +489,13 @@ export default function AdminDashboard() {
           </div>
         </nav>
         <div className={`shrink-0 px-4 pb-2 ${isSidebarCollapsed ? "lg:px-2" : ""}`}>
-          <SupportMenu activeTab={activeTab} onSelect={changeTab} collapsed={isSidebarCollapsed} expandedOnMobile />
+          <SupportMenu
+            activeTab={activeTab}
+            onSelect={(tab) => { if (tab === UPDATES_TAB) changeTab(tab); }}
+            collapsed={isSidebarCollapsed}
+            expandedOnMobile
+            showGuide={false}
+          />
         </div>
         <div
           className={`shrink-0 border-t border-slate-100 ${isSidebarCollapsed ? "p-2 lg:py-3" : "p-4"}`}
@@ -615,17 +627,8 @@ export default function AdminDashboard() {
               />
             )}
             {activeTab === "Cài đặt" && <AccountSettings />}
-            {isSupportTab(activeTab) && (
-              <SupportContent
-                activeTab={activeTab}
-                role="ADMIN"
-                onSelect={changeTab}
-                onNavigate={(destination) => {
-                  const item = navItems.find(({ label }) => label === destination);
-                  if (item) changeTab(item.label);
-                }}
-              />
-            )}
+            {activeTab === "Quản lý hướng dẫn" && <AdminUserGuides />}
+            {activeTab === UPDATES_TAB && <SupportContent activeTab={activeTab} />}
           </Suspense>
         </main>
       </div>
@@ -2212,7 +2215,7 @@ function SupportView({
   const [resolution, setResolution] = useState("");
   const [loading, setLoading] = useState(true);
   const [updatingStatus, setUpdatingStatus] = useState<
-    SupportTicket["status"] | null
+    SupportTicket["status"] | "REPLY" | null
   >(null);
   const updating = updatingStatus !== null;
   const [statusFilter, setStatusFilter] = useState(initialStatus);
@@ -2405,9 +2408,9 @@ function SupportView({
     setPage(1);
   };
 
-  const update = async (status: SupportTicket["status"]) => {
+  const update = async (status?: SupportTicket["status"]) => {
     if (!selected || updating) return;
-    setUpdatingStatus(status);
+    setUpdatingStatus(status ?? "REPLY");
     try {
       const response = await apiFetch("/api/support-tickets/" + selected.id, {
         method: "PATCH",
@@ -2416,7 +2419,7 @@ function SupportView({
           ...(status === "IN_PROGRESS" && selected.status === "OPEN"
             ? { assignedToId: currentAdminId }
             : {}),
-          ...(status === "RESOLVED" ? { resolution } : {}),
+          ...(status === "RESOLVED" || !status ? { resolution } : {}),
         }),
       });
       if (!response.ok)
@@ -2424,13 +2427,13 @@ function SupportView({
           await responseError(response, "Không thể cập nhật ticket"),
         );
       const updated = (await response.json()) as Partial<SupportTicket>;
-      const merged: SupportTicket = { ...selected, ...updated, status };
+      const merged: SupportTicket = { ...selected, ...updated };
       setItems((current) =>
         current.map((ticket) => (ticket.id === merged.id ? merged : ticket)),
       );
       if (status === "CLOSED") setSelected(null);
       else setSelected(merged);
-      if (status === "IN_PROGRESS") setResolution("");
+      if (status === "IN_PROGRESS" || !status) setResolution(merged.resolution ?? "");
       const successMessages: Record<SupportTicket["status"], string> = {
         OPEN: "Đã chuyển ticket về trạng thái mới",
         IN_PROGRESS:
@@ -2440,7 +2443,7 @@ function SupportView({
         RESOLVED: "Đã hoàn tất xử lý ticket",
         CLOSED: "Đã đóng ticket",
       };
-      toast.success(successMessages[status]);
+      toast.success(status ? successMessages[status] : "Đã gửi phản hồi cho người yêu cầu.");
     } finally {
       setUpdatingStatus(null);
     }
@@ -2853,6 +2856,9 @@ function SupportView({
         >
           <section
             onClick={(event) => event.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="support-request-detail-title"
             className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-3xl bg-white p-6 shadow-2xl"
           >
             <div className="flex items-start justify-between gap-3">
@@ -2869,11 +2875,13 @@ function SupportView({
                     ● {ticketPriorityLabels[selected.priority]}
                   </span>
                 </div>
-                <h3 className="mt-2 text-xl font-black text-slate-900">
+                <h3 id="support-request-detail-title" className="mt-2 text-xl font-black text-slate-900">
                   {selected.subject}
                 </h3>
               </div>
               <button
+                type="button"
+                aria-label="Đóng chi tiết yêu cầu"
                 disabled={updating}
                 onClick={() => setSelected(null)}
                 className="rounded-lg p-1.5 text-slate-500 transition hover:bg-slate-100 disabled:opacity-40 cursor-pointer"
@@ -2924,10 +2932,14 @@ function SupportView({
               </p>
             </div>
 
-            {selected.resolution && selected.status !== "IN_PROGRESS" && (
+            {selected.attachment && (
+              <SupportTicketAttachment key={selected.id} ticketId={selected.id} />
+            )}
+
+            {selected.resolution && (
               <div className="mt-4">
                 <p className="text-xs font-bold uppercase tracking-wide text-emerald-700">
-                  Kết quả xử lý
+                  Phản hồi đã gửi
                 </p>
                 <p className="mt-1.5 whitespace-pre-wrap rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-sm leading-6 text-emerald-900">
                   {selected.resolution}
@@ -2937,16 +2949,21 @@ function SupportView({
 
             {selected.status === "IN_PROGRESS" && (
               <label className="mt-4 block text-sm font-bold text-slate-800">
-                Kết quả xử lý
+                Phản hồi cho người gửi
                 <textarea
                   disabled={updating}
                   value={resolution}
                   onChange={(event) => setResolution(event.target.value)}
                   rows={4}
-                  placeholder="Nhập hướng dẫn khắc phục hoặc kết quả đã xử lý để gửi lại cho người dùng..."
+                  maxLength={5000}
+                  placeholder="Nhập câu trả lời hoặc hướng dẫn khắc phục..."
                   className="mt-1.5 w-full rounded-xl border border-slate-200 p-3 text-sm font-normal outline-none focus:border-purple-400 focus:ring-4 focus:ring-purple-100 disabled:bg-slate-50"
                 />
               </label>
+            )}
+
+            {selected.resolution?.trim() && (
+              <SupportReplyPublishing key={selected.id} ticketId={selected.id} reply={selected.resolution} disabled={updating} />
             )}
 
             <div className="mt-5 flex flex-wrap justify-end gap-2 border-t border-slate-100 pt-4">
@@ -2973,24 +2990,36 @@ function SupportView({
                 </button>
               )}
               {selected.status === "IN_PROGRESS" && (
-                <button
-                  disabled={updating || !resolution.trim()}
-                  onClick={() =>
-                    void update("RESOLVED").catch((reason: unknown) =>
-                      toast.error(
-                        reason instanceof Error
-                          ? reason.message
-                          : "Không thể cập nhật",
-                      ),
-                    )
-                  }
-                  className="inline-flex min-w-28 items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-black text-white transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
-                >
-                  {updatingStatus === "RESOLVED" && (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  )}
-                  {updatingStatus === "RESOLVED" ? "Đang hoàn tất" : "Hoàn tất"}
-                </button>
+                <>
+                  <button
+                    type="button"
+                    disabled={updating || !resolution.trim() || resolution.trim() === selected.resolution}
+                    onClick={() => void update().catch((reason: unknown) => toast.error(
+                      reason instanceof Error ? reason.message : "Không thể gửi phản hồi",
+                    ))}
+                    className="rounded-xl bg-purple-600 px-4 py-2.5 text-sm font-bold text-white transition hover:bg-purple-700 disabled:opacity-50"
+                  >
+                    {updatingStatus === "REPLY" ? "Đang gửi phản hồi…" : "Gửi phản hồi"}
+                  </button>
+                  <button
+                    disabled={updating || !resolution.trim()}
+                    onClick={() =>
+                      void update("RESOLVED").catch((reason: unknown) =>
+                        toast.error(
+                          reason instanceof Error
+                            ? reason.message
+                            : "Không thể cập nhật",
+                        ),
+                      )
+                    }
+                    className="inline-flex min-w-28 items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-black text-white transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
+                  >
+                    {updatingStatus === "RESOLVED" && (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    )}
+                    {updatingStatus === "RESOLVED" ? "Đang hoàn tất" : "Hoàn tất xử lý"}
+                  </button>
+                </>
               )}
               {selected.status === "RESOLVED" && (
                 <>

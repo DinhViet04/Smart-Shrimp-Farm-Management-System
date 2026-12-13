@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
   NotFoundException,
@@ -18,12 +19,43 @@ import { CreateSupportTicketDto } from './dto/create-support-ticket.dto.js';
 import { GetSupportTicketsQueryDto } from './dto/get-support-tickets-query.dto.js';
 import { UpdateSupportTicketDto } from './dto/update-support-ticket.dto.js';
 
+const ticketDetails = {
+  workspace: { select: { id: true, name: true } },
+  requester: { select: { id: true, fullName: true, email: true } },
+  assignedTo: { select: { id: true, fullName: true, email: true } },
+  attachment: { select: { contentType: true } },
+} satisfies Prisma.SupportTicketInclude;
+
 @Injectable()
 export class SupportService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly notifications: NotificationsService,
   ) {}
+
+  private ticketAccess(
+    userId: string,
+    role: string,
+  ): Prisma.SupportTicketWhereInput {
+    if (role === Role.ADMIN) return {};
+    return {
+      requesterId: userId,
+      OR: [
+        { scope: SupportTicketScope.SYSTEM },
+        { workspace: { members: { some: { userId, isActive: true } } } },
+      ],
+    };
+  }
+
+  async getAttachment(id: string, userId: string, role: string) {
+    const record = await this.prisma.supportTicket.findFirst({
+      where: { id, ...this.ticketAccess(userId, role) },
+      select: { attachment: { select: { contentType: true, content: true } } },
+    });
+    if (!record?.attachment)
+      throw new NotFoundException('Không tìm thấy ảnh đính kèm');
+    return record.attachment;
+  }
 
   async findAll(
     userId: string,
@@ -37,30 +69,14 @@ export class SupportService {
       ...(query.priority ? { priority: query.priority } : {}),
       ...(query.scope ? { scope: query.scope } : {}),
       ...(query.workspaceId ? { workspaceId: query.workspaceId } : {}),
-      ...(role === Role.ADMIN
-        ? {}
-        : {
-            requesterId: userId,
-            OR: [
-              { scope: SupportTicketScope.SYSTEM },
-              {
-                workspace: {
-                  members: { some: { userId, isActive: true } },
-                },
-              },
-            ],
-          }),
+      ...this.ticketAccess(userId, role),
     };
     const [items, total] = await Promise.all([
       this.prisma.supportTicket.findMany({
         where,
         skip: (page - 1) * pageSize,
         take: pageSize,
-        include: {
-          workspace: { select: { id: true, name: true } },
-          requester: { select: { id: true, fullName: true, email: true } },
-          assignedTo: { select: { id: true, fullName: true, email: true } },
-        },
+        include: ticketDetails,
         orderBy: [{ status: 'asc' }, { createdAt: 'desc' }],
       }),
       this.prisma.supportTicket.count({ where }),
@@ -76,7 +92,11 @@ export class SupportService {
     };
   }
 
-  async create(dto: CreateSupportTicketDto, requesterId: string) {
+  async create(
+    dto: CreateSupportTicketDto,
+    requesterId: string,
+    attachment?: { contentType: string; content: Uint8Array<ArrayBuffer> },
+  ) {
     const subject = dto.subject.trim();
     const description = dto.description.trim();
     if (!subject || !description)
@@ -115,12 +135,9 @@ export class SupportService {
         subject,
         description,
         priority: dto.priority,
+        ...(attachment && { attachment: { create: attachment } }),
       },
-      include: {
-        workspace: { select: { id: true, name: true } },
-        requester: { select: { id: true, fullName: true, email: true } },
-        assignedTo: { select: { id: true, fullName: true, email: true } },
-      },
+      include: ticketDetails,
     });
     this.notifications.emitSupportTicketCreated(ticket);
     const admins = await this.prisma.user.findMany({
@@ -151,6 +168,20 @@ export class SupportService {
     if (!ticket) throw new NotFoundException('Không tìm thấy yêu cầu hỗ trợ');
     const statusChanged = Boolean(dto.status && dto.status !== ticket.status);
     if (dto.status) this.assertStatusTransition(ticket.status, dto.status);
+    const reply = dto.resolution?.trim();
+    if (dto.resolution !== undefined) {
+      if (!reply)
+        throw new BadRequestException('Phản hồi không được để trống.');
+      if (
+        ticket.status !== SupportTicketStatus.IN_PROGRESS &&
+        ticket.status !== SupportTicketStatus.RESOLVED
+      ) {
+        throw new BadRequestException(
+          'Hãy tiếp nhận hoặc mở lại yêu cầu trước khi gửi phản hồi.',
+        );
+      }
+    }
+    const replyChanged = Boolean(reply && reply !== ticket.resolution);
     if (dto.assignedToId) {
       const assignee = await this.prisma.user.findUnique({
         where: { id: dto.assignedToId },
@@ -161,7 +192,10 @@ export class SupportService {
           'Người xử lý phải là Admin đang hoạt động',
         );
     }
-    if (dto.status === SupportTicketStatus.RESOLVED && !dto.resolution?.trim())
+    if (
+      dto.status === SupportTicketStatus.RESOLVED &&
+      !(reply ?? ticket.resolution)?.trim()
+    )
       throw new BadRequestException(
         'Phải nhập kết quả xử lý trước khi hoàn tất yêu cầu',
       );
@@ -182,28 +216,32 @@ export class SupportService {
         'Phải chỉ định Admin phụ trách khi tiếp nhận yêu cầu',
       );
     const updated = await this.prisma.$transaction(async (tx) => {
-      const updated = await tx.supportTicket.update({
-        where: { id },
-        data: {
-          ...dto,
-          resolution:
-            dto.status === SupportTicketStatus.IN_PROGRESS &&
-            ticket.status === SupportTicketStatus.RESOLVED
-              ? null
-              : dto.resolution?.trim(),
-          resolvedAt:
-            dto.status === SupportTicketStatus.RESOLVED
-              ? new Date()
-              : dto.status === SupportTicketStatus.IN_PROGRESS
-                ? null
-                : undefined,
-        },
-        include: {
-          workspace: { select: { id: true, name: true } },
-          requester: { select: { id: true, fullName: true, email: true } },
-          assignedTo: { select: { id: true, fullName: true, email: true } },
-        },
-      });
+      const updated = await tx.supportTicket
+        .update({
+          where: { id, updatedAt: ticket.updatedAt },
+          data: {
+            ...dto,
+            resolution: reply,
+            resolvedAt:
+              dto.status === SupportTicketStatus.RESOLVED
+                ? new Date()
+                : dto.status === SupportTicketStatus.IN_PROGRESS
+                  ? null
+                  : undefined,
+          },
+          include: ticketDetails,
+        })
+        .catch((error: unknown) => {
+          if (
+            error instanceof Prisma.PrismaClientKnownRequestError &&
+            error.code === 'P2025'
+          ) {
+            throw new ConflictException(
+              'Yêu cầu vừa thay đổi. Hãy tải lại trước khi tiếp tục.',
+            );
+          }
+          throw error;
+        });
       await tx.adminAuditLog.create({
         data: {
           actorId: adminId,
@@ -222,12 +260,14 @@ export class SupportService {
       CLOSED: 'đã được đóng',
     };
     this.notifications.emitSupportTicketUpdated(ticket.requesterId, updated);
-    if (statusChanged)
+    if (statusChanged || replyChanged)
       await Promise.allSettled([
         this.notifications.createSupportNotification(
           ticket.requesterId,
-          'Cập nhật yêu cầu hỗ trợ',
-          `Yêu cầu "${ticket.subject}" ${statusLabel[updated.status]}.`,
+          replyChanged ? 'Phản hồi yêu cầu hỗ trợ' : 'Cập nhật yêu cầu hỗ trợ',
+          replyChanged
+            ? `Yêu cầu "${ticket.subject}" đã có phản hồi từ đội vận hành SSFM.`
+            : `Yêu cầu "${ticket.subject}" ${statusLabel[updated.status]}.`,
           NotificationLevel.INFO,
         ),
       ]);

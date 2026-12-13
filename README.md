@@ -33,6 +33,8 @@ npx prisma db push
 npm run start:dev
 ```
 
+Với PostgreSQL cục bộ mới, dùng `npm run db:migrate:deploy` thay cho `npx prisma db push` để tạo dữ liệu hướng dẫn mặc định. Với Supabase dùng quy trình `db push` của dự án, áp dụng [migration quản lý hướng dẫn](backend/prisma/migrations/20261213103000_add_managed_user_guides/migration.sql) trước lần đồng bộ đầu tiên của tính năng này để tạo bài mặc định và bật bảo vệ dữ liệu bản nháp.
+
 ### 3. Frontend Web (React Vite)
 ```bash
 cd frontend-web

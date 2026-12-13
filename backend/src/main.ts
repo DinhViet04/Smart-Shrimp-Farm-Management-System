@@ -2,7 +2,7 @@ import { NestFactory } from '@nestjs/core';
 import { ValidationPipe } from '@nestjs/common';
 import { AppModule } from './app.module.js';
 import { NestExpressApplication } from '@nestjs/platform-express';
-import { json } from 'express';
+import { json, type NextFunction, type Request, type Response } from 'express';
 import { getAllowedOrigins } from './config/environment.js';
 import { workspaceContext } from './common/workspace-context.js';
 
@@ -20,6 +20,10 @@ async function bootstrap() {
   // tên "jsonParser" đã được đăng ký -> mọi route khác sẽ nhận body rỗng.
   const chatSessionsJsonParser = json({ limit: '2mb' });
   app.use('/api/chatbot/sessions', (req: any, res: any, next: any) => chatSessionsJsonParser(req, res, next));
+  const guideJsonParser = json({ limit: '512kb' });
+  app.use('/api/admin/user-guides', (req: Request, res: Response, next: NextFunction) =>
+    guideJsonParser(req, res, next),
+  );
 
   // Global prefix
   app.setGlobalPrefix('api');

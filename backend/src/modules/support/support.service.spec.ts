@@ -44,11 +44,43 @@ describe('SupportService', () => {
           workspaceId: 'workspace-id',
           subject: 'Need help',
           description: 'Cannot access farm data',
-          priority: 'HIGH', scope: 'WORKSPACE' as any,
+          priority: 'HIGH',
+          scope: 'WORKSPACE' as any,
         },
         'user-id',
       ),
     ).rejects.toThrow('Bạn không thuộc workspace');
+  });
+
+  it('scopes attachment reads to the same tickets the user can list', async () => {
+    const findFirst = jest.fn().mockResolvedValue(null);
+    const service = new SupportService(
+      { supportTicket: { findFirst } } as any,
+      {} as any,
+    );
+
+    await expect(
+      service.getAttachment('ticket-id', 'other-user', 'FARMER'),
+    ).rejects.toThrow('Không tìm thấy ảnh đính kèm');
+    expect(findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          id: 'ticket-id',
+          requesterId: 'other-user',
+        }),
+      }),
+    );
+
+    const image = { contentType: 'image/png', content: new Uint8Array([1, 2]) };
+    findFirst.mockResolvedValue({ attachment: image });
+    await expect(
+      service.getAttachment('ticket-id', 'admin-id', 'ADMIN'),
+    ).resolves.toEqual(image);
+    expect(findFirst).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        where: { id: 'ticket-id' },
+      }),
+    );
   });
 
   it('rejects ticket content containing only whitespace', async () => {
@@ -60,7 +92,8 @@ describe('SupportService', () => {
           workspaceId: 'workspace-id',
           subject: '   ',
           description: 'Cannot access farm data',
-          priority: 'HIGH', scope: 'WORKSPACE' as any,
+          priority: 'HIGH',
+          scope: 'WORKSPACE' as any,
         },
         'user-id',
       ),
@@ -82,6 +115,53 @@ describe('SupportService', () => {
     await expect(
       service.update('ticket-id', { status: 'RESOLVED' }, 'admin-id'),
     ).rejects.toThrow('Phải nhập kết quả xử lý');
+  });
+
+  it('notifies the requester when an admin replies without closing the ticket', async () => {
+    const ticket = {
+      id: 'ticket-id',
+      requesterId: 'requester-id',
+      subject: 'Hỏi cách tách ao',
+      status: 'IN_PROGRESS',
+      resolution: null,
+      updatedAt: new Date(),
+    };
+    const update = jest
+      .fn()
+      .mockResolvedValue({ ...ticket, resolution: 'Kiểm tra trạng thái vụ.' });
+    const prisma = {
+      supportTicket: { findUnique: jest.fn().mockResolvedValue(ticket) },
+      $transaction: (run: (tx: unknown) => unknown) =>
+        run({
+          supportTicket: { update },
+          adminAuditLog: { create: jest.fn() },
+        }),
+    };
+    const notifications = {
+      emitSupportTicketUpdated: jest.fn(),
+      createSupportNotification: jest.fn().mockResolvedValue({}),
+    };
+    const service = new SupportService(prisma as any, notifications as any);
+    const updated = await service.update(
+      ticket.id,
+      { resolution: '  Kiểm tra trạng thái vụ.  ' },
+      'admin-id',
+    );
+
+    expect(updated.status).toBe('IN_PROGRESS');
+    expect(update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          resolution: 'Kiểm tra trạng thái vụ.',
+        }),
+      }),
+    );
+    expect(notifications.createSupportNotification).toHaveBeenCalledWith(
+      ticket.requesterId,
+      'Phản hồi yêu cầu hỗ trợ',
+      expect.stringContaining(ticket.subject),
+      'INFO',
+    );
   });
 
   it('creates a ticket and notifies active admins', async () => {
@@ -107,7 +187,8 @@ describe('SupportService', () => {
         workspaceId: 'workspace-id',
         subject: 'Need help',
         description: 'Cannot access farm data',
-        priority: 'HIGH', scope: 'WORKSPACE' as any,
+        priority: 'HIGH',
+        scope: 'WORKSPACE' as any,
       },
       'user-id',
     );
@@ -204,5 +285,3 @@ describe('SupportService', () => {
     ).rejects.toThrow('Phải chỉ định Admin phụ trách');
   });
 });
-
-

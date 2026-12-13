@@ -29,6 +29,7 @@ import {
 } from "lucide-react";
 import { apiFetch, logoutSession } from "../utils/api";
 import DeleteAccountPanel from "./DeleteAccountPanel";
+import SupportTicketAttachment from "./SupportTicketAttachment";
 import { createNotificationSocket } from "../services/realtime";
 import { useRealtimeRefresh } from "../hooks/useRealtimeRefresh";
 
@@ -1335,6 +1336,7 @@ type UserSupportTicket = {
   updatedAt?: string;
   resolvedAt?: string | null;
   resolution?: string | null;
+  attachment?: { contentType: string } | null;
   workspace: { id?: string; name: string } | null;
   assignedTo?: { fullName: string; email?: string } | null;
 };
@@ -2108,9 +2110,13 @@ function SupportRequestPanel() {
               </p>
             </div>
 
+            {selectedTicket.attachment && (
+              <SupportTicketAttachment key={selectedTicket.id} ticketId={selectedTicket.id} />
+            )}
+
             <div className="mt-4">
               <p className="text-xs font-bold uppercase tracking-wide text-slate-500">
-                Kết quả xử lý
+                Phản hồi từ đội vận hành
               </p>
               {selectedTicket.resolution ? (
                 <div className="mt-1.5 whitespace-pre-wrap rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-sm leading-6 text-emerald-900">

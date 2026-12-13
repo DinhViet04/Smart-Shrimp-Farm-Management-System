@@ -1,9 +1,21 @@
 import { ArrowLeft } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import SupportContent from '../components/SupportContent';
 import { GUIDE_TAB } from '../components/supportNavigation';
 
+function canCreateSupportRequest() {
+  try {
+    const user = JSON.parse(localStorage.getItem('user') || 'null');
+    return Boolean(localStorage.getItem('accessToken')) &&
+      ['FARM_MANAGER', 'TECHNICIAN', 'FARMER'].includes(user?.role);
+  } catch {
+    return false;
+  }
+}
+
 export default function UserGuidePage() {
+  const [params] = useSearchParams();
+  const articleId = params.get('bai');
   return (
     <div className="min-h-screen bg-slate-50">
       <header className="border-b border-slate-200 bg-white">
@@ -18,7 +30,7 @@ export default function UserGuidePage() {
       </header>
       <main className="px-4 py-5 sm:px-6 sm:py-8">
         <h1 className="sr-only">Trung tâm hỗ trợ</h1>
-        <SupportContent activeTab={GUIDE_TAB} />
+        <SupportContent key={articleId} activeTab={GUIDE_TAB} initialArticleId={articleId} canRequestSupport={canCreateSupportRequest()} />
       </main>
     </div>
   );

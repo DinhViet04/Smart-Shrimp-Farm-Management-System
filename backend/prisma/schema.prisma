@@ -49,6 +49,15 @@ enum SupportTicketScope {
   WORKSPACE
 }
 
+enum UserGuideSection {
+  OVERVIEW
+  TRADITIONAL
+  HIGH_TECH
+  FARM_MANAGER
+  TECHNICIAN
+  FARMER
+}
+
 enum HealthStatus {
   GOOD
   WARNING
@@ -236,6 +245,8 @@ model SupportTicket {
   priority     SupportTicketPriority @default(MEDIUM)
   status       SupportTicketStatus   @default(OPEN)
   resolution   String?               @db.Text
+  attachment   SupportTicketAttachment?
+  news         SupportNews?
   resolvedAt   DateTime?             @map("resolved_at")
   createdAt    DateTime              @default(now()) @map("created_at")
   updatedAt    DateTime              @updatedAt @map("updated_at")
@@ -244,6 +255,51 @@ model SupportTicket {
   @@index([scope, status, createdAt])
   @@index([assignedToId, status])
   @@map("support_tickets")
+}
+
+model SupportTicketAttachment {
+  ticketId    String        @id @map("ticket_id")
+  ticket      SupportTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  contentType String        @map("content_type")
+  content     Bytes
+
+  @@map("support_ticket_attachments")
+}
+
+model UserGuideArticle {
+  id           String           @id @default(uuid())
+  section      UserGuideSection
+  title        String
+  purpose      String
+  screen       String?
+  preparation String
+  steps        String[]
+  result       String
+  problem      String?
+  example      String?
+  destination  String?
+  sources      Json             @default("[]")
+  position     Int              @default(1)
+  published    Boolean          @default(false)
+  updatedAt    DateTime         @updatedAt @map("updated_at")
+  news         SupportNews[]
+
+  @@index([section, position])
+  @@map("user_guide_articles")
+}
+
+model SupportNews {
+  id             String            @id @default(uuid())
+  sourceTicketId String?           @unique @map("source_ticket_id")
+  sourceTicket   SupportTicket?    @relation(fields: [sourceTicketId], references: [id], onDelete: SetNull)
+  guideArticleId String?           @map("guide_article_id")
+  guideArticle   UserGuideArticle? @relation(fields: [guideArticleId], references: [id], onDelete: SetNull)
+  title          String
+  content        String            @db.Text
+  publishedAt    DateTime          @default(now()) @map("published_at")
+
+  @@index([publishedAt])
+  @@map("support_news")
 }
 
 model FarmStaff {

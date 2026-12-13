@@ -1,13 +1,20 @@
 import {
+  BadRequestException,
   Body,
   Controller,
+  FileTypeValidator,
   Get,
+  Header,
   Param,
   Patch,
   Post,
   Query,
+  StreamableFile,
+  UploadedFile,
   UseGuards,
+  UseInterceptors,
 } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
 import { CurrentUser } from '../auth/decorators/current-user.decorator.js';
 import { Roles } from '../auth/decorators/roles.decorator.js';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard.js';
@@ -34,11 +41,56 @@ export class SupportController {
 
   @Post()
   @Roles('FARM_MANAGER', 'TECHNICIAN', 'FARMER')
-  create(
+  @UseInterceptors(
+    FileInterceptor('image', {
+      limits: { fileSize: 5 * 1024 * 1024, fields: 5, fieldSize: 32 * 1024 },
+    }),
+  )
+  async create(
     @CurrentUser('userId') userId: string,
     @Body() dto: CreateSupportTicketDto,
+    @UploadedFile() image?: { mimetype: string; buffer: Buffer; size: number },
   ) {
-    return this.supportService.create(dto, userId);
+    if (image) {
+      const allowed = ['image/jpeg', 'image/png', 'image/webp'];
+      if (
+        !allowed.includes(image.mimetype) ||
+        !(await new FileTypeValidator({ fileType: image.mimetype }).isValid(
+          image,
+        ))
+      ) {
+        throw new BadRequestException(
+          'Ảnh đính kèm phải ở định dạng JPG, PNG hoặc WebP.',
+        );
+      }
+    }
+    return this.supportService.create(
+      dto,
+      userId,
+      image && {
+        contentType: image.mimetype,
+        content: new Uint8Array(image.buffer),
+      },
+    );
+  }
+
+  @Get(':id/attachment')
+  @Roles('ADMIN', 'FARM_MANAGER', 'TECHNICIAN', 'FARMER')
+  @Header('Cache-Control', 'private, no-store')
+  @Header('X-Content-Type-Options', 'nosniff')
+  async getAttachment(
+    @Param('id') id: string,
+    @CurrentUser('userId') userId: string,
+    @CurrentUser('role') role: string,
+  ) {
+    const attachment = await this.supportService.getAttachment(
+      id,
+      userId,
+      role,
+    );
+    return new StreamableFile(attachment.content, {
+      type: attachment.contentType,
+    });
   }
 
   @Patch(':id')

@@ -12,6 +12,7 @@ interface SupportMenuProps {
   onSelect: (tab: SupportTab) => void;
   collapsed: boolean;
   expandedOnMobile?: boolean;
+  showGuide?: boolean;
 }
 
 export default function SupportMenu({
@@ -19,6 +20,7 @@ export default function SupportMenu({
   onSelect,
   collapsed,
   expandedOnMobile = false,
+  showGuide = true,
 }: SupportMenuProps) {
   const groupId = useId();
   const [expanded, setExpanded] = useState(true);
@@ -49,7 +51,7 @@ export default function SupportMenu({
         )}
       </button>
       <ul id={groupId} hidden={!expanded} className={`mt-1 space-y-1 ${compact ? '' : collapsed ? 'ml-4 border-l border-blue-100 pl-2 lg:ml-0 lg:border-0 lg:pl-0' : 'ml-4 border-l border-blue-100 pl-2'}`}>
-        {supportItems.map(({ tab, icon: Icon }) => (
+        {supportItems.filter(({ tab }) => showGuide || tab !== GUIDE_TAB).map(({ tab, icon: Icon }) => (
           <li key={tab}>
             <button
               type="button"

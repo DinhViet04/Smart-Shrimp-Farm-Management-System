@@ -39,6 +39,7 @@ import {
   History,
 } from 'lucide-react';
 import { pondService } from '../../services/pond.service';
+import { cropService, type Crop } from '../../services/crop.service';
 import { waterQualityService } from '../../services/water-quality.service';
 import { weatherService, type WeatherInfo } from '../../services/weather.service';
 import type { CreateWaterQualityPayload } from '../../services/water-quality.service';
@@ -366,8 +367,12 @@ export default function RecordWaterQuality({
   // ── Data state ──────────────────────────────────────────────────────────────
   const [farms, setFarms] = useState<Farm[]>([]);
   const [ponds, setPonds] = useState<Pond[]>([]);
+  const [allCrops, setAllCrops] = useState<Crop[]>([]);
+  const [activeCrops, setActiveCrops] = useState<Crop[]>([]);
   const [selectedFarmId, setSelectedFarmId] = useState(initialFarmId || '');
   const [selectedPondId, setSelectedPondId] = useState(initialPondId || '');
+  const [selectedCropId, setSelectedCropId] = useState('');
+  const [loadingCrops, setLoadingCrops] = useState(false);
   const [showAbnormalAlertModal, setShowAbnormalAlertModal] = useState(false);
   const [currentAbnormalIssues, setCurrentAbnormalIssues] = useState<{
     paramKey: string;
@@ -406,6 +411,14 @@ export default function RecordWaterQuality({
     return farms.find((f) => f.id === selectedFarmId);
   }, [farms, selectedFarmId]);
 
+  const activePondIds = useMemo(() => {
+    const set = new Set<string>();
+    for (const c of allCrops) {
+      if (c.status === 'ACTIVE') set.add(c.pondId);
+    }
+    return set;
+  }, [allCrops]);
+
   const numVal = useCallback((key: FormKey): number | null => {
     const n = parseFloat(form[key]);
     return isNaN(n) ? null : n;
@@ -437,9 +450,10 @@ export default function RecordWaterQuality({
   useEffect(() => {
     (async () => {
       try {
-        const { farms: farmsData, ponds: pondsData } = await pondService.getOverview();
+        const { farms: farmsData, ponds: pondsData, crops: cropsData } = await pondService.getOverview();
         setFarms(farmsData || []);
         setPonds(pondsData || []);
+        setAllCrops(cropsData || []);
 
         // Auto select first farm or prop initial
         if (initialPondId) {
@@ -484,6 +498,38 @@ export default function RecordWaterQuality({
       setSelectedFarmId(initialFarmId);
     }
   }, [initialFarmId, initialPondId, ponds]);
+
+  // ── Load active crops when pond changes ────────────────────────────────────
+  useEffect(() => {
+    if (!selectedPondId) {
+      setActiveCrops([]);
+      setSelectedCropId('');
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      setLoadingCrops(true);
+      setSelectedCropId('');
+      try {
+        const data = await cropService.getByPond(selectedPondId, 'ACTIVE');
+        if (cancelled) return;
+        setActiveCrops(data || []);
+        if (data?.length === 1) {
+          setSelectedCropId(data[0].id);
+        }
+      } catch {
+        if (!cancelled) {
+          setActiveCrops([]);
+          showToast('Không thể tải danh sách vụ nuôi đang hoạt động', 'error');
+        }
+      } finally {
+        if (!cancelled) setLoadingCrops(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedPondId]);
 
   // ── Fetch Weather for Selected Farm / Location ─────────────────────────────
   const fetchWeather = useCallback(async (farmId?: string) => {
@@ -765,8 +811,16 @@ export default function RecordWaterQuality({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
+    if (!selectedFarmId) {
+      showToast('Vui lòng chọn trang trại trước khi lưu', 'error');
+      return;
+    }
     if (!selectedPondId) {
       showToast('Vui lòng chọn ao nuôi trước khi lưu', 'error');
+      return;
+    }
+    if (!selectedCropId) {
+      showToast('Ao nuôi chưa có vụ đang hoạt động. Vui lòng chọn vụ nuôi trước khi ghi nhận thông số!', 'error');
       return;
     }
     if (!validate()) return;
@@ -940,7 +994,7 @@ export default function RecordWaterQuality({
                 VỊ TRÍ & THỜI GIAN
               </h3>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                 {/* Farm dropdown */}
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1.5">
@@ -953,6 +1007,7 @@ export default function RecordWaterQuality({
                         setSelectedFarmId(e.target.value);
                         const nextPonds = ponds.filter((p) => p.farmId === e.target.value);
                         setSelectedPondId(nextPonds[0]?.id || '');
+                        setSelectedCropId('');
                       }}
                       className="w-full px-3.5 py-2.5 pr-8 rounded-xl border border-slate-200 bg-slate-50/50 text-sm font-medium text-slate-800 appearance-none outline-none hover:bg-white hover:border-slate-300 focus:bg-white focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/10 transition-all cursor-pointer truncate"
                     >
@@ -973,7 +1028,10 @@ export default function RecordWaterQuality({
                   <div className="relative">
                     <select
                       value={selectedPondId}
-                      onChange={(e) => setSelectedPondId(e.target.value)}
+                      onChange={(e) => {
+                        setSelectedPondId(e.target.value);
+                        setSelectedCropId('');
+                      }}
                       disabled={!selectedFarmId}
                       className={`w-full px-3.5 py-2.5 pr-8 rounded-xl border text-sm font-medium appearance-none outline-none transition-all cursor-pointer truncate ${
                         selectedFarmId
@@ -985,11 +1043,58 @@ export default function RecordWaterQuality({
                         {selectedFarmId ? '-- Chọn ao nuôi --' : '-- Chọn trang trại trước --'}
                       </option>
                       {filteredPonds.map((p) => (
-                        <option key={p.id} value={p.id}>{p.name}</option>
+                        <option key={p.id} value={p.id}>
+                          {p.name} ({activePondIds.has(p.id) ? 'Đang nuôi' : 'Ao trống'})
+                        </option>
                       ))}
                     </select>
                     <ChevronDown className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 pointer-events-none" />
                   </div>
+                </div>
+
+                {/* Crop dropdown */}
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                    Vụ nuôi <span className="text-red-500">*</span>
+                  </label>
+                  <div className="relative">
+                    <select
+                      value={selectedCropId}
+                      onChange={(e) => setSelectedCropId(e.target.value)}
+                      disabled={!selectedPondId || loadingCrops}
+                      className={`w-full px-3.5 py-2.5 pr-8 rounded-xl border text-sm font-medium appearance-none outline-none transition-all cursor-pointer truncate ${
+                        !selectedPondId || loadingCrops
+                          ? 'border-slate-100 bg-slate-50 text-slate-400 cursor-not-allowed'
+                          : activeCrops.length === 0
+                          ? 'border-amber-300 bg-amber-50/40 text-amber-800 focus:border-amber-500 focus:ring-4 focus:ring-amber-500/10'
+                          : 'border-slate-200 bg-slate-50/50 text-slate-800 hover:bg-white hover:border-slate-300 focus:bg-white focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/10'
+                      }`}
+                    >
+                      <option value="">
+                        {loadingCrops
+                          ? 'Đang tải vụ nuôi...'
+                          : !selectedPondId
+                          ? '-- Chọn ao trước --'
+                          : activeCrops.length === 0
+                          ? '-- Không có vụ đang nuôi --'
+                          : '-- Chọn vụ nuôi --'}
+                      </option>
+                      {activeCrops.map((c) => {
+                        const d = new Date(c.startDate);
+                        return (
+                          <option key={c.id} value={c.id}>
+                            Vụ {d.toLocaleDateString('vi-VN')} — {c.initialShrimpCount.toLocaleString()} con ({c.stage === 'NURSERY' ? 'Ương' : 'Thương phẩm'})
+                          </option>
+                        );
+                      })}
+                    </select>
+                    <ChevronDown className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 pointer-events-none" />
+                  </div>
+                  {selectedPondId && !loadingCrops && activeCrops.length === 0 && (
+                    <p className="mt-1 text-[11px] text-amber-600 font-semibold">
+                      Ao này đang trống, cần có vụ đang nuôi mới ghi nhận được.
+                    </p>
+                  )}
                 </div>
 
                 {/* Record time */}

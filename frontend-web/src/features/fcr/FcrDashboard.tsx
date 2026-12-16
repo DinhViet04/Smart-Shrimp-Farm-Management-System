@@ -1,9 +1,11 @@
 import { useState, useEffect, useEffectEvent, useMemo } from 'react';
 import { ChevronDown, Waves, AlertCircle, ArrowRight } from 'lucide-react';
 import { pondService } from '../../services/pond.service';
+import type { Crop } from '../../services/crop.service';
 import { getErrorMessage } from '../../utils/errors';
 import FcrAnalysisDetail from './FcrAnalysisDetail';
 import GrowthHeaderTabs, { type GrowthTabType } from '../growth/GrowthHeaderTabs';
+import { PondCropNote, PondStatusBadge } from '../growth/PondCropNote';
 import LoadingMotion from '../../components/LoadingMotion';
 import { useRealtimeRefresh } from '../../hooks/useRealtimeRefresh';
 
@@ -35,6 +37,7 @@ export default function FcrDashboard({
 }: FcrDashboardProps) {
   const [farms, setFarms] = useState<Farm[]>([]);
   const [allPonds, setAllPonds] = useState<Pond[]>([]);
+  const [allCrops, setAllCrops] = useState<Crop[]>([]);
   const [selectedFarmId, setSelectedFarmId] = useState(initialFarmId || '');
   const [selectedPond, setSelectedPond] = useState<Pond | null>(null);
   
@@ -44,6 +47,15 @@ export default function FcrDashboard({
     () => selectedFarmId ? allPonds.filter((p) => p.farmId === selectedFarmId) : [],
     [selectedFarmId, allPonds],
   );
+  const activeCropByPond = useMemo(() => {
+    const map = new Map<string, Crop>();
+    for (const c of allCrops) {
+      if (c.status === 'ACTIVE' && !map.has(c.pondId)) {
+        map.set(c.pondId, c);
+      }
+    }
+    return map;
+  }, [allCrops]);
 
   const fetchOverview = async (silent?: unknown) => {
     try {
@@ -51,6 +63,7 @@ export default function FcrDashboard({
       const overview = await pondService.getOverview();
       setFarms(overview.farms);
       setAllPonds(overview.ponds);
+      setAllCrops(overview.crops || []);
       if (overview.farms.length > 0) {
         setSelectedFarmId((prev) => {
           if (initialFarmId && overview.farms.some((f) => f.id === initialFarmId)) {
@@ -214,26 +227,35 @@ export default function FcrDashboard({
             </div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
-              {ponds.map(pond => (
+              {ponds.map((pond) => {
+                const activeCrop = activeCropByPond.get(pond.id);
+                return (
                 <button
                   key={pond.id}
                   onClick={() => {
                     setSelectedPond(pond);
                     onSelectPond?.(pond.id);
                   }}
-                  className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs hover:border-indigo-400 hover:shadow-md transition-all text-left group flex items-center justify-between cursor-pointer"
+                  className="bg-white p-5 rounded-3xl border border-slate-200/80 shadow-xs hover:border-indigo-400 hover:shadow-md transition-all text-left group flex flex-col justify-between cursor-pointer"
                 >
-                  <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 rounded-2xl bg-indigo-50 flex items-center justify-center text-indigo-600 group-hover:bg-indigo-600 group-hover:text-white transition-colors">
-                      <Waves className="w-5 h-5" />
+                  <div className="flex items-start justify-between gap-2 w-full">
+                    <div className="flex items-center gap-3">
+                      <div className="w-10 h-10 rounded-2xl bg-indigo-50 flex items-center justify-center text-indigo-600 group-hover:bg-indigo-600 group-hover:text-white transition-colors shrink-0">
+                        <Waves className="w-5 h-5" />
+                      </div>
+                      <span className="font-bold text-slate-800 group-hover:text-indigo-700 transition-colors">
+                        {pond.name}
+                      </span>
                     </div>
-                    <span className="font-bold text-slate-800 group-hover:text-indigo-700 transition-colors">
-                      {pond.name}
-                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <PondStatusBadge activeCrop={activeCrop} />
+                      <ArrowRight className="w-4 h-4 text-slate-300 group-hover:text-indigo-600 group-hover:translate-x-1 transition-all" />
+                    </div>
                   </div>
-                  <ArrowRight className="w-4 h-4 text-slate-300 group-hover:text-indigo-600 group-hover:translate-x-1 transition-all" />
+                  <PondCropNote activeCrop={activeCrop} />
                 </button>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>

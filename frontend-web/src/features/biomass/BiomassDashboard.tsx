@@ -1,9 +1,11 @@
 import { useState, useEffect, useEffectEvent, useMemo } from 'react';
 import { ChevronDown, Waves, AlertCircle, PieChart, ArrowRight } from 'lucide-react';
 import { pondService } from '../../services/pond.service';
+import type { Crop } from '../../services/crop.service';
 import { getErrorMessage } from '../../utils/errors';
 import PondBiomassDetail from './PondBiomassDetail';
 import GrowthHeaderTabs, { type GrowthTabType } from '../growth/GrowthHeaderTabs';
+import { PondCropNote, PondStatusBadge } from '../growth/PondCropNote';
 import LoadingMotion from '../../components/LoadingMotion';
 import { useRealtimeRefresh } from '../../hooks/useRealtimeRefresh';
 
@@ -38,6 +40,7 @@ export default function BiomassDashboard({
 }: BiomassDashboardProps) {
   const [farms, setFarms] = useState<Farm[]>([]);
   const [allPonds, setAllPonds] = useState<Pond[]>([]);
+  const [allCrops, setAllCrops] = useState<Crop[]>([]);
   const [selectedFarmId, setSelectedFarmId] = useState(initialFarmId || '');
   const [selectedPond, setSelectedPond] = useState<Pond | null>(null);
 
@@ -47,6 +50,15 @@ export default function BiomassDashboard({
     () => selectedFarmId ? allPonds.filter((p) => p.farmId === selectedFarmId) : [],
     [selectedFarmId, allPonds],
   );
+  const activeCropByPond = useMemo(() => {
+    const map = new Map<string, Crop>();
+    for (const c of allCrops) {
+      if (c.status === 'ACTIVE' && !map.has(c.pondId)) {
+        map.set(c.pondId, c);
+      }
+    }
+    return map;
+  }, [allCrops]);
 
   const fetchOverview = async (silent?: unknown) => {
     try {
@@ -54,6 +66,7 @@ export default function BiomassDashboard({
       const overview = await pondService.getOverview();
       setFarms(overview.farms);
       setAllPonds(overview.ponds);
+      setAllCrops(overview.crops || []);
       if (overview.farms.length > 0) {
         setSelectedFarmId((prev) => {
           if (initialFarmId && overview.farms.some((f) => f.id === initialFarmId)) {
@@ -243,7 +256,9 @@ export default function BiomassDashboard({
             </div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
-              {ponds.map((pond) => (
+              {ponds.map((pond) => {
+                const activeCrop = activeCropByPond.get(pond.id);
+                return (
                 <button
                   key={pond.id}
                   onClick={() => {
@@ -252,13 +267,16 @@ export default function BiomassDashboard({
                   }}
                   className="bg-white p-5 rounded-3xl border border-slate-200/80 shadow-xs hover:border-emerald-500 hover:shadow-md hover:-translate-y-0.5 transition-all text-left group flex flex-col justify-between relative overflow-hidden"
                 >
-                  <div className="flex items-start justify-between mb-4">
-                    <div className="w-11 h-11 rounded-2xl bg-emerald-50 flex items-center justify-center text-emerald-600 group-hover:bg-emerald-600 group-hover:text-white transition-colors shadow-xs">
+                  <div className="flex items-start justify-between gap-2 mb-4">
+                    <div className="w-11 h-11 rounded-2xl bg-emerald-50 flex items-center justify-center text-emerald-600 group-hover:bg-emerald-600 group-hover:text-white transition-colors shadow-xs shrink-0">
                       <PieChart className="w-5 h-5" />
                     </div>
-                    <span className="inline-flex items-center gap-1 text-xs font-bold text-slate-400 group-hover:text-emerald-600 transition-colors">
-                      Biểu đồ <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
-                    </span>
+                    <div className="flex flex-col items-end gap-1.5">
+                      <PondStatusBadge activeCrop={activeCrop} />
+                      <span className="inline-flex items-center gap-1 text-xs font-bold text-slate-400 group-hover:text-emerald-600 transition-colors">
+                        Biểu đồ <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
+                      </span>
+                    </div>
                   </div>
 
                   <div>
@@ -268,6 +286,7 @@ export default function BiomassDashboard({
                     <div className="flex items-center gap-3 mt-2 text-xs text-slate-500 font-medium">
                       <span>Diện tích: {pond.areaSize ? `${pond.areaSize.toLocaleString()} m²` : 'Chưa nhập'}</span>
                     </div>
+                    <PondCropNote activeCrop={activeCrop} />
                   </div>
 
                   <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs">
@@ -277,7 +296,8 @@ export default function BiomassDashboard({
                     </span>
                   </div>
                 </button>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>

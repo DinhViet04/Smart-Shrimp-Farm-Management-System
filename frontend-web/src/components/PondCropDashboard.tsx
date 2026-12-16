@@ -33,7 +33,7 @@ export default function PondCropDashboard({
   // Giao diện gọn (teal) cho Nông dân & Quản lý; tên tab riêng cho Nông dân
   const isCompact = variant !== 'default';
   const [activeSubTab, setActiveSubTab] = useState<'ponds' | 'crops'>(
-    isManager ? 'crops' : initialSubTab,
+    isManager ? 'crops' : isFarmer ? 'ponds' : initialSubTab,
   );
   const [editCropParam, setEditCropParam] = useState<Crop | null>(null);
   const [createCropParam, setCreateCropParam] = useState<{ farmId?: string; pondId?: string } | null>(
@@ -43,17 +43,19 @@ export default function PondCropDashboard({
   useEffect(() => {
     if (isManager) {
       setActiveSubTab('crops');
+    } else if (isFarmer) {
+      setActiveSubTab('ponds');
     } else if (initialSubTab) {
       setActiveSubTab(initialSubTab);
     }
-  }, [initialSubTab, isManager]);
+  }, [initialSubTab, isManager, isFarmer]);
 
   useEffect(() => {
-    if (initialCropConfig) {
+    if (initialCropConfig && !isFarmer) {
       setCreateCropParam(initialCropConfig);
       setActiveSubTab('crops');
     }
-  }, [initialCropConfig]);
+  }, [initialCropConfig, isFarmer]);
 
   const handleEditCrop = (crop: Crop) => {
     setEditCropParam(crop);
@@ -68,8 +70,8 @@ export default function PondCropDashboard({
 
   return (
     <div className={`w-full max-w-7xl mx-auto space-y-6 ${isCompact ? 'theme-farmer' : ''}`}>
-      {/* ── Sub Navigation Tabs (Ẩn đối với Manager vì Ao nuôi đã nằm trong Quản lý Trang Trại) ── */}
-      {!isManager && (
+      {/* ── Sub Navigation Tabs (Ẩn đối với Manager và Farmer vì chỉ có 1 chế độ xem) ── */}
+      {!isManager && !isFarmer && (
         <div className="flex border-b border-slate-200 gap-6">
           <button
             onClick={() => setActiveSubTab('ponds')}
@@ -83,27 +85,29 @@ export default function PondCropDashboard({
             {isFarmer ? 'Ao của tôi' : 'Quản lý Ao Nuôi'}
           </button>
 
-          <button
-            onClick={() => setActiveSubTab('crops')}
-            className={`pb-3.5 ${isCompact ? 'text-base' : 'text-sm'} font-bold flex items-center gap-2 transition-all outline-none border-b-2 cursor-pointer ${
-              activeSubTab === 'crops'
-                ? 'border-blue-600 text-blue-600'
-                : 'border-transparent text-slate-500 hover:text-slate-800'
-            }`}
-          >
-            <Calendar className={isCompact ? 'w-5 h-5' : 'w-4 h-4'} />
-            {isFarmer ? 'Vụ nuôi của tôi' : 'Quản lý Vụ Nuôi'}
-          </button>
+          {!isFarmer && (
+            <button
+              onClick={() => setActiveSubTab('crops')}
+              className={`pb-3.5 ${isCompact ? 'text-base' : 'text-sm'} font-bold flex items-center gap-2 transition-all outline-none border-b-2 cursor-pointer ${
+                activeSubTab === 'crops'
+                  ? 'border-blue-600 text-blue-600'
+                  : 'border-transparent text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              <Calendar className={isCompact ? 'w-5 h-5' : 'w-4 h-4'} />
+              Quản lý Vụ Nuôi
+            </button>
+          )}
         </div>
       )}
 
       {/* ── Tab View ──────────────────────────────────────────────────────── */}
       <div className="animate-in fade-in duration-300">
-        {!isManager && activeSubTab === 'ponds' ? (
+        {!isManager && (isFarmer || activeSubTab === 'ponds') ? (
           <PondManagement 
             initialFarmId={initialFarmId}
-            onEditCrop={handleEditCrop} 
-            onNavigateToCreateCrop={handleNavigateToCreateCrop}
+            onEditCrop={isFarmer ? undefined : handleEditCrop} 
+            onNavigateToCreateCrop={isFarmer ? undefined : handleNavigateToCreateCrop}
           />
         ) : (
           <CropManagement 

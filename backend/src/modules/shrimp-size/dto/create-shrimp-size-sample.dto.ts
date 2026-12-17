@@ -8,6 +8,9 @@ import {
   IsArray,
   ArrayMinSize,
   ArrayMaxSize,
+  IsDateString,
+  Max,
+  MaxLength,
 } from 'class-validator';
 import { Type } from 'class-transformer';
 
@@ -42,14 +45,19 @@ export class CreateShrimpSizeSampleDto {
 
   @IsNumber()
   @IsPositive()
+  @Max(999.99)
   @IsOptional()
   sampleLengthCm?: number;
 
-  @IsString()
+  @IsDateString(
+    { strict: true },
+    { message: 'Ngày đo mẫu không đúng định dạng' },
+  )
   @IsOptional()
   samplingDate?: string;
 
   @IsString()
+  @MaxLength(500)
   @IsOptional()
   notes?: string;
 }

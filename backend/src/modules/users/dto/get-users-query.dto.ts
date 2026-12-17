@@ -1,4 +1,4 @@
-import { Transform, TransformFnParams, Type } from 'class-transformer';
+import { Transform, TransformFnParams } from 'class-transformer';
 import {
   IsBoolean,
   IsEnum,
@@ -9,6 +9,7 @@ import {
   Min,
 } from 'class-validator';
 import { Role } from '@prisma/client';
+import { ToNumber } from '../../../common/validation.js';
 
 const parseBooleanQuery = (value: unknown): unknown => {
   if (value === true || value === 'true') return true;
@@ -18,13 +19,13 @@ const parseBooleanQuery = (value: unknown): unknown => {
 
 export class GetUsersQueryDto {
   @IsOptional()
-  @Type(() => Number)
+  @ToNumber({ emptyAsUndefined: true })
   @IsInt()
   @Min(1)
   page = 1;
 
   @IsOptional()
-  @Type(() => Number)
+  @ToNumber({ emptyAsUndefined: true })
   @IsInt()
   @Min(5)
   @Max(100)

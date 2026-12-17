@@ -61,15 +61,15 @@ const FIELD_LABELS: Record<NumericField | 'pondId', string> = {
 
 /** Giới hạn hợp lệ khớp CreateWaterQualityDto */
 const VALID_RANGES: Record<NumericField, [number, number]> = {
-  temperature: [15, 40],
-  ph: [5, 10],
+  temperature: [15, 38],
+  ph: [5.5, 10],
   dissolvedOxygen: [0, 20],
-  salinity: [0, 50],
-  alkalinity: [0, 300],
-  nh3: [0, 100],
+  salinity: [0, 45],
+  alkalinity: [20, 350],
+  nh3: [0, 5],
   no2: [0, 100],
-  h2s: [0, 100],
-  transparency: [0, 500],
+  h2s: [0, 2],
+  transparency: [5, 100],
 };
 
 /** Số chữ số thập phân tối đa — khớp độ chính xác cột Decimal trong bảng water_quality_records */

@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { WaterQualityController } from './water-quality.controller.js';
 import { WaterQualityService } from './water-quality.service.js';
+import { WaterQualityReminderService } from './water-quality-reminder.service.js';
 import { PrismaModule } from '../../prisma/prisma.module.js';
 import { FarmAccessModule } from '../farm-access/farm-access.module.js';
 
@@ -19,7 +20,7 @@ import { NotificationsModule } from '../notifications/notifications.module.js';
 @Module({
   imports: [PrismaModule, FarmAccessModule, NotificationsModule],
   controllers: [WaterQualityController],
-  providers: [WaterQualityService],
+  providers: [WaterQualityService, WaterQualityReminderService],
   exports: [WaterQualityService],
 })
 export class WaterQualityModule {}

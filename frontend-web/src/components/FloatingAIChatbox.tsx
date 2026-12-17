@@ -26,6 +26,8 @@ import {
   FileSpreadsheet,
   Download,
   Package,
+  ExternalLink,
+  BookOpen,
 } from 'lucide-react';
 import {
   chatbotService,
@@ -47,7 +49,7 @@ interface ChatMessage {
   time: string;
   sources?: ChatbotSource[];
   pondName?: string;
-  sourceType?: 'LOCAL_DOCUMENT' | 'OPENAI_KNOWLEDGE' | 'HYBRID';
+  sourceType?: 'LOCAL_DOCUMENT' | 'OPENAI_KNOWLEDGE' | 'HYBRID' | 'TRUSTED_WEB' | 'NOT_FOUND';
   hasLocalKnowledge?: boolean;
   weather?: RealtimeWeather;
   actionDraft?: AgentActionDraft;
@@ -493,7 +495,7 @@ function ChatboxForUser({ ownerId }: { ownerId: string }) {
         sender: 'ai',
         text: stripReferenceSources(result.answer),
         time: new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }),
-        sources: [],
+        sources: Array.isArray(result.sources) ? result.sources : [],
         pondName: result.pondName,
         sourceType: result.sourceType,
         hasLocalKnowledge: result.hasLocalKnowledge,
@@ -1027,6 +1029,78 @@ function ChatboxForUser({ ownerId }: { ownerId: string }) {
 
                           {/* Formatted Content */}
                           <div className="space-y-1">{renderFormattedText(msg.text)}</div>
+
+                          {/* ── NGUỒN THAM KHẢO (Link trang tin cậy hoặc Cẩm nang nội bộ) ── */}
+                          {msg.sources && msg.sources.length > 0 && (() => {
+                            const webSources = msg.sources.filter(
+                              (s) => s.url && /^https?:\/\//i.test(s.url),
+                            );
+                            const docTitles = Array.from(
+                              new Set(
+                                msg.sources
+                                  .filter((s) => !s.url && s.title)
+                                  .map((s) => s.title),
+                              ),
+                            );
+                            if (webSources.length === 0 && docTitles.length === 0) return null;
+
+                            return (
+                              <div className="mt-2.5 pt-2.5 border-t border-slate-100 space-y-1.5">
+                                <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wide flex items-center gap-1.5">
+                                  {webSources.length > 0 ? (
+                                    <>
+                                      <ExternalLink className="w-3 h-3 text-sky-600" />
+                                      <span>Nguồn bài viết tham khảo</span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <BookOpen className="w-3 h-3 text-emerald-600" />
+                                      <span>Nguồn cẩm nang nội bộ</span>
+                                    </>
+                                  )}
+                                </div>
+
+                                {webSources.length > 0 && (
+                                  <div className="flex flex-col gap-1.5">
+                                    {webSources.map((src, sIdx) => (
+                                      <a
+                                        key={`${src.url}-${sIdx}`}
+                                        href={src.url}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="group flex items-start justify-between gap-2 px-3 py-2 rounded-xl bg-sky-50/70 hover:bg-sky-100/80 border border-sky-200/70 transition-colors"
+                                      >
+                                        <div className="min-w-0 flex-1">
+                                          <div className="text-xs font-semibold text-slate-800 group-hover:text-sky-800 line-clamp-2">
+                                            {src.title || src.sourceName || src.domain}
+                                          </div>
+                                          <div className="text-[10.5px] text-sky-700/90 truncate mt-0.5">
+                                            {src.sourceName ? `${src.sourceName} · ` : ''}
+                                            {src.url}
+                                          </div>
+                                        </div>
+                                        <ExternalLink className="w-3.5 h-3.5 text-sky-600 flex-shrink-0 mt-0.5" />
+                                      </a>
+                                    ))}
+                                  </div>
+                                )}
+
+                                {docTitles.length > 0 && (
+                                  <div className="flex flex-wrap gap-1.5">
+                                    {docTitles.map((title, dIdx) => (
+                                      <span
+                                        key={`${title}-${dIdx}`}
+                                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200/70 text-[11px] font-medium text-emerald-800"
+                                      >
+                                        <BookOpen className="w-3 h-3 text-emerald-600 flex-shrink-0" />
+                                        <span className="truncate max-w-[260px]">{title}</span>
+                                      </span>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })()}
 
                           {/* ── AGENT ACTION: SLOT FILLING QUICK CHIPS ── */}
                           {/* ── AGENT ACTION: THẺ THÔNG SỐ NƯỚC (nhập / sửa trực tiếp trong chat) ── */}

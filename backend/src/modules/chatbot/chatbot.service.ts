@@ -21,6 +21,7 @@ import * as XLSX from 'xlsx';
 import { ExecuteActionDto } from './dto/execute-action.dto';
 import { AuthUser, FarmAccessService } from '../farm-access/farm-access.service';
 import { WeatherService, WeatherData } from './weather.service';
+import { TrustedSourceSearchService } from './trusted-source-search.service';
 
 interface ChunkMatch {
   documentTitle: string;
@@ -44,6 +45,7 @@ export class ChatbotService implements OnModuleInit {
     private readonly chatDataScope: ChatDataScopeService,
     private readonly chatTools: ChatToolsService,
     @Optional() private readonly feedingAgent?: FeedingRecordAgentService,
+    @Optional() private readonly trustedSourceSearch?: TrustedSourceSearchService,
   ) {
     this.apiKey = process.env.OPENAI_API_KEY || null;
     if (this.apiKey) {
@@ -678,6 +680,8 @@ export class ChatbotService implements OnModuleInit {
         content: String(h.text || '').slice(0, 1500),
       })) as Array<{ role: 'user' | 'assistant'; content: string }>;
 
+      const isGreeting = this.isCasualGreeting(question);
+
       // 2. Gọi sang Python AI Microservice (FastAPI on :8000)
       const aiServiceUrl =
         process.env.AI_SERVICE_URL || 'http://localhost:8000';
@@ -696,16 +700,51 @@ export class ChatbotService implements OnModuleInit {
 
         if (response.ok) {
           const aiData = await response.json();
-          return {
-            answer: aiData.answer,
-            sources: [],
-            pondName: targetPondName || aiData.pondName || undefined,
-            recommendations: aiData.recommendations || [],
-            sourceType: undefined,
-            hasLocalKnowledge: false,
-            weather: isAskingWeather ? (aiData.weather || weatherData || undefined) : undefined,
-            poweredBy: 'Python AI Service (FastAPI Hybrid RAG)',
-          };
+
+          // Ngoại lệ: chào hỏi xã giao hoặc hỏi thời tiết thực tế -> trả trực tiếp
+          if (isGreeting || isAskingWeather) {
+            return {
+              answer: this.stripReferenceSources(aiData.answer || ''),
+              sources: [],
+              pondName: targetPondName || aiData.pondName || undefined,
+              recommendations: aiData.recommendations || [],
+              sourceType: undefined,
+              hasLocalKnowledge: false,
+              weather: isAskingWeather ? (aiData.weather || weatherData || undefined) : undefined,
+              poweredBy: 'Python AI Service (FastAPI Hybrid RAG)',
+            };
+          }
+
+          // Tầng 2: Có dữ liệu khớp trong RAG nội bộ
+          if (aiData.hasLocalKnowledge && aiData.answer) {
+            const docSources = Array.isArray(aiData.sources)
+              ? aiData.sources.map((s: any) => ({
+                  title: s.documentTitle || s.title || 'Tài liệu nội bộ',
+                  chunkIndex: s.chunkIndex,
+                  snippet: s.snippet,
+                  relevanceScore: s.relevanceScore,
+                  kind: 'DOCUMENT' as const,
+                }))
+              : [];
+            return {
+              answer: this.stripReferenceSources(aiData.answer),
+              sources: docSources,
+              pondName: targetPondName || aiData.pondName || undefined,
+              recommendations: aiData.recommendations || [],
+              sourceType: 'LOCAL_DOCUMENT',
+              hasLocalKnowledge: true,
+              weather: undefined,
+              poweredBy: 'Python AI Service (FastAPI RAG)',
+            };
+          }
+
+          // Tầng 3: RAG nội bộ KHÔNG có -> tự động tìm & trích xuất từ nguồn tin cậy (bỏ Tầng 4)
+          return await this.answerFromTrustedSourcesOrNotFound(
+            question,
+            pondRealtimeContext,
+            recentHistory,
+            targetPondName,
+          );
         }
       } catch (pythonErr: any) {
         this.logger.warn(
@@ -714,113 +753,107 @@ export class ChatbotService implements OnModuleInit {
         );
       }
 
-      // 3. Fallback: Embedding câu hỏi & Cosine search nội bộ nếu Python Service chưa chạy
-      const isGreeting = this.isCasualGreeting(question);
-      let topChunks: ChunkMatch[] = [];
-      if (!isGreeting) {
-        const questionEmbedding = await this.getEmbedding(question);
-        const rawChunks = await this.searchSimilarChunks(questionEmbedding, 3);
-        // Chỉ giữ lại các chunk có độ khớp thực sự cao (>= 0.40)
-        topChunks = rawChunks.filter((c: ChunkMatch) => c.score >= 0.40);
+      // 3. Fallback nội bộ NestJS (khi Python AI Service chưa chạy)
+      // 3a. Chào hỏi xã giao hoặc hỏi thời tiết thực tế
+      if (isGreeting || (isAskingWeather && weatherData)) {
+        const directAnswer = await this.answerGreetingOrWeather(
+          question,
+          pondRealtimeContext,
+          recentHistory,
+          isAskingWeather,
+        );
+        return {
+          answer: this.stripReferenceSources(directAnswer),
+          sources: [],
+          pondName: targetPondName || undefined,
+          sourceType: undefined,
+          hasLocalKnowledge: false,
+          weather: isAskingWeather ? (weatherData || undefined) : undefined,
+        };
       }
+
+      // 3b. Tầng 2: Tìm kiếm RAG trong bảng KnowledgeChunk nội bộ
+      const questionEmbedding = await this.getEmbedding(question);
+      const rawChunks = await this.searchSimilarChunks(questionEmbedding, 3);
+      const topChunks = rawChunks.filter((c: ChunkMatch) => c.score >= 0.40);
       const hasLocalMatch = topChunks.some((c: ChunkMatch) => c.score >= 0.55);
-      let answerText = '';
 
-      if (this.openai && this.apiKey) {
-        try {
-          const contextDocuments = topChunks.length > 0
-            ? topChunks.map((c: ChunkMatch, i: number) => `[TÀI LIỆU CẨM NANG ${i + 1} - "${c.documentTitle}" (Độ khớp ${Math.round(c.score * 100)}%)]: ${c.content}`).join('\n\n')
-            : 'Kho tài liệu cẩm nang nội bộ trang trại hiện chưa có đoạn trích nào khớp với câu hỏi này.';
+      if (hasLocalMatch) {
+        let answerText = '';
+        if (this.openai && this.apiKey) {
+          try {
+            const contextDocuments = topChunks
+              .map(
+                (c: ChunkMatch, i: number) =>
+                  `[TÀI LIỆU CẨM NANG ${i + 1} - "${c.documentTitle}" (Độ khớp ${Math.round(c.score * 100)}%)]: ${c.content}`,
+              )
+              .join('\n\n');
 
-          const systemPrompt = `Bạn là Trợ lý Kỹ thuật Nuôi Tôm Thông Minh AI của hệ thống Smart Shrimp Farm Management.
-Nhiệm vụ của bạn là tư vấn, giải đáp chuyên môn kỹ thuật sâu sắc cho người nuôi tôm và kỹ thuật viên.
+            const systemPrompt = `Bạn là Trợ lý Kỹ thuật Nuôi Tôm Thông Minh AI của hệ thống Smart Shrimp Farm Management.
+Nhiệm vụ của bạn là trả lời câu hỏi kỹ thuật CHỈ dựa trên KHO TÀI LIỆU CẨM NANG NỘI BỘ và DỮ LIỆU AO THỰC TẾ được cung cấp dưới đây.
 
 ${roleBasedSystemContext}
-
 
 ${pondRealtimeContext}
 
 KHO TÀI LIỆU CẨM NANG NỘI BỘ TRANG TRẠI (RAG CONTEXT):
 ${contextDocuments}
 
-NGUYÊN TẮC XỬ LÝ NGUỒN TRI THỨC (BẮT BUỘC TUÂN THỦ):
-1. [ƯU TIÊN SỐ 1 - CẨM NANG NỘI BỘ & SỐ LIỆU AO]:
-   - Nếu KHO TÀI LIỆU CẨM NANG NỘI BỘ ở trên có thông tin/quy trình liên quan, bạn BẮT BUỘC PHẢI ƯU TIÊN SỐ 1 dùng dữ liệu này làm căn cứ cốt lõi.
-   - Nếu có dữ liệu ao thực tế, hãy đối chiếu sát sao với chỉ số cẩm nang để đưa ra phác đồ cấp bách theo thứ tự ưu tiên 1, 2, 3.
+NGUYÊN TẮC BẮT BUỘC:
+1. [CHỈ DÙNG CẨM NANG NỘI BỘ & SỐ LIỆU AO]:
+   - CHỈ sử dụng thông tin có trong KHO TÀI LIỆU CẨM NANG NỘI BỘ ở trên để trả lời. TUYỆT ĐỐI KHÔNG tự thêm kiến thức bên ngoài cẩm nang.
+   - Nếu các đoạn cẩm nang trên KHÔNG thực sự trả lời được câu hỏi của người dùng, chỉ trả lời đúng một từ: NOT_IN_DOCUMENT
+   - Nếu có dữ liệu ao thực tế (thể tích nước, diện tích, pH, DO, NH3, NO2...) và kho vật tư, hãy áp dụng liều lượng từ cẩm nang để tính tổng lượng dùng cho ao (hiển thị rõ công thức) và đối chiếu kho (✅ [CÓ SẴN TRONG KHO] / ⚠️ [KHO HIỆN CHƯA CÓ]).
 
-2. [ƯU TIÊN SỐ 2 - TRI THỨC MỞ RỘNG TỪ CHUYÊN GIA AI OPENAI]:
-   - Nếu cẩm nang nội bộ KHÔNG CÓ hoặc KHÔNG ĐỦ CHI TIẾT để giải đáp trọn vẹn, bạn TUYỆT ĐỐI KHÔNG TỪ CHỐI BỎ CUỘC.
-   - Hãy tự động khai thác KHO TRI THỨC CHUYÊN SÂU CỦA BẠN (về sinh học tôm, quản lý môi trường nước, bệnh học thủy sản, dinh dưỡng & FCR) để giải thích cặn kẽ, khoa học và đưa ra phác đồ thực hành rõ ràng.
+2. [QUY TẮC TRÌNH BÀY]:
+   - TUYỆT ĐỐI KHÔNG thêm dòng "Nguồn tham khảo", "Cẩm nang" hay "Tài liệu" ở cuối câu trả lời (hệ thống tự gắn nguồn riêng).
+   - Trả lời trực tiếp vào trọng tâm bằng tiếng Việt chuyên nghiệp, gạch đầu dòng rõ ràng, in đậm số liệu và liều lượng quan trọng.`;
 
-3. [XỬ LÝ DỮ LIỆU THỜI TIẾT]:
-   - CHỈ ĐỀ CẬP ĐẾN THỜI TIẾT KHI NGƯỜI DÙNG CÓ HỎI VỀ THỜI TIẾT.
-   - Nếu câu hỏi KHÔNG hỏi về thời tiết, TUYỆT ĐỐI KHÔNG tự ý chèn thông tin thời tiết vào câu trả lời.
+            const completion = await this.openai.chat.completions.create({
+              model: 'gpt-4o-mini',
+              messages: [
+                { role: 'system', content: systemPrompt },
+                ...recentHistory,
+                { role: 'user', content: question },
+              ],
+              temperature: 0.2,
+            });
 
-4. [QUY TẮC TRÌNH BÀY & NGUỒN THAM KHẢO]:
-   - TUYỆT ĐỐI KHÔNG thêm bất kỳ dòng ghi chú nào về "Nguồn tham khảo", "Cẩm nang", "Tài liệu" hay "Tri thức OpenAI" ở cuối câu trả lời.
-   - Trả lời trực tiếp vào trọng tâm câu hỏi, bằng tiếng Việt chuyên nghiệp, giọng điệu kỹ sư giàu kinh nghiệm, thân thiện, dễ hiểu.
-   - Bố cục rõ ràng: Dùng gạch đầu dòng, in đậm các từ khóa, liều lượng quan trọng.
-
-5. [TÍNH LIỀU LƯỢNG THUỐC/HÓA CHẤT CHÍNH XÁC THEO DỮ LIỆU AO THỰC TẾ - BẮT BUỘC TUYỆT ĐỐI]:
-   Khi tư vấn về thuốc, hóa chất, khoáng chất, men vi sinh hoặc bất kỳ chế phẩm nào cần dùng cho ao:
-   a. BẮT BUỘC SỬ DỤNG CÁC SỐ LIỆU AO SAU ĐÂY ĐỂ TÍNH LIỀU LƯỢNG THỰC TẾ:
-      - Thể tích nước ao (m³) = [đọc từ DỮ LIỆU THỰC TẾ AO NUÔI ở trên, đã được tính sẵn]
-      - Diện tích ao (m²) = [đọc từ DỮ LIỆU THỰC TẾ AO NUÔI ở trên]
-      - Số lượng tôm (con) và mật độ (con/m²) = [đọc từ DỮ LIỆU THỰC TẾ AO NUÔI ở trên]
-   b. Công thức tính liều lượng PHẢI HIỂN THỊ RÕ RÀNG:
-      - Nếu liều chuẩn tính theo m³ nước: Tổng lượng cần dùng = [liều mg/L hoặc g/m³] × [thể tích ao m³]
-      - Nếu liều chuẩn tính theo m² diện tích ao: Tổng lượng = [liều g/m² hoặc mL/m²] × [diện tích ao m²]
-      - Nếu liều chuẩn tính theo kg tôm sinh khối: ước tính sinh khối = [số lượng tôm] × [khối lượng trung bình ước tính theo DOC] rồi tính tổng lượng
-       - Vi du trinh bay: "Lieu chuan: 2 g/m3 -> Ao [the tich ao] m3 can dung: **[the tich] x 2 = [ket qua] g** tong cong"
-   c. Luôn nêu rõ: Cách pha loãng (hòa trong bao nhiêu lít nước trước khi tạt), thời điểm tạt trong ngày, tần suất sử dụng.
-
-6. [QUY TẮC ĐỐI CHIẾU KHO VẬT TƯ & TƯ VẤN THUỐC / HÓA CHẤT - BẮT BUỘC]:
-   Khi câu hỏi hoặc vấn đề liên quan đến bệnh tôm, sự cố sức khỏe, điều trị, xử lý môi trường nước hoặc hỏi về việc dùng thuốc/hóa chất:
-   a. Hãy phân tích cặn kẽ nguyên nhân và đưa ra các loại thuốc, hoạt chất hoặc hóa chất cần thiết để chữa trị theo chuẩn chuyên môn bệnh học thủy sản.
-   b. BẮT BUỘC ĐỐI CHIẾU VỚI [DANH MỤC THUỐC & HÓA CHẤT HIỆN CÓ TRONG KHO VẬT TƯ CỦA TRANG TRẠI] ở trên:
-      - Đối với thuốc/hóa chất ĐÃ CÓ TRONG KHO:
-        * Đặt nhãn nổi bật: "✅ [CÓ SẴN TRONG KHO - Tồn: X <đơn vị>]"
-        * Nêu rõ công dụng của thuốc đối với ca bệnh này, tính toán LIỀU LƯỢNG TUYỆT ĐỐI cần dùng cho ao (theo quy tắc số 5 ở trên) và hướng dẫn cách dùng chi tiết (thời điểm dùng trong ngày, cách hòa nước tạt ao hoặc cách trộn thức ăn).
-      - Đối với thuốc/hóa chất CHƯA CÓ TRONG KHO:
-        * BẮT BUỘC thông báo rõ ràng bằng nhãn cảnh báo: "⚠️ [KHO HIỆN CHƯA CÓ THUỐC NÀY - Cần mua bổ sung]"
-        * ĐỒNG THỜI VẪN PHẢI NÊU ĐẦY ĐỦ: Tên thuốc/hoạt chất cần mua, CÔNG DỤNG của thuốc đối với bệnh này, LIỀU LƯỢNG tính sẵn theo số liệu ao thực tế (quy tắc số 5) và CÁCH DÙNG chi tiết.
-        * Nếu trong kho có mặt hàng khác cùng nhóm công dụng có thể dùng tạm thời để sơ cứu, hãy gợi ý phương án thay thế tạm thời cho người nuôi.`;
-
-          const completion = await this.openai.chat.completions.create({
-            model: 'gpt-4o-mini',
-            messages: [
-              { role: 'system', content: systemPrompt },
-              ...recentHistory,
-              { role: 'user', content: question },
-            ],
-            temperature: 0.3,
-          });
-
-          answerText = completion.choices[0]?.message?.content || '';
-        } catch (openaiErr) {
-          this.logger.error('OpenAI chat completion failed:', openaiErr);
-          answerText = this.buildFallbackResponse(
-            question,
-            topChunks,
-            pondRealtimeContext,
-          );
+            answerText = (completion.choices[0]?.message?.content || '').trim();
+          } catch (openaiErr) {
+            this.logger.error('OpenAI chat completion failed:', openaiErr);
+            answerText = this.buildFallbackResponse(question, topChunks, pondRealtimeContext);
+          }
+        } else {
+          answerText = this.buildFallbackResponse(question, topChunks, pondRealtimeContext);
         }
-      } else {
-        answerText = this.buildFallbackResponse(
-          question,
-          topChunks,
-          pondRealtimeContext,
-        );
+
+        if (answerText && !/^NOT_IN_DOCUMENT\b/i.test(answerText)) {
+          const docSources = topChunks.map((c) => ({
+            title: c.documentTitle,
+            chunkIndex: c.chunkIndex,
+            snippet: c.content.slice(0, 160) + (c.content.length > 160 ? '...' : ''),
+            relevanceScore: Math.round(c.score * 1000) / 1000,
+            kind: 'DOCUMENT' as const,
+          }));
+          return {
+            answer: this.stripReferenceSources(answerText),
+            sources: docSources,
+            pondName: targetPondName || undefined,
+            sourceType: 'LOCAL_DOCUMENT',
+            hasLocalKnowledge: true,
+            weather: undefined,
+          };
+        }
       }
 
-      return {
-        answer: this.stripReferenceSources(answerText),
-        sources: [],
-        pondName: targetPondName || undefined,
-        sourceType: undefined,
-        hasLocalKnowledge: false,
-        weather: undefined,
-      };
+      // 3c. Tầng 3: Không có trong RAG nội bộ -> tìm & trích xuất từ nguồn tin cậy (bỏ Tầng 4)
+      return await this.answerFromTrustedSourcesOrNotFound(
+        question,
+        pondRealtimeContext,
+        recentHistory,
+        targetPondName,
+      );
     } catch (topErr) {
       if (topErr instanceof HttpException) {
         throw topErr;
@@ -832,6 +865,90 @@ NGUYÊN TẮC XỬ LÝ NGUỒN TRI THỨC (BẮT BUỘC TUÂN THỦ):
         pondName: targetPondName || undefined,
       };
     }
+  }
+
+  /**
+   * Tầng 3: Tự động tìm bài viết trong danh sách nguồn tin cậy (tepbac.com, thuysanvietnam.com.vn),
+   * trích xuất dữ liệu từ bài viết đó và gắn link nguồn ở dưới.
+   * Không tìm thấy -> trả về NOT_FOUND (bỏ Tầng 4, không trả lời bằng kiến thức tự do OpenAI).
+   */
+  private async answerFromTrustedSourcesOrNotFound(
+    question: string,
+    pondRealtimeContext: string,
+    recentHistory: Array<{ role: 'user' | 'assistant'; content: string }>,
+    targetPondName: string,
+  ) {
+    if (this.trustedSourceSearch) {
+      const result = await this.trustedSourceSearch.searchAndExtract(question, {
+        pondRealtimeContext,
+        history: recentHistory,
+      });
+      if (result.found) {
+        return {
+          answer: this.stripReferenceSources(result.answer),
+          sources: result.sources,
+          pondName: targetPondName || undefined,
+          sourceType: 'TRUSTED_WEB',
+          hasLocalKnowledge: false,
+          weather: undefined,
+          poweredBy: 'SSFM Trusted Source Extractor',
+        };
+      }
+      return {
+        answer: result.answer,
+        sources: [],
+        pondName: targetPondName || undefined,
+        sourceType: 'NOT_FOUND',
+        hasLocalKnowledge: false,
+        weather: undefined,
+      };
+    }
+
+    return {
+      answer:
+        'Hiện tại hệ thống **chưa tìm thấy thông tin phù hợp** trong cẩm nang nội bộ và các nguồn tham khảo tin cậy cho câu hỏi này. Bạn vui lòng diễn đạt cụ thể hơn hoặc bổ sung tài liệu vào kho tri thức.',
+      sources: [],
+      pondName: targetPondName || undefined,
+      sourceType: 'NOT_FOUND',
+      hasLocalKnowledge: false,
+      weather: undefined,
+    };
+  }
+
+  /**
+   * Ngoại lệ cho chào hỏi xã giao và hỏi thời tiết thực tế (không bị chặn bởi việc bỏ Tầng 4).
+   */
+  private async answerGreetingOrWeather(
+    question: string,
+    pondRealtimeContext: string,
+    recentHistory: Array<{ role: 'user' | 'assistant'; content: string }>,
+    isAskingWeather: boolean,
+  ): Promise<string> {
+    if (this.openai && this.apiKey) {
+      try {
+        const systemPrompt = isAskingWeather
+          ? `Bạn là Trợ lý Kỹ thuật Nuôi Tôm của hệ thống SSFM. Dựa vào DỮ LIỆU THỜI TIẾT THỰC TẾ dưới đây, hãy trả lời ngắn gọn thông số thời tiết hiện tại (nhiệt độ, mưa/nắng, độ ẩm, gió) và lưu ý nhanh cho ao nuôi tôm. Không tự bịa thông số.\n\n${pondRealtimeContext}`
+          : `Bạn là Trợ lý Kỹ thuật Nuôi Tôm của hệ thống Smart Shrimp Farm Management (SSFM). Hãy chào hỏi thân thiện, ngắn gọn bằng tiếng Việt và giới thiệu nhanh rằng bạn có thể hỗ trợ tra cứu dữ liệu ao/vụ/kho và tư vấn kỹ thuật nuôi tôm.`;
+        const completion = await this.openai.chat.completions.create({
+          model: 'gpt-4o-mini',
+          messages: [
+            { role: 'system', content: systemPrompt },
+            ...recentHistory,
+            { role: 'user', content: question },
+          ],
+          temperature: 0.3,
+        });
+        const text = (completion.choices[0]?.message?.content || '').trim();
+        if (text) return text;
+      } catch (err: any) {
+        this.logger.warn(`Greeting/Weather reply fallback: ${err?.message || err}`);
+      }
+    }
+
+    if (isAskingWeather && pondRealtimeContext) {
+      return pondRealtimeContext.trim();
+    }
+    return 'Xin chào! Tôi là Trợ lý Kỹ thuật Nuôi Tôm SSFM. Tôi có thể hỗ trợ bạn tra cứu dữ liệu ao/vụ/kho và giải đáp kỹ thuật nuôi tôm từ cẩm nang nội bộ cùng các nguồn tin cậy.';
   }
 
   /**
@@ -1002,7 +1119,7 @@ ${scopeSummary}
 NHIỆM VỤ: Trả lời câu hỏi về DỮ LIỆU THỰC TẾ và LỊCH SỬ của người dùng (vụ nuôi trước/hiện tại, cho ăn, môi trường nước, sức khỏe tôm, tăng trưởng, sự cố, thu hoạch, kho...) bằng cách gọi các công cụ tra cứu.
 
 QUY TẮC BẮT BUỘC:
-1. Nếu câu hỏi CHỈ là kiến thức chung/kỹ thuật nuôi tôm, thời tiết, chào hỏi... mà KHÔNG cần dữ liệu của người dùng: KHÔNG gọi công cụ, chỉ trả lời đúng một từ: KNOWLEDGE
+1. Bạn CHỈ trả lời khi ĐÃ GỌI công cụ tra cứu dữ liệu hệ thống của người dùng. TUYỆT ĐỐI KHÔNG tự trả lời kiến thức chung, kỹ thuật nuôi tôm, thuật ngữ/tên bệnh viết tắt (vd: DIV1, EHP, TPD, EMS, WSSV, phân trắng, đục cơ...), thời tiết, chào hỏi. Mọi câu hỏi KHÔNG cần gọi công cụ dữ liệu hệ thống (trừ trường hợp từ chối vì tài khoản không có quyền thao tác) BẮT BUỘC chỉ trả về đúng một từ: KNOWLEDGE
 2. Khi cần xác định "vụ trước", "vụ hiện tại", "vụ thứ N" hoặc cropId: gọi list_crops trước. "Vụ trước" = vụ liền trước vụ hiện tại trong cùng ao (cropNumberInPond nhỏ hơn).
 3. Nếu người dùng hỏi dữ liệu nằm ngoài quyền (không có công cụ tương ứng trong danh sách), lịch sự trả lời rằng tài khoản không có quyền xem loại dữ liệu đó. Không gọi công cụ khác để đoán thay.
 4. CHỈ dùng số liệu từ kết quả công cụ. Không bịa số liệu. Nếu không có dữ liệu, nói rõ là chưa có bản ghi.
@@ -1076,7 +1193,22 @@ ${actionRule}`;
 
         if (calls.length === 0) {
           const content = message?.content?.trim() || '';
-          if (round === 0 && (!content || /^KNOWLEDGE\b/i.test(content))) return null;
+          if (round === 0) {
+            if (!content || /^KNOWLEDGE\b/i.test(content)) return null;
+            // Ở lượt 0 chưa gọi bất kỳ công cụ dữ liệu nào: chỉ giữ lại câu trả lời nếu là
+            // thông báo từ chối phân quyền thao tác; mọi câu trả lời kiến thức tự do phải chuyển
+            // xuống Tầng 2 (RAG nội bộ) -> Tầng 3 (Nguồn tin cậy tepbac.com, thuysanvietnam.com.vn).
+            const isPermissionRefusal =
+              /(không có quyền|không được phép|chỉ dành cho|chỉ được hỏi|chỉ được xem|chỉ quản lý|chỉ kỹ thuật viên|chỉ nông dân|do quản lý trang trại thực hiện)/i.test(
+                content,
+              );
+            if (!isPermissionRefusal) {
+              this.logger.debug?.(
+                `Bypassing ungrounded round-0 text answer for "${question}" -> falling through to RAG / Trusted Sources`,
+              );
+              return null;
+            }
+          }
           return content || null;
         }
 

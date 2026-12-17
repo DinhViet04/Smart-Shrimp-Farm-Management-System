@@ -9,9 +9,11 @@ import {
   Min,
   ValidateNested,
 } from 'class-validator';
+import { NotBlank } from '../../../common/validation.js';
 
 export class BulkPondItemDto {
   @IsString()
+  @NotBlank()
   @IsNotEmpty({ message: 'Tên ao không được để trống' })
   name: string;
 
@@ -26,6 +28,7 @@ export class BulkPondItemDto {
 
 export class CreateBulkPondsDto {
   @IsString()
+  @NotBlank()
   @IsNotEmpty({ message: 'Vui lòng chọn trang trại' })
   farmId: string;
 

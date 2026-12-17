@@ -8,6 +8,7 @@ import {
   IsIn,
 } from 'class-validator';
 import { Role } from '@prisma/client';
+import { NotBlank } from '../../../common/validation.js';
 
 export class RegisterDto {
   @IsEmail({}, { message: 'Email không hợp lệ' })
@@ -21,6 +22,7 @@ export class RegisterDto {
   password: string;
 
   @IsString()
+  @NotBlank()
   @IsNotEmpty({ message: 'Họ tên không được để trống' })
   fullName: string;
 

@@ -8,7 +8,9 @@ import {
   MaxLength,
   Min,
   ValidateNested,
+  IsNotEmpty,
 } from 'class-validator';
+import { NotBlank } from '../../../common/validation.js';
 
 export class WaterTreatmentChemicalDto {
   @IsOptional()
@@ -16,6 +18,8 @@ export class WaterTreatmentChemicalDto {
   inventoryId?: string;
 
   @IsString()
+  @IsNotEmpty()
+  @NotBlank()
   @MaxLength(200)
   name: string;
 
@@ -24,6 +28,8 @@ export class WaterTreatmentChemicalDto {
   quantity: number;
 
   @IsString()
+  @IsNotEmpty()
+  @NotBlank()
   @MaxLength(20)
   unit: string;
 }

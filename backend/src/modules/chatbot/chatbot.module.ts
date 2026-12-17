@@ -18,11 +18,13 @@ import { WaterRecordAgentService } from './water-record-agent.service';
 import { ChatHistoryService } from './chat-history.service';
 import { FeedingRecordAgentService } from './feeding-record-agent.service';
 import { FeedingLogsModule } from '../feeding-logs/feeding-logs.module';
+import { ArticleExtractorService } from './article-extractor.service';
+import { TrustedSourceSearchService } from './trusted-source-search.service';
 
 @Module({
   imports: [FarmAccessModule, FarmsModule, PondsModule, CropsModule, InventoryModule, WaterQualityModule, MarketPricesModule, FeedingLogsModule],
   controllers: [ChatbotController],
-  providers: [ChatbotService, WeatherService, AgentActionService, RoleContextService, FileParserService, ChatDataScopeService, ChatToolsService, WaterRecordAgentService, ChatHistoryService, FeedingRecordAgentService],
+  providers: [ChatbotService, WeatherService, AgentActionService, RoleContextService, FileParserService, ChatDataScopeService, ChatToolsService, WaterRecordAgentService, ChatHistoryService, FeedingRecordAgentService, ArticleExtractorService, TrustedSourceSearchService],
   exports: [WeatherService, AgentActionService, RoleContextService, FileParserService],
 })
 export class ChatbotModule {}

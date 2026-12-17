@@ -1,5 +1,5 @@
 import { IsOptional, IsString, IsInt, Min } from 'class-validator';
-import { Type } from 'class-transformer';
+import { ToNumber } from '../../../common/validation.js';
 
 export class GetFeedingLogsQueryDto {
   @IsString()
@@ -18,13 +18,13 @@ export class GetFeedingLogsQueryDto {
   @IsOptional()
   search?: string;
 
-  @Type(() => Number)
+  @ToNumber({ emptyAsUndefined: true })
   @IsInt()
   @Min(0)
   @IsOptional()
   page?: number = 0;
 
-  @Type(() => Number)
+  @ToNumber({ emptyAsUndefined: true })
   @IsInt()
   @Min(1)
   @IsOptional()

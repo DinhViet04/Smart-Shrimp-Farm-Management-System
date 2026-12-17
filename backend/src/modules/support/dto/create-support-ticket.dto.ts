@@ -8,6 +8,7 @@ import {
   ValidateIf,
 } from 'class-validator';
 import { SupportTicketPriority, SupportTicketScope } from '@prisma/client';
+import { NotBlank } from '../../../common/validation.js';
 
 export class CreateSupportTicketDto {
   @IsEnum(SupportTicketScope)
@@ -21,11 +22,13 @@ export class CreateSupportTicketDto {
   workspaceId?: string;
 
   @IsString()
+  @NotBlank()
   @IsNotEmpty()
   @MaxLength(160)
   subject: string;
 
   @IsString()
+  @NotBlank()
   @IsNotEmpty()
   @MaxLength(5000)
   description: string;

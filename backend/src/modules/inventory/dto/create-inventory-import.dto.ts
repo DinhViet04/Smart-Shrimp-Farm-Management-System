@@ -18,7 +18,7 @@ export class CreateInventoryImportDto {
   packagesAdded?: number;
 
   @IsOptional()
-  @IsDateString()
+  @IsDateString({ strict: true })
   importDate?: string;
 
   @IsOptional()

@@ -8,23 +8,31 @@ import {
   Min,
   Max,
   MaxLength,
+  IsNotEmpty,
 } from 'class-validator';
+import { NotBlank } from '../../../common/validation.js';
 
 /**
  * DTO for creating a new shrimp health record (FE-21).
  */
 export class CreateShrimpHealthDto {
   @IsString({ message: 'farmId phải là chuỗi hợp lệ' })
+  @IsNotEmpty()
+  @NotBlank()
   farmId: string;
 
   @IsString({ message: 'pondId phải là chuỗi hợp lệ' })
+  @IsNotEmpty()
+  @NotBlank()
   pondId: string;
 
   @IsString({ message: 'cropId phải là chuỗi hợp lệ' })
+  @IsNotEmpty()
+  @NotBlank()
   cropId: string;
 
   @IsDateString(
-    {},
+    { strict: true },
     { message: 'recordTime phải là chuỗi ngày/giờ hợp lệ (ISO 8601)' },
   )
   recordTime: string;

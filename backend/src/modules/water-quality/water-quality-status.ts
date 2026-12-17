@@ -34,13 +34,13 @@ export const WATER_METRIC_INFO: Record<
     label: 'Nhiệt độ',
     unit: '°C',
     optimal: '25 - 30',
-    warning: '20 - 25 hoặc 30 - 33',
+    warning: '22 - 24.9 hoặc 30.1 - 33',
   },
   ph: {
     label: 'pH',
     unit: '',
-    optimal: '8.2 - 8.5',
-    warning: '7.5 - 8.2 hoặc 8.5 - 9.0',
+    optimal: '8.2 - 8.5 (hoặc 7.5 - 8.5)',
+    warning: '7.0 - 7.4 hoặc 8.6 - 8.9',
   },
   dissolvedOxygen: {
     label: 'Oxy hòa tan (DO)',
@@ -52,26 +52,26 @@ export const WATER_METRIC_INFO: Record<
     label: 'Độ mặn',
     unit: '‰',
     optimal: '10 - 25',
-    warning: '5 - 10 hoặc 25 - 30',
+    warning: '5 - 9.9 hoặc 25.1 - 35',
   },
   alkalinity: {
     label: 'Độ kiềm',
     unit: 'mg/L',
     optimal: '100 - 160',
-    warning: '80 - 100 hoặc 160 - 200',
+    warning: '70 - 99 hoặc 161 - 220',
   },
-  nh3: { label: 'NH3', unit: 'mg/L', optimal: '≤ 0.3', warning: '0.3 - 0.5' },
+  nh3: { label: 'NH3', unit: 'mg/L', optimal: '≤ 0.3', warning: '0.31 - 0.8' },
   h2s: {
     label: 'H2S',
     unit: 'mg/L',
     optimal: '≤ 0.03',
-    warning: '0.03 - 0.05',
+    warning: '0.04 - 0.1',
   },
   transparency: {
     label: 'Độ trong',
     unit: 'cm',
     optimal: '25 - 40',
-    warning: '20 - 25 hoặc 40 - 50',
+    warning: '15 - 24 hoặc 41 - 60',
   },
 };
 
@@ -79,34 +79,34 @@ const STATUS_CHECKS: Record<WaterMetricKey, (v: number) => WaterStatus> = {
   temperature: (v) =>
     v >= 25 && v <= 30
       ? 'Optimal'
-      : (v >= 20 && v < 25) || (v > 30 && v <= 33)
+      : (v >= 22 && v < 25) || (v > 30 && v <= 33)
         ? 'Warning'
         : 'Danger',
   ph: (v) =>
-    v >= 8.2 && v <= 8.5
+    v >= 7.5 && v <= 8.5
       ? 'Optimal'
-      : (v >= 7.5 && v < 8.2) || (v > 8.5 && v <= 9.0)
+      : (v >= 7.0 && v < 7.5) || (v > 8.5 && v < 9.0)
         ? 'Warning'
         : 'Danger',
   dissolvedOxygen: (v) => (v > 4 ? 'Optimal' : v >= 3 ? 'Warning' : 'Danger'),
   salinity: (v) =>
     v >= 10 && v <= 25
       ? 'Optimal'
-      : (v >= 5 && v < 10) || (v > 25 && v <= 30)
+      : (v >= 5 && v < 10) || (v > 25 && v <= 35)
         ? 'Warning'
         : 'Danger',
   alkalinity: (v) =>
     v >= 100 && v <= 160
       ? 'Optimal'
-      : (v >= 80 && v < 100) || (v > 160 && v <= 200)
+      : (v >= 70 && v < 100) || (v > 160 && v <= 220)
         ? 'Warning'
         : 'Danger',
-  nh3: (v) => (v <= 0.3 ? 'Optimal' : v <= 0.5 ? 'Warning' : 'Danger'),
-  h2s: (v) => (v <= 0.03 ? 'Optimal' : v <= 0.05 ? 'Warning' : 'Danger'),
+  nh3: (v) => (v <= 0.3 ? 'Optimal' : v <= 0.8 ? 'Warning' : 'Danger'),
+  h2s: (v) => (v <= 0.03 ? 'Optimal' : v <= 0.1 ? 'Warning' : 'Danger'),
   transparency: (v) =>
     v >= 25 && v <= 40
       ? 'Optimal'
-      : (v >= 20 && v < 25) || (v > 40 && v <= 50)
+      : (v >= 15 && v < 25) || (v > 40 && v <= 60)
         ? 'Warning'
         : 'Danger',
 };

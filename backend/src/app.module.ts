@@ -14,6 +14,7 @@ import { ReportsModule } from './modules/reports/reports.module.js';
 import { ChatbotModule } from './modules/chatbot/chatbot.module.js';
 import { AdminModule } from './modules/admin/admin.module.js';
 import { WaterQualityModule } from './modules/water-quality/water-quality.module.js';
+import { UserGuideModule } from './modules/user-guide/user-guide.module.js';
 import { InventoryModule } from './modules/inventory/inventory.module.js';
 import { SuppliersModule } from './modules/suppliers/suppliers.module.js';
 import { FarmAccessModule } from './modules/farm-access/farm-access.module.js';
@@ -68,6 +69,7 @@ import { validateEnvironment } from './config/environment.js';
     ChatbotModule,
     AdminModule,
     WaterQualityModule,
+    UserGuideModule,
     FarmAccessModule,
     FarmStaffsModule,
     InventoryModule,

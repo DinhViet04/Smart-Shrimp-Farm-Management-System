@@ -10,15 +10,20 @@ import {
   ValidateNested,
   ArrayMinSize,
   IsString,
+  IsNotEmpty,
 } from 'class-validator';
 import { Type } from 'class-transformer';
+import { INT32_MAX, NotBlank } from '../../../common/validation.js';
 
 export class SplitDestinationDto {
   @IsString({ message: 'pondId phải là chuỗi hợp lệ' })
+  @IsNotEmpty()
+  @NotBlank()
   pondId: string;
 
   @IsInt({ message: 'Số lượng tôm chuyển vào phải là số nguyên' })
   @Min(1, { message: 'Số lượng tôm chuyển vào ao phải lớn hơn 0' })
+  @Max(INT32_MAX, { message: 'Giá trị quá lớn' })
   shrimpCount: number;
 
   @IsOptional()
@@ -39,7 +44,7 @@ export class SplitDestinationDto {
 
   @IsOptional()
   @IsDateString(
-    {},
+    { strict: true },
     { message: 'expectedHarvestDate phải là định dạng ngày hợp lệ (ISO 8601)' },
   )
   expectedHarvestDate?: string;
@@ -47,18 +52,20 @@ export class SplitDestinationDto {
   @IsOptional()
   @IsInt({ message: 'Số ngày nuôi dự kiến phải là số nguyên' })
   @Min(1, { message: 'Số ngày nuôi dự kiến phải lớn hơn 0' })
+  @Max(INT32_MAX, { message: 'Giá trị quá lớn' })
   expectedDurationDays?: number;
 }
 
 export class SplitCropDto {
   @IsDateString(
-    {},
+    { strict: true },
     { message: 'transferDate phải là định dạng ngày hợp lệ (ISO 8601)' },
   )
   transferDate: string;
 
   @IsInt({ message: 'Số lượng tôm thu được thực tế phải là số nguyên' })
   @Min(1, { message: 'Số lượng tôm thu được thực tế phải lớn hơn 0' })
+  @Max(INT32_MAX, { message: 'Giá trị quá lớn' })
   actualNurseryHarvest: number;
 
   @IsOptional()

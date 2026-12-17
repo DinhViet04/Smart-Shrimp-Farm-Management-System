@@ -6,13 +6,16 @@ import {
   Matches,
   MaxLength,
 } from 'class-validator';
+import { NotBlank } from '../../../common/validation.js';
 
 export class CreateSupplierDto {
   @IsString()
+  @NotBlank()
   @IsNotEmpty()
   name: string;
 
   @IsString()
+  @NotBlank()
   @IsNotEmpty()
   farmId: string;
 

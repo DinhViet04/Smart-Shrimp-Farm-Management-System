@@ -9,7 +9,7 @@ services:
     build:
       context: ./backend
       target: migrator
-    command: ["npx", "prisma", "db", "push"]
+    command: ["sh", "-c", "npx prisma db push && node prisma/seed-user-guides.cjs"]
     restart: "no"
     environment:
       DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL in .env.production}

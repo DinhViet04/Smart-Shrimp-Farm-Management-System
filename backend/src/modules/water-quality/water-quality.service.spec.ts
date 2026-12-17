@@ -37,7 +37,7 @@ describe('WaterQualityService manager trends', () => {
               recordTime: new Date('2026-10-07T01:00:00.000Z'),
               temperature: 28,
               dissolvedOxygen: 3,
-              ph: 7.2,
+              ph: 6.8,
               salinity: 15,
               alkalinity: 120,
               nh3: 0.1,
@@ -86,7 +86,7 @@ describe('WaterQualityService manager trends', () => {
     expect(result.latestByPond[0]).toMatchObject({
       pondId: 'pond-id',
       dissolvedOxygen: 3,
-      ph: 7.2,
+      ph: 6.8,
       overallStatus: 'Danger',
     });
 

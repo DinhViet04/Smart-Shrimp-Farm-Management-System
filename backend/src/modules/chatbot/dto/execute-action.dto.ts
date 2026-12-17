@@ -1,7 +1,16 @@
-import { IsString, IsNotEmpty, IsObject, IsIn, IsOptional, IsUUID } from 'class-validator';
+import {
+  IsString,
+  IsNotEmpty,
+  IsObject,
+  IsIn,
+  IsOptional,
+  IsUUID,
+} from 'class-validator';
+import { NotBlank } from '../../../common/validation.js';
 
 export class ExecuteActionDto {
   @IsString()
+  @NotBlank()
   @IsNotEmpty({ message: 'Loại hành động không được để trống' })
   @IsIn(
     [

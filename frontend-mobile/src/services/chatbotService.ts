@@ -7,6 +7,10 @@ export interface ChatbotSource {
   chunkIndex?: number;
   snippet?: string;
   relevanceScore?: number;
+  url?: string;
+  domain?: string;
+  sourceName?: string;
+  kind?: 'DOCUMENT' | 'WEB';
 }
 
 export interface AgentActionDraft {
@@ -73,6 +77,7 @@ export interface ChatMessage {
   pondId?: string;
   pondName?: string;
   sources?: (ChatbotSource | string)[];
+  sourceType?: 'LOCAL_DOCUMENT' | 'OPENAI_KNOWLEDGE' | 'HYBRID' | 'TRUSTED_WEB' | 'NOT_FOUND';
   recommendations?: string[];
   poweredBy?: string;
   isError?: boolean;
@@ -92,6 +97,7 @@ export interface ChatSession {
 export interface ChatbotResponse {
   answer: string;
   sources?: (ChatbotSource | string)[];
+  sourceType?: 'LOCAL_DOCUMENT' | 'OPENAI_KNOWLEDGE' | 'HYBRID' | 'TRUSTED_WEB' | 'NOT_FOUND';
   pondName?: string;
   recommendations?: string[];
   poweredBy?: string;

@@ -351,6 +351,27 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
   /**
    * Tạo và gửi thông báo cập nhật môi trường nước thời gian thực tới Manager và Farmer
    */
+  /** Nhắc nhập dữ liệu môi trường nước (gửi nhiều người, không gắn một ao cụ thể). */
+  async createWaterRecordReminders(params: {
+    farmId: string;
+    pondId?: string;
+    recipientUserIds: string[];
+    level: NotificationLevel;
+    title: string;
+    message: string;
+  }) {
+    return this.createAndDeliverMany({
+      recipientUserIds: params.recipientUserIds,
+      data: {
+        farmId: params.farmId,
+        pondId: params.pondId ?? null,
+        level: params.level,
+        title: params.title,
+        message: params.message,
+      },
+    });
+  }
+
   async notifyWaterQualityUpdate(params: {
     farmId: string;
     pondId: string;

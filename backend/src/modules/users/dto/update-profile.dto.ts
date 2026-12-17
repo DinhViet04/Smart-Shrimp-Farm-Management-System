@@ -1,7 +1,9 @@
 import { IsOptional, IsString, Length, Matches } from 'class-validator';
+import { NotBlank } from '../../../common/validation.js';
 
 export class UpdateProfileDto {
   @IsString()
+  @NotBlank({ message: 'Họ và tên không được để trống' })
   @Length(3, 100, { message: 'Họ và tên phải có từ 3 đến 100 ký tự' })
   fullName: string;
 

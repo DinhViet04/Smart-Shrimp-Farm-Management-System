@@ -12,11 +12,12 @@ import {
 } from 'class-validator';
 import { Type } from 'class-transformer';
 import { GrowthMilestoneDto } from './create-crop.dto.js';
+import { INT32_MAX } from '../../../common/validation.js';
 
 export class UpdateCropDto {
   @IsOptional()
   @IsDateString(
-    {},
+    { strict: true },
     { message: 'startDate phải là định dạng ngày hợp lệ (ISO 8601)' },
   )
   startDate?: string;
@@ -24,6 +25,7 @@ export class UpdateCropDto {
   @IsOptional()
   @IsInt({ message: 'Số lượng tôm thả phải là số nguyên' })
   @Min(1, { message: 'Số lượng tôm thả phải lớn hơn 0' })
+  @Max(INT32_MAX, { message: 'Giá trị quá lớn' })
   initialShrimpCount?: number;
 
   @IsOptional()
@@ -56,7 +58,7 @@ export class UpdateCropDto {
 
   @IsOptional()
   @IsDateString(
-    {},
+    { strict: true },
     { message: 'expectedHarvestDate phải là định dạng ngày hợp lệ (ISO 8601)' },
   )
   expectedHarvestDate?: string;
@@ -64,6 +66,7 @@ export class UpdateCropDto {
   @IsOptional()
   @IsInt({ message: 'Số ngày nuôi dự kiến phải là số nguyên' })
   @Min(1, { message: 'Số ngày nuôi dự kiến phải lớn hơn 0' })
+  @Max(INT32_MAX, { message: 'Giá trị quá lớn' })
   expectedDurationDays?: number;
 
   @IsOptional()
@@ -75,7 +78,7 @@ export class UpdateCropDto {
 
   @IsOptional()
   @IsDateString(
-    {},
+    { strict: true },
     {
       message: 'expectedTransferDate phải là định dạng ngày hợp lệ (ISO 8601)',
     },

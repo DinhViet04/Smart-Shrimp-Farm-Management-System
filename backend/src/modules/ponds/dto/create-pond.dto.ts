@@ -1,7 +1,9 @@
 import { IsString, IsNotEmpty, IsNumber, Min } from 'class-validator';
+import { NotBlank } from '../../../common/validation.js';
 
 export class CreatePondDto {
   @IsString()
+  @NotBlank()
   @IsNotEmpty({ message: 'Tên ao không được để trống' })
   name: string;
 
@@ -14,6 +16,7 @@ export class CreatePondDto {
   depth: number;
 
   @IsString()
+  @NotBlank()
   @IsNotEmpty({ message: 'Vui lòng chọn trang trại' })
   farmId: string;
 }

@@ -86,7 +86,7 @@ describe('WaterRecordAgentService – hội thoại nhập số đo', () => {
 
   it('thiếu chỉ số -> hỏi bổ sung, lượt sau gộp tiếp dữ liệu', async () => {
     const { service } = setup();
-    const first = await service.handleConversation('Ao 1 pH 7.2 DO 3.1 nhiệt độ 29', tech);
+    const first = await service.handleConversation('Ao 1 pH 6.8 DO 3.1 nhiệt độ 29', tech);
     expect(first.actionDraft?.type).toBe('SLOT_FILLING');
     expect(first.actionDraft?.missingFields).toEqual(['salinity', 'alkalinity', 'nh3', 'transparency']);
 
@@ -371,7 +371,7 @@ describe('WaterRecordAgentService – lưu bản ghi', () => {
 
   it('dữ liệu ngoài giới hạn bị chặn trước khi lưu', async () => {
     const { service, waterQualityService } = setup();
-    await expect(service.execute({ ...data, ph: 12 }, tech)).rejects.toThrow('nằm ngoài giới hạn hợp lệ (5 - 10)');
+    await expect(service.execute({ ...data, ph: 12 }, tech)).rejects.toThrow('nằm ngoài giới hạn hợp lệ (5.5 - 10)');
     expect(waterQualityService.create).not.toHaveBeenCalled();
   });
 

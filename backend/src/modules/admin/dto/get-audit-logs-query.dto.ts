@@ -1,15 +1,15 @@
-import { Type } from 'class-transformer';
 import { IsInt, IsOptional, IsString, Max, Min } from 'class-validator';
+import { ToNumber } from '../../../common/validation.js';
 
 export class GetAuditLogsQueryDto {
   @IsOptional()
-  @Type(() => Number)
+  @ToNumber({ emptyAsUndefined: true })
   @IsInt()
   @Min(1)
   page = 1;
 
   @IsOptional()
-  @Type(() => Number)
+  @ToNumber({ emptyAsUndefined: true })
   @IsInt()
   @Min(5)
   @Max(100)

@@ -4,9 +4,13 @@ const apiUrl = import.meta.env.VITE_API_URL || 'http://localhost:3000';
 
 export interface ChatbotSource {
   title: string;
-  chunkIndex: number;
-  snippet: string;
-  relevanceScore: number;
+  chunkIndex?: number;
+  snippet?: string;
+  relevanceScore?: number;
+  url?: string;
+  domain?: string;
+  sourceName?: string;
+  kind?: 'DOCUMENT' | 'WEB';
 }
 
 export interface RealtimeWeather {
@@ -182,7 +186,7 @@ export interface ChatbotResponse {
   answer: string;
   sources?: ChatbotSource[];
   pondName?: string;
-  sourceType?: 'LOCAL_DOCUMENT' | 'OPENAI_KNOWLEDGE' | 'HYBRID';
+  sourceType?: 'LOCAL_DOCUMENT' | 'OPENAI_KNOWLEDGE' | 'HYBRID' | 'TRUSTED_WEB' | 'NOT_FOUND';
   hasLocalKnowledge?: boolean;
   weather?: RealtimeWeather;
   actionDraft?: AgentActionDraft;

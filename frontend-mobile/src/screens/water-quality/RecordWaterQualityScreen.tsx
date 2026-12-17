@@ -40,59 +40,76 @@ import {
 
 type WQStatus = 'optimal' | 'warning' | 'danger' | null;
 
+// Khoảng chấp nhận nhập liệu (min – max thực tế). Ngoài khoảng → báo lỗi dưới ô nhập.
+const ACCEPT_RANGE: Record<string, { min: number; max: number; msg: string }> = {
+  temperature: { min: 15, max: 38, msg: 'Nhiệt độ chỉ chấp nhận trong khoảng 15°C – 38°C' },
+  ph: { min: 5.5, max: 10, msg: 'pH chỉ chấp nhận trong khoảng 5,5 – 10,0' },
+  dissolvedOxygen: { min: 0, max: 20, msg: 'DO chỉ chấp nhận trong khoảng 0 – 20 mg/L' },
+  salinity: { min: 0, max: 45, msg: 'Độ mặn chỉ chấp nhận trong khoảng 0‰ – 45‰' },
+  transparency: { min: 5, max: 100, msg: 'Độ trong chỉ chấp nhận trong khoảng 5 cm – 100 cm' },
+  nh3: { min: 0, max: 5, msg: 'NH₃ chỉ chấp nhận trong khoảng 0 – 5,0 mg/L' },
+  h2s: { min: 0, max: 2, msg: 'H₂S chỉ chấp nhận trong khoảng 0 – 2,0 mg/L' },
+  alkalinity: { min: 20, max: 350, msg: 'Độ kiềm chỉ chấp nhận trong khoảng 20 – 350 mg/L' },
+};
+
+function inAcceptRange(key: string, v: number | null): v is number {
+  const r = ACCEPT_RANGE[key];
+  return v !== null && !isNaN(v) && v >= r.min && v <= r.max;
+}
+
 function getTemperatureStatus(v: number | null): WQStatus {
-  if (v === null || v < 15 || v > 40) return null;
+  if (!inAcceptRange('temperature', v)) return null;
   if (v >= 25 && v <= 30) return 'optimal';
-  if ((v >= 20 && v < 25) || (v > 30 && v <= 33)) return 'warning';
+  if ((v >= 22 && v < 25) || (v > 30 && v <= 33)) return 'warning';
   return 'danger';
 }
 
 function getPhStatus(v: number | null): WQStatus {
-  if (v === null || v < 5 || v > 10) return null;
-  if (v >= 8.2 && v <= 8.5) return 'optimal';
-  if ((v >= 7.5 && v < 8.2) || (v > 8.5 && v <= 9.0)) return 'warning';
+  if (!inAcceptRange('ph', v)) return null;
+  if (v >= 7.5 && v <= 8.5) return 'optimal';
+  if ((v >= 7.0 && v < 7.5) || (v > 8.5 && v < 9.0)) return 'warning';
   return 'danger';
 }
 
 function getDoStatus(v: number | null): WQStatus {
-  if (v === null || v < 0 || v > 20) return null;
+  if (!inAcceptRange('dissolvedOxygen', v)) return null;
   if (v > 4) return 'optimal';
   if (v >= 3) return 'warning';
   return 'danger';
 }
 
 function getSalinityStatus(v: number | null): WQStatus {
-  if (v === null || v < 0 || v > 50) return null;
+  if (!inAcceptRange('salinity', v)) return null;
   if (v >= 10 && v <= 25) return 'optimal';
-  if ((v >= 5 && v < 10) || (v > 25 && v <= 30)) return 'warning';
+  if ((v >= 5 && v < 10) || (v > 25 && v <= 35)) return 'warning';
   return 'danger';
 }
 
 function getAlkalinityStatus(v: number | null): WQStatus {
-  if (v === null || v < 0 || v > 300) return null;
+  if (!inAcceptRange('alkalinity', v)) return null;
   if (v >= 100 && v <= 160) return 'optimal';
-  if ((v >= 80 && v < 100) || (v > 160 && v <= 200)) return 'warning';
+  if ((v >= 70 && v < 100) || (v > 160 && v <= 220)) return 'warning';
   return 'danger';
 }
 
 function getNh3Status(v: number | null): WQStatus {
-  if (v === null || v < 0) return null;
-  if (v <= 0.30) return 'optimal';
-  if (v > 0.30 && v <= 0.50) return 'warning';
+  if (!inAcceptRange('nh3', v)) return null;
+  if (v <= 0.3) return 'optimal';
+  if (v <= 0.8) return 'warning';
   return 'danger';
 }
 
 function getH2sStatus(v: number | null): WQStatus {
-  if (v === null || v < 0) return null;
+  if (!inAcceptRange('h2s', v)) return null;
   if (v <= 0.03) return 'optimal';
-  if (v > 0.03 && v <= 0.05) return 'warning';
+  if (v <= 0.1) return 'warning';
   return 'danger';
 }
 
 function getTransparencyStatus(v: number | null): WQStatus {
-  if (v === null || v < 0) return null;
+  if (!inAcceptRange('transparency', v)) return null;
   if (v >= 25 && v <= 40) return 'optimal';
-  if ((v >= 20 && v < 25) || (v > 40 && v <= 50)) return 'warning';
+  if ((v >= 15 && v < 25) || (v > 40 && v <= 60)) return 'warning';
   return 'danger';
 }
 
@@ -117,29 +134,11 @@ const STATUS_COLORS: Record<string, { bg: string; text: string; label: string }>
 // ─── Validation helpers ───────────────────────────────────────────────────────
 
 function validateField(name: string, v: number | null): string | null {
-  if (name === 'h2s') {
-    if (v === null || isNaN(v)) return null; // H2S tùy chọn, mặc định 0 nếu không đo
-    return v < 0 ? 'H2S không được âm' : null;
-  }
+  if (name === 'h2s' && (v === null || isNaN(v))) return null; // H2S tùy chọn, mặc định 0 nếu không đo
   if (v === null || isNaN(v)) return 'Vui lòng nhập giá trị hợp lệ';
-  switch (name) {
-    case 'temperature':
-      return v < 15 || v > 40 ? 'Nhiệt độ phải từ 15–40°C' : null;
-    case 'ph':
-      return v < 5 || v > 10 ? 'pH phải từ 5–10' : null;
-    case 'dissolvedOxygen':
-      return v < 0 || v > 20 ? 'DO phải từ 0–20 mg/L' : null;
-    case 'salinity':
-      return v < 0 || v > 50 ? 'Độ mặn phải từ 0–50 ppt' : null;
-    case 'alkalinity':
-      return v < 0 || v > 300 ? 'Độ kiềm phải từ 0–300 mg/L' : null;
-    case 'nh3':
-      return v < 0 ? 'NH3 không được âm' : null;
-    case 'transparency':
-      return v < 0 ? 'Độ trong không được âm' : null;
-    default:
-      return null;
-  }
+  const r = ACCEPT_RANGE[name];
+  if (!r) return null;
+  return v < r.min || v > r.max ? r.msg : null;
 }
 
 // ─── Sub-components ───────────────────────────────────────────────────────────
@@ -265,7 +264,7 @@ const NumericField = ({
       value={value}
       onChangeText={(t) => onChange(fieldKey, t)}
     />
-    {hint ? <Text style={styles.hintText}>Tối ưu: {hint}</Text> : null}
+    {hint && status ? <Text style={styles.hintText}>Tối ưu: {hint}</Text> : null}
     {error ? <Text style={styles.errorText}>{error}</Text> : null}
   </View>
 );
@@ -368,7 +367,10 @@ export default function RecordWaterQualityScreen({
   // ── Field change handler ─────────────────────────────────────────────────────
   const handleChange = useCallback((key: string, val: string) => {
     setForm((prev) => ({ ...prev, [key]: val }));
-    setErrors((prev) => ({ ...prev, [key]: undefined }));
+    // Báo ngay dưới ô nhập nếu giá trị nằm ngoài khoảng chấp nhận
+    const num = val.trim() === '' ? null : Number(val.replace(',', '.'));
+    const rangeError = num !== null && ACCEPT_RANGE[key] ? validateField(key, num) : null;
+    setErrors((prev) => ({ ...prev, [key]: rangeError ?? undefined }));
   }, []);
 
   // ── Computed status for each field ───────────────────────────────────────────
@@ -674,7 +676,7 @@ export default function RecordWaterQualityScreen({
             onChange={handleChange}
             error={errors.ph ?? null}
             status={status.ph}
-            hint="8.2 – 8.5"
+            hint="8.2 – 8.5 (chấp nhận 7.5 – 8.5)"
           />
           <NumericField
             label="Nhiệt độ"
@@ -714,7 +716,7 @@ export default function RecordWaterQualityScreen({
             onChange={handleChange}
             error={errors.nh3 ?? null}
             status={status.nh3}
-            hint="≤ 0.3 mg/L"
+            hint="≤ 0.3 mg/L (tốt nhất < 0.1)"
           />
           <NumericField
             label="H2S"

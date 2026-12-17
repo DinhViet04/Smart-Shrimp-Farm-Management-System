@@ -1,0 +1,387 @@
+import { Injectable, Logger } from '@nestjs/common';
+import OpenAI from 'openai';
+import {
+  ArticleExtractorService,
+  ExtractedArticle,
+} from './article-extractor.service';
+import {
+  getTrustedSources,
+  matchTrustedSource,
+  TrustedSourceConfig,
+} from './trusted-sources.config';
+
+export interface TrustedCitationSource {
+  title: string;
+  url: string;
+  domain: string;
+  sourceName: string;
+  snippet: string;
+  kind: 'WEB';
+}
+
+export interface TrustedSearchResult {
+  found: boolean;
+  answer: string;
+  sources: TrustedCitationSource[];
+}
+
+interface RawUrlCitation {
+  url: string;
+  title: string;
+}
+
+interface CacheEntry {
+  createdAt: number;
+  result: TrustedSearchResult;
+}
+
+const CACHE_TTL_MS = 30 * 60 * 1000; // 30 phút
+const MAX_CACHE_ENTRIES = 200;
+const MAX_ARTICLES_TO_EXTRACT = 3;
+
+/**
+ * Tầng 3 của AI Chatbox tổng:
+ * Khi RAG nội bộ không có dữ liệu khớp -> tự động tìm bài viết trong danh sách nguồn tin cậy
+ * (mặc định: tepbac.com, thuysanvietnam.com.vn), truy cập trích xuất nội dung bài, lọc đúng dữ liệu
+ * trả lời người dùng và gắn link nguồn trang gốc ở dưới.
+ * Không có bài phù hợp -> trả về found = false (KHÔNG dùng kiến thức tự do của OpenAI).
+ */
+@Injectable()
+export class TrustedSourceSearchService {
+  private readonly logger = new Logger(TrustedSourceSearchService.name);
+  private openai: OpenAI | null = null;
+  private readonly cache = new Map<string, CacheEntry>();
+
+  constructor(private readonly articleExtractor: ArticleExtractorService) {
+    const apiKey = process.env.OPENAI_API_KEY;
+    if (apiKey) {
+      this.openai = new OpenAI({ apiKey });
+    }
+  }
+
+  buildNotFoundAnswer(sources: TrustedSourceConfig[] = getTrustedSources()): string {
+    const sourceLabels = sources.map((s) => `**${s.name}** (${s.domain})`).join(', ');
+    return (
+      `Hiện tại hệ thống **chưa tìm thấy thông tin phù hợp** trong cẩm nang nội bộ ` +
+      `cũng như trên các nguồn tin cậy (${sourceLabels}) cho câu hỏi này.\n\n` +
+      `Bạn có thể diễn đạt cụ thể hơn câu hỏi (ví dụ: nêu rõ tên bệnh, chỉ số nước hoặc kỹ thuật nuôi tôm cần tra cứu) ` +
+      `hoặc bổ sung tài liệu vào kho tri thức của trang trại.`
+    );
+  }
+
+  async searchAndExtract(
+    question: string,
+    options?: {
+      pondRealtimeContext?: string;
+      history?: Array<{ role: 'user' | 'assistant'; content: string }>;
+      sources?: TrustedSourceConfig[];
+    },
+  ): Promise<TrustedSearchResult> {
+    const trustedSources = options?.sources ?? getTrustedSources();
+    const cleanQuestion = (question || '').trim();
+    if (!cleanQuestion || trustedSources.length === 0) {
+      return {
+        found: false,
+        answer: this.buildNotFoundAnswer(trustedSources),
+        sources: [],
+      };
+    }
+
+    if (!this.openai) {
+      return {
+        found: false,
+        answer: this.buildNotFoundAnswer(trustedSources),
+        sources: [],
+      };
+    }
+
+    // Chỉ cache khi không có ngữ cảnh ao/kho riêng biệt (tránh trả nhầm liều lượng giữa các ao)
+    const canCache = !options?.pondRealtimeContext?.trim();
+    const cacheKey = this.makeCacheKey(cleanQuestion, trustedSources);
+    if (canCache) {
+      const cached = this.getCached(cacheKey);
+      if (cached) return cached;
+    }
+
+    try {
+      // ── BƯỚC 3.1: Tìm bài viết giới hạn trong danh sách nguồn tin cậy (OpenAI web_search) ──
+      const searchStep = await this.searchTrustedArticles(
+        cleanQuestion,
+        trustedSources,
+        options?.history,
+      );
+      if (!searchStep || searchStep.citations.length === 0) {
+        return {
+          found: false,
+          answer: this.buildNotFoundAnswer(trustedSources),
+          sources: [],
+        };
+      }
+
+      // ── BƯỚC 3.2: Truy cập & trích xuất nội dung trực tiếp từ các bài viết tìm được ──
+      const targetCitations = searchStep.citations.slice(0, MAX_ARTICLES_TO_EXTRACT);
+      const extractedList = (
+        await Promise.all(
+          targetCitations.map(async (c) => {
+            const article = await this.articleExtractor.extractFromUrl(c.url, trustedSources);
+            if (!article) return null;
+            return {
+              ...article,
+              title: article.title && article.title !== article.sourceName ? article.title : c.title || article.title,
+            };
+          }),
+        )
+      ).filter((item): item is ExtractedArticle => Boolean(item));
+
+      let finalResult: TrustedSearchResult;
+
+      if (extractedList.length > 0) {
+        // ── BƯỚC 3.3a: Trích xuất dữ liệu trả lời bám sát 100% nội dung bài vừa tải ──
+        const extractedAnswer = await this.extractAnswerFromArticles(
+          cleanQuestion,
+          extractedList,
+          options?.pondRealtimeContext,
+          options?.history,
+        );
+
+        if (!extractedAnswer) {
+          finalResult = {
+            found: false,
+            answer: this.buildNotFoundAnswer(trustedSources),
+            sources: [],
+          };
+        } else {
+          finalResult = {
+            found: true,
+            answer: extractedAnswer,
+            sources: extractedList.map((a) => ({
+              title: a.title,
+              url: a.url,
+              domain: a.domain,
+              sourceName: a.sourceName,
+              snippet: a.snippet,
+              kind: 'WEB',
+            })),
+          };
+        }
+      } else if (searchStep.groundedText && !/^NO_RELEVANT_ARTICLE\b/i.test(searchStep.groundedText)) {
+        // ── BƯỚC 3.3b: Trang nguồn chặn fetch trực tiếp (Cloudflare/403) -> dùng nội dung OpenAI đã đọc từ đúng URL tin cậy ──
+        finalResult = {
+          found: true,
+          answer: this.stripTrailingSources(searchStep.groundedText),
+          sources: targetCitations.map((c) => {
+            const matched = matchTrustedSource(c.url, trustedSources);
+            return {
+              title: c.title || matched?.name || c.url,
+              url: c.url,
+              domain: matched?.domain || '',
+              sourceName: matched?.name || matched?.domain || '',
+              snippet: '',
+              kind: 'WEB',
+            };
+          }),
+        };
+      } else {
+        finalResult = {
+          found: false,
+          answer: this.buildNotFoundAnswer(trustedSources),
+          sources: [],
+        };
+      }
+
+      if (canCache && finalResult.found) {
+        this.setCached(cacheKey, finalResult);
+      }
+      return finalResult;
+    } catch (err: any) {
+      this.logger.warn(`TrustedSourceSearchService failed: ${err?.message || err}`);
+      return {
+        found: false,
+        answer: this.buildNotFoundAnswer(trustedSources),
+        sources: [],
+      };
+    }
+  }
+
+  /**
+   * Bước 3.1: Gọi OpenAI Responses API với tool web_search và chỉ thị tìm kiếm theo domain
+   * (site:tepbac.com OR site:thuysanvietnam.com.vn), sau đó lọc cứng lại bằng whitelist domain.
+   * Kèm lịch sử hội thoại gần nhất để OpenAI hiểu đúng các câu hỏi nối tiếp ("cách xử lý thế nào?").
+   */
+  private async searchTrustedArticles(
+    question: string,
+    sources: TrustedSourceConfig[],
+    history?: Array<{ role: 'user' | 'assistant'; content: string }>,
+  ): Promise<{ citations: RawUrlCitation[]; groundedText: string } | null> {
+    if (!this.openai) return null;
+    const allowedDomains = sources.map((s) => s.domain);
+    const siteQuery = allowedDomains.map((d) => `site:${d}`).join(' OR ');
+    const model = process.env.OPENAI_WEB_SEARCH_MODEL || 'gpt-4o-mini';
+
+    const instructions =
+      `Bạn là bộ tìm kiếm tài liệu chuyên ngành NUÔI TÔM & THỦY SẢN của hệ thống Smart Shrimp Farm Management.\n` +
+      `Mọi câu hỏi hoặc từ viết tắt ngắn (ví dụ: DIV1, EHP, EMS, AHPND, TPD, WSSV, PCR, FCR, DOC, DO...) ĐỀU phải hiểu trong ngữ cảnh NUÔI TÔM / THỦY SẢN (tôm thẻ chân trắng, tôm sú, ao nuôi tôm).\n` +
+      `BẮT BUỘC dùng công cụ web_search với bộ lọc (${siteQuery}) để CHỈ tìm bài viết trên các trang: ${allowedDomains.join(', ')}.\n` +
+      `Nếu tìm thấy bài viết liên quan trực tiếp đến câu hỏi trên các trang trên, hãy tóm tắt rõ ràng, dễ hiểu đúng thông tin có trong bài viết bằng tiếng Việt (không thêm kiến thức ngoài bài, không ghi mục "Nguồn tham khảo").\n` +
+      `Nếu KHÔNG tìm thấy bài viết nào thực sự liên quan trên các trang ${allowedDomains.join(', ')}, chỉ trả lời đúng một từ: NO_RELEVANT_ARTICLE`;
+
+    const recentContext = (history || [])
+      .slice(-4)
+      .map((h) => `${h.role === 'user' ? 'Người dùng' : 'Trợ lý'}: ${h.content.slice(0, 400)}`)
+      .join('\n');
+
+    const searchInput = recentContext
+      ? `Ngữ cảnh hội thoại trước đó:\n${recentContext}\n\nHãy tìm trên (${siteQuery}) bài viết về nuôi tôm / thủy sản liên quan đến: ${question}`
+      : `(${siteQuery}) nuôi tôm thủy sản: ${question}`;
+
+    const response: any = await (this.openai as any).responses.create({
+      model,
+      instructions,
+      input: searchInput,
+      tools: [{ type: 'web_search' }],
+    });
+
+    const groundedText = String(response?.output_text || '').trim();
+    if (!groundedText || /^NO_RELEVANT_ARTICLE\b/i.test(groundedText)) {
+      return { citations: [], groundedText: '' };
+    }
+
+    const citations = this.extractTrustedCitations(response, sources);
+    return { citations, groundedText };
+  }
+
+  /**
+   * Lọc toàn bộ url_citation từ Responses API, loại trùng và chỉ giữ URL thuộc đúng whitelist.
+   */
+  extractTrustedCitations(
+    response: any,
+    sources: TrustedSourceConfig[] = getTrustedSources(),
+  ): RawUrlCitation[] {
+    const seen = new Set<string>();
+    const results: RawUrlCitation[] = [];
+
+    const outputs = Array.isArray(response?.output) ? response.output : [];
+    for (const item of outputs) {
+      if (item?.type !== 'message' || !Array.isArray(item.content)) continue;
+      for (const block of item.content) {
+        const annotations = Array.isArray(block?.annotations) ? block.annotations : [];
+        for (const ann of annotations) {
+          if (ann?.type !== 'url_citation' || !ann?.url) continue;
+          const cleanUrl = this.cleanCitationUrl(String(ann.url));
+          if (!cleanUrl) continue;
+          if (!matchTrustedSource(cleanUrl, sources)) continue;
+          if (seen.has(cleanUrl)) continue;
+          seen.add(cleanUrl);
+          results.push({
+            url: cleanUrl,
+            title: String(ann.title || '').trim(),
+          });
+        }
+      }
+    }
+
+    return results;
+  }
+
+  /**
+   * Bước 3.3a: Trích xuất dữ liệu trả lời bám sát 100% nội dung bài viết vừa tải về.
+   */
+  private async extractAnswerFromArticles(
+    question: string,
+    articles: ExtractedArticle[],
+    pondRealtimeContext?: string,
+    history?: Array<{ role: 'user' | 'assistant'; content: string }>,
+  ): Promise<string | null> {
+    if (!this.openai || articles.length === 0) return null;
+
+    const articlesContext = articles
+      .map(
+        (a, idx) =>
+          `[BÀI VIẾT ${idx + 1} - "${a.title}" (${a.sourceName} - ${a.url})]:\n${a.content}`,
+      )
+      .join('\n\n====================================\n\n');
+
+    const systemPrompt =
+      `Bạn là Trợ lý Kỹ thuật Nuôi Tôm của hệ thống Smart Shrimp Farm Management (SSFM).\n` +
+      `NHIỆM VỤ: Trích xuất chính xác dữ liệu, quy trình, nguyên nhân, cách xử lý hoặc liều lượng từ các BÀI VIẾT NGUỒN TIN CẬY dưới đây để trả lời câu hỏi của người dùng.\n\n` +
+      `${pondRealtimeContext ? `${pondRealtimeContext}\n\n` : ''}` +
+      `NỘI DUNG BÀI VIẾT ĐÃ TRÍCH XUẤT TỪ NGUỒN TIN CẬY:\n${articlesContext}\n\n` +
+      `QUY TẮC BẮT BUỘC (KHÔNG ĐƯỢC VI PHẠM):\n` +
+      `1. CHỈ sử dụng thông tin có thật trong phần [NỘI DUNG BÀI VIẾT ĐÃ TRÍCH XUẤT] ở trên. TUYỆT ĐỐI KHÔNG tự thêm số liệu hoặc phác đồ ngoài bài viết.\n` +
+      `2. Chấp nhận các thuật ngữ đồng nghĩa hoặc gần nghĩa trong ngành nuôi tôm (ví dụ: "hội chứng co cơ" / "cong thân đục cơ" / "CMS"), và nếu người dùng hỏi nhầm khái niệm (ví dụ: "PCR là bệnh gì" trong khi bài viết nói PCR là kỹ thuật xét nghiệm bệnh tôm) thì giải thích rõ lại dựa đúng theo nội dung bài viết.\n` +
+      `3. CHỈ trả lời đúng một từ NOT_IN_ARTICLE khi các bài viết trên hoàn toàn KHÔNG liên quan đến chủ đề người dùng hỏi.\n` +
+      `4. Nếu có dữ liệu thực tế ao nuôi (diện tích, thể tích nước) và kho vật tư ở trên, hãy áp dụng đúng liều lượng từ bài viết để tính tổng lượng dùng cho ao và đối chiếu kho (✅ CÓ SẴN / ⚠️ CHƯA CÓ).\n` +
+      `5. Trình bày rõ ràng bằng tiếng Việt: dùng gạch đầu dòng, in đậm các từ khóa, số liệu, liều lượng quan trọng.\n` +
+      `6. TUYỆT ĐỐI KHÔNG tự viết dòng "Nguồn tham khảo" hay chèn URL ở cuối câu trả lời — hệ thống sẽ tự động gắn thẻ link nguồn trang gốc ngay bên dưới.`;
+
+    const completion = await this.openai.chat.completions.create({
+      model: 'gpt-4o-mini',
+      temperature: 0.1,
+      messages: [
+        { role: 'system', content: systemPrompt },
+        ...(history || []).slice(-4),
+        { role: 'user', content: question },
+      ],
+    });
+
+    const answer = (completion.choices[0]?.message?.content || '').trim();
+    if (!answer || /^NOT_IN_ARTICLE\b/i.test(answer)) {
+      return null;
+    }
+
+    return this.stripTrailingSources(answer);
+  }
+
+  private cleanCitationUrl(rawUrl: string): string {
+    try {
+      const u = new URL(rawUrl.trim());
+      // Xóa tham số tracking utm_* để link nguồn gọn sạch
+      for (const key of [...u.searchParams.keys()]) {
+        if (key.toLowerCase().startsWith('utm_')) {
+          u.searchParams.delete(key);
+        }
+      }
+      u.hash = '';
+      return u.toString();
+    } catch {
+      return '';
+    }
+  }
+
+  private stripTrailingSources(text: string): string {
+    return text
+      .replace(
+        /(?:\r?\n)+\s*(?:📖\s*|📚\s*|🔗\s*)?(?:Nguồn\s*(?:tham\s*khảo|trích\s*dẫn|bài\s*viết)?|Tài\s*liệu\s*tham\s*khảo|Cẩm\s*nang\s*tham\s*khảo)[\s\S]*$/i,
+        '',
+      )
+      .trim();
+  }
+
+  private makeCacheKey(question: string, sources: TrustedSourceConfig[]): string {
+    const normalizedQ = question.toLowerCase().replace(/\s+/g, ' ').trim();
+    const domainsKey = sources
+      .map((s) => s.domain)
+      .sort()
+      .join(',');
+    return `${domainsKey}::${normalizedQ}`;
+  }
+
+  private getCached(key: string): TrustedSearchResult | null {
+    const entry = this.cache.get(key);
+    if (!entry) return null;
+    if (Date.now() - entry.createdAt > CACHE_TTL_MS) {
+      this.cache.delete(key);
+      return null;
+    }
+    return entry.result;
+  }
+
+  private setCached(key: string, result: TrustedSearchResult): void {
+    if (this.cache.size >= MAX_CACHE_ENTRIES) {
+      const firstKey = this.cache.keys().next().value;
+      if (firstKey) this.cache.delete(firstKey);
+    }
+    this.cache.set(key, { createdAt: Date.now(), result });
+  }
+}
+

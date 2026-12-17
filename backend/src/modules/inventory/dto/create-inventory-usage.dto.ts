@@ -5,16 +5,19 @@ import {
   IsString,
   Min,
 } from 'class-validator';
-import { Type } from 'class-transformer';
+import { ToNumber } from '../../../common/validation.js';
 
 export class CreateInventoryUsageDto {
-  @Type(() => Number)
+  @ToNumber()
   @IsNumber({}, { message: 'Số lượng sử dụng phải là số hợp lệ' })
   @Min(0.01, { message: 'Số lượng sử dụng phải lớn hơn hoặc bằng 0.01' })
   quantityUsed: number;
 
   @IsOptional()
-  @IsDateString({}, { message: 'Ngày sử dụng không đúng định dạng ngày tháng' })
+  @IsDateString(
+    { strict: true },
+    { message: 'Ngày sử dụng không đúng định dạng ngày tháng' },
+  )
   usageDate?: string;
 
   @IsOptional()

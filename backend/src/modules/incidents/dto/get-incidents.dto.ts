@@ -1,4 +1,3 @@
-import { Transform, Type } from 'class-transformer';
 import {
   IsBoolean,
   IsIn,
@@ -8,7 +7,9 @@ import {
   IsUUID,
   Max,
   Min,
+  IsDateString,
 } from 'class-validator';
+import { ToBoolean, ToNumber } from '../../../common/validation.js';
 
 export class GetIncidentsDto {
   @IsOptional()
@@ -28,17 +29,17 @@ export class GetIncidentsDto {
   status?: string;
 
   @IsOptional()
-  @Transform(({ value }) => value === 'true')
+  @ToBoolean()
   @IsBoolean()
   assignedToMe?: boolean;
 
   @IsOptional()
-  @Transform(({ value }) => value === 'true')
+  @ToBoolean()
   @IsBoolean()
   reportedByMe?: boolean;
 
   @IsOptional()
-  @Transform(({ value }) => value === 'true')
+  @ToBoolean()
   @IsBoolean()
   activeOnly?: boolean;
 
@@ -47,29 +48,35 @@ export class GetIncidentsDto {
   search?: string;
 
   @IsOptional()
-  @Type(() => Number)
+  @ToNumber({ emptyAsUndefined: true })
   @IsInt()
   @Min(0)
   page?: number;
 
   @IsOptional()
-  @Type(() => Number)
+  @ToNumber({ emptyAsUndefined: true })
   @IsInt()
   @Min(1)
   @Max(500)
   size?: number;
 
   @IsOptional()
-  @Type(() => Number)
+  @ToNumber({ emptyAsUndefined: true })
   @IsInt()
   @Min(1900)
   year?: number;
 
   @IsOptional()
-  @IsString()
+  @IsDateString(
+    { strict: true },
+    { message: 'fromDate phải là định dạng ngày hợp lệ' },
+  )
   fromDate?: string;
 
   @IsOptional()
-  @IsString()
+  @IsDateString(
+    { strict: true },
+    { message: 'toDate phải là định dạng ngày hợp lệ' },
+  )
   toDate?: string;
 }

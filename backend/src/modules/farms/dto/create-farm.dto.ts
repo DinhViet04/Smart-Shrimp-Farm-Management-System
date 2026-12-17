@@ -8,6 +8,7 @@ import {
   IsArray,
   IsUUID,
 } from 'class-validator';
+import { NotBlank } from '../../../common/validation.js';
 
 export class CreateFarmDto {
   @IsOptional()
@@ -15,10 +16,12 @@ export class CreateFarmDto {
   workspaceId?: string;
 
   @IsString()
+  @NotBlank()
   @IsNotEmpty({ message: 'Vui lòng nhập tên trang trại' })
   name: string;
 
   @IsString()
+  @NotBlank()
   @IsNotEmpty({ message: 'Vui lòng chọn Tỉnh/Thành phố cho trang trại' })
   address: string;
 

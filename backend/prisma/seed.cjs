@@ -3,6 +3,7 @@ require('dotenv/config');
 const bcrypt = require('bcryptjs');
 const { PrismaClient } = require('@prisma/client');
 const { PrismaPg } = require('@prisma/adapter-pg');
+const { seedUserGuides } = require('./seed-user-guides.cjs');
 
 const connectionString = process.env.DIRECT_URL ?? process.env.DATABASE_URL;
 const required = ['SEED_ADMIN_EMAIL', 'SEED_ADMIN_PASSWORD'];
@@ -47,6 +48,9 @@ async function main() {
   });
 
   console.log(`Seeded bootstrap admin: ${admin.email} (${admin.role})`);
+
+  const guides = await seedUserGuides(prisma);
+  console.log(`Seeded user_guide_articles: ${guides.inserted} bài mới (tổng mặc định ${guides.total} bài).`);
 }
 
 main()

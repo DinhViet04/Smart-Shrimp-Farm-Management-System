@@ -1,10 +1,10 @@
-import { Type } from 'class-transformer';
 import { IsEnum, IsInt, IsOptional, IsUUID, Max, Min } from 'class-validator';
 import {
   SupportTicketPriority,
   SupportTicketScope,
   SupportTicketStatus,
 } from '@prisma/client';
+import { ToNumber } from '../../../common/validation.js';
 
 export class GetSupportTicketsQueryDto {
   @IsOptional()
@@ -24,13 +24,13 @@ export class GetSupportTicketsQueryDto {
   workspaceId?: string;
 
   @IsOptional()
-  @Type(() => Number)
+  @ToNumber({ emptyAsUndefined: true })
   @IsInt()
   @Min(1)
   page: number = 1;
 
   @IsOptional()
-  @Type(() => Number)
+  @ToNumber({ emptyAsUndefined: true })
   @IsInt()
   @Min(1)
   @Max(100)

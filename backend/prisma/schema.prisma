@@ -1004,3 +1004,14 @@ model AiChatSession {
   @@index([userId, updatedAt])
   @@map("ai_chat_sessions")
 }
+
+/// Nội dung Hướng dẫn sử dụng do Quản trị viên chỉnh sửa. Một bản ghi duy nhất (key = "default");
+/// khi chưa có bản ghi, frontend dùng nội dung mặc định có sẵn trong mã nguồn.
+model UserGuide {
+  key         String   @id
+  content     Json
+  updatedById String?  @map("updated_by_id")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@map("user_guides")
+}

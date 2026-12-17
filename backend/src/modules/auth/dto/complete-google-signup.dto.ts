@@ -1,8 +1,10 @@
 import { IsIn, IsNotEmpty, IsOptional, IsString } from 'class-validator';
 import { Role } from '@prisma/client';
+import { NotBlank } from '../../../common/validation.js';
 
 export class CompleteGoogleSignupDto {
   @IsString()
+  @NotBlank()
   @IsNotEmpty({ message: 'Phiên đăng ký Google không được để trống' })
   signupToken: string;
 

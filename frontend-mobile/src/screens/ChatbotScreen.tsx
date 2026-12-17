@@ -14,6 +14,7 @@ import {
   SafeAreaView,
   StatusBar,
   Image,
+  Linking,
 } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import {
@@ -33,6 +34,8 @@ import {
   Bot,
   Building2,
   Waves,
+  ExternalLink,
+  BookOpen,
 } from 'lucide-react-native';
 import {
   chatbotService,
@@ -400,7 +403,8 @@ export default function ChatbotScreen({ onClose }: ChatbotScreenProps = {}) {
         text: stripReferenceSources(result.answer),
         time: new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }),
         timestamp: Date.now(),
-        sources: [],
+        sources: Array.isArray(result.sources) ? result.sources : [],
+        sourceType: result.sourceType,
         pondName: result.pondName || (currentPond ? currentPond.name : undefined),
         recommendations: result.recommendations,
         poweredBy: result.poweredBy,
@@ -526,6 +530,97 @@ export default function ChatbotScreen({ onClose }: ChatbotScreenProps = {}) {
 
           {/* Formatted Content */}
           <View style={styles.aiContentContainer}>{renderFormattedText(item.text)}</View>
+
+          {/* ── NGUỒN THAM KHẢO (Link trang tin cậy hoặc Cẩm nang nội bộ) ── */}
+          {Array.isArray(item.sources) && item.sources.length > 0 && (() => {
+            const structured = item.sources.filter(
+              (s): s is ChatbotSource => typeof s === 'object' && s !== null,
+            );
+            const webSources = structured.filter((s) => s.url && /^https?:\/\//i.test(s.url));
+            const docTitles = Array.from(
+              new Set(structured.filter((s) => !s.url && s.title).map((s) => s.title)),
+            );
+            if (webSources.length === 0 && docTitles.length === 0) return null;
+
+            return (
+              <View style={{ marginTop: 10, paddingTop: 8, borderTopWidth: 1, borderTopColor: '#f1f5f9', gap: 6 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                  {webSources.length > 0 ? (
+                    <>
+                      <ExternalLink size={12} color="#0284c7" />
+                      <Text style={{ fontSize: 11, fontWeight: '700', color: '#64748b', textTransform: 'uppercase' }}>
+                        Nguồn bài viết tham khảo
+                      </Text>
+                    </>
+                  ) : (
+                    <>
+                      <BookOpen size={12} color="#059669" />
+                      <Text style={{ fontSize: 11, fontWeight: '700', color: '#64748b', textTransform: 'uppercase' }}>
+                        Nguồn cẩm nang nội bộ
+                      </Text>
+                    </>
+                  )}
+                </View>
+
+                {webSources.map((src, sIdx) => (
+                  <TouchableOpacity
+                    key={`${src.url}-${sIdx}`}
+                    onPress={() => src.url && Linking.openURL(src.url).catch(() => {})}
+                    activeOpacity={0.75}
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'flex-start',
+                      justifyContent: 'space-between',
+                      gap: 8,
+                      paddingHorizontal: 10,
+                      paddingVertical: 8,
+                      borderRadius: 10,
+                      backgroundColor: '#f0f9ff',
+                      borderWidth: 1,
+                      borderColor: '#bae6fd',
+                    }}
+                  >
+                    <View style={{ flex: 1 }}>
+                      <Text style={{ fontSize: 12, fontWeight: '700', color: '#0f172a' }} numberOfLines={2}>
+                        {src.title || src.sourceName || src.domain}
+                      </Text>
+                      <Text style={{ fontSize: 10.5, color: '#0369a1', marginTop: 2 }} numberOfLines={1}>
+                        {src.sourceName ? `${src.sourceName} · ` : ''}
+                        {src.url}
+                      </Text>
+                    </View>
+                    <ExternalLink size={14} color="#0284c7" style={{ marginTop: 2 }} />
+                  </TouchableOpacity>
+                ))}
+
+                {docTitles.length > 0 && (
+                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                    {docTitles.map((title, dIdx) => (
+                      <View
+                        key={`${title}-${dIdx}`}
+                        style={{
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          gap: 4,
+                          paddingHorizontal: 8,
+                          paddingVertical: 4,
+                          borderRadius: 8,
+                          backgroundColor: '#ecfdf5',
+                          borderWidth: 1,
+                          borderColor: '#a7f3d0',
+                        }}
+                      >
+                        <BookOpen size={11} color="#059669" />
+                        <Text style={{ fontSize: 11, fontWeight: '600', color: '#065f46' }} numberOfLines={1}>
+                          {title}
+                        </Text>
+                      </View>
+                    ))}
+                  </View>
+                )}
+              </View>
+            );
+          })()}
 
           {/* ── AGENT ACTION: SLOT FILLING QUICK CHIPS (MOBILE) ── */}
           {/* ── AGENT ACTION: THẺ THÔNG SỐ NƯỚC (MOBILE) ── */}

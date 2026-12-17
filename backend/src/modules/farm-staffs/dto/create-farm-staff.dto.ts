@@ -6,13 +6,16 @@ import {
   IsString,
 } from 'class-validator';
 import { Role } from '@prisma/client';
+import { NotBlank } from '../../../common/validation.js';
 
 export class CreateFarmStaffDto {
   @IsString()
+  @NotBlank()
   @IsNotEmpty()
   farmId: string;
 
   @IsString()
+  @NotBlank()
   @IsNotEmpty()
   userId: string;
 

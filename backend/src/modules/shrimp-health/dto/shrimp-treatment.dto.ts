@@ -14,6 +14,7 @@ import {
   Min,
   ValidateNested,
 } from 'class-validator';
+import { NotBlank, ToNumber } from '../../../common/validation.js';
 
 const HEALTH_STATUSES = [
   'NORMAL',
@@ -25,6 +26,7 @@ const HEALTH_STATUSES = [
 /** Thuốc / hóa chất xuất kho cho 1 đợt điều trị */
 export class TreatmentMedicineDto {
   @IsString()
+  @NotBlank()
   @IsNotEmpty()
   inventoryId: string;
 
@@ -36,6 +38,7 @@ export class TreatmentMedicineDto {
 /** Ghi nhận 1 đợt điều trị (Đợt 1, 2, 3...) */
 export class CreateTreatmentStepDto {
   @IsString()
+  @NotBlank()
   @IsNotEmpty({ message: 'Vui lòng nhập biện pháp điều trị' })
   @MaxLength(10000)
   treatment: string;
@@ -75,6 +78,7 @@ export class CreateTreatmentStepDto {
 /** Xác nhận tôm đã hết bệnh — hoàn tất ca (có thể kèm đợt điều trị cuối) */
 export class CompleteTreatmentDto {
   @IsString()
+  @NotBlank()
   @IsNotEmpty({
     message: 'Vui lòng nhập đánh giá xác nhận tôm đã hết bệnh',
   })
@@ -96,6 +100,7 @@ export class CompleteTreatmentDto {
 
 export class ReopenTreatmentDto {
   @IsString()
+  @NotBlank()
   @IsNotEmpty({ message: 'Vui lòng nhập lý do mở lại' })
   @MaxLength(1000)
   reason: string;
@@ -116,13 +121,13 @@ export class GetTreatmentCasesDto {
   pondId?: string;
 
   @IsOptional()
-  @Type(() => Number)
+  @ToNumber()
   @IsInt()
   @Min(0)
   page?: number;
 
   @IsOptional()
-  @Type(() => Number)
+  @ToNumber()
   @IsInt()
   @Min(1)
   @Max(200)

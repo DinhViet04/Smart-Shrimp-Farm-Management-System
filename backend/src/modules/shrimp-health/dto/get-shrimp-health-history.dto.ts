@@ -5,7 +5,7 @@ import {
   IsString,
   IsIn,
 } from 'class-validator';
-import { Type } from 'class-transformer';
+import { ToNumber } from '../../../common/validation.js';
 
 /**
  * DTO for querying shrimp health history with pagination & filters (FE-21).
@@ -28,19 +28,25 @@ export class GetShrimpHealthHistoryDto {
   healthStatus?: string;
 
   @IsOptional()
-  @IsDateString({}, { message: 'fromDate phải là định dạng ngày hợp lệ' })
+  @IsDateString(
+    { strict: true },
+    { message: 'fromDate phải là định dạng ngày hợp lệ' },
+  )
   fromDate?: string;
 
   @IsOptional()
-  @IsDateString({}, { message: 'toDate phải là định dạng ngày hợp lệ' })
+  @IsDateString(
+    { strict: true },
+    { message: 'toDate phải là định dạng ngày hợp lệ' },
+  )
   toDate?: string;
 
   @IsOptional()
-  @Type(() => Number)
+  @ToNumber({ emptyAsUndefined: true })
   page?: number = 0;
 
   @IsOptional()
-  @Type(() => Number)
+  @ToNumber({ emptyAsUndefined: true })
   size?: number = 10;
 
   @IsOptional()

@@ -9,8 +9,10 @@ import {
   IsArray,
   ValidateNested,
   IsString,
+  IsNotEmpty,
 } from 'class-validator';
 import { Type } from 'class-transformer';
+import { INT32_MAX, NotBlank } from '../../../common/validation.js';
 
 export class GrowthMilestoneDto {
   @IsInt({ message: 'Mốc ngày nuôi phải là số nguyên' })
@@ -24,16 +26,19 @@ export class GrowthMilestoneDto {
 
 export class CreateCropDto {
   @IsString({ message: 'pondId phải là chuỗi hợp lệ' })
+  @IsNotEmpty()
+  @NotBlank()
   pondId: string;
 
   @IsDateString(
-    {},
+    { strict: true },
     { message: 'startDate phải là định dạng ngày hợp lệ (ISO 8601)' },
   )
   startDate: string;
 
   @IsInt({ message: 'Số lượng tôm thả phải là số nguyên' })
   @Min(1, { message: 'Số lượng tôm thả phải lớn hơn 0' })
+  @Max(INT32_MAX, { message: 'Giá trị quá lớn' })
   initialShrimpCount: number;
 
   @IsOptional()
@@ -66,7 +71,7 @@ export class CreateCropDto {
 
   @IsOptional()
   @IsDateString(
-    {},
+    { strict: true },
     { message: 'expectedHarvestDate phải là định dạng ngày hợp lệ (ISO 8601)' },
   )
   expectedHarvestDate?: string;
@@ -74,6 +79,7 @@ export class CreateCropDto {
   @IsOptional()
   @IsInt({ message: 'Số ngày nuôi dự kiến phải là số nguyên' })
   @Min(1, { message: 'Số ngày nuôi dự kiến phải lớn hơn 0' })
+  @Max(INT32_MAX, { message: 'Giá trị quá lớn' })
   expectedDurationDays?: number;
 
   @IsOptional()
@@ -85,7 +91,7 @@ export class CreateCropDto {
 
   @IsOptional()
   @IsDateString(
-    {},
+    { strict: true },
     {
       message: 'expectedTransferDate phải là định dạng ngày hợp lệ (ISO 8601)',
     },

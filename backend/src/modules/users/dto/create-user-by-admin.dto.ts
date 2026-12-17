@@ -7,12 +7,14 @@ import {
   MinLength,
 } from 'class-validator';
 import { Role } from '@prisma/client';
+import { NotBlank } from '../../../common/validation.js';
 
 export class CreateUserByAdminDto {
   @IsEmail({}, { message: 'Email không hợp lệ' })
   email: string;
 
   @IsString()
+  @NotBlank()
   @IsNotEmpty({ message: 'Họ tên không được để trống' })
   fullName: string;
 

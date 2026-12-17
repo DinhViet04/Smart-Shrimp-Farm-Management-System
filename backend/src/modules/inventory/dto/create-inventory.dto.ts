@@ -6,15 +6,18 @@ import {
   Min,
   IsOptional,
 } from 'class-validator';
-import { Type } from 'class-transformer';
+
 import { InventoryCategory } from '@prisma/client';
+import { NotBlank, ToNumber } from '../../../common/validation.js';
 
 export class CreateInventoryDto {
   @IsString()
+  @NotBlank()
   @IsNotEmpty()
   itemName: string;
 
   @IsString()
+  @NotBlank()
   @IsNotEmpty()
   farmId: string;
 
@@ -22,11 +25,12 @@ export class CreateInventoryDto {
   category: InventoryCategory;
 
   @IsNumber()
-  @Type(() => Number)
+  @ToNumber()
   @Min(0)
   quantity: number;
 
   @IsString()
+  @NotBlank()
   @IsNotEmpty()
   unit: string;
 
@@ -36,18 +40,18 @@ export class CreateInventoryDto {
 
   @IsOptional()
   @IsNumber()
-  @Type(() => Number)
+  @ToNumber()
   @Min(0)
   packageQty?: number;
 
   @IsOptional()
   @IsNumber()
-  @Type(() => Number)
+  @ToNumber()
   @Min(0)
   weightPerPkg?: number;
 
   @IsNumber()
-  @Type(() => Number)
+  @ToNumber()
   @Min(0)
   minThreshold: number;
 
@@ -73,7 +77,7 @@ export class CreateInventoryDto {
 
   @IsOptional()
   @IsNumber()
-  @Type(() => Number)
+  @ToNumber()
   @Min(0)
   pricePerPackage?: number;
 }

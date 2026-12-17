@@ -6,7 +6,7 @@ import {
   IsIn,
   IsInt,
 } from 'class-validator';
-import { Type } from 'class-transformer';
+import { ToNumber } from '../../../common/validation.js';
 
 export class GetWaterQualityHistoryDto {
   @IsOptional()
@@ -22,24 +22,30 @@ export class GetWaterQualityHistoryDto {
   cropId?: string;
 
   @IsOptional()
-  @Type(() => Number)
+  @ToNumber({ emptyAsUndefined: true })
   @IsInt({ message: 'year phải là số nguyên' })
   year?: number;
 
   @IsOptional()
-  @IsDateString({}, { message: 'fromDate phải là định dạng ngày hợp lệ' })
+  @IsDateString(
+    { strict: true },
+    { message: 'fromDate phải là định dạng ngày hợp lệ' },
+  )
   fromDate?: string;
 
   @IsOptional()
-  @IsDateString({}, { message: 'toDate phải là định dạng ngày hợp lệ' })
+  @IsDateString(
+    { strict: true },
+    { message: 'toDate phải là định dạng ngày hợp lệ' },
+  )
   toDate?: string;
 
   @IsOptional()
-  @Type(() => Number)
+  @ToNumber({ emptyAsUndefined: true })
   page?: number = 0;
 
   @IsOptional()
-  @Type(() => Number)
+  @ToNumber({ emptyAsUndefined: true })
   size?: number = 10;
 
   @IsOptional()

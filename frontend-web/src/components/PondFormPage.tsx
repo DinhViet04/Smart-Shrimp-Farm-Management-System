@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
+  Building2,
   Loader2,
   Plus,
   Save,
@@ -16,6 +17,7 @@ interface PondFormPageProps {
   ponds: any[];
   editingPond?: any | null;
   initialFarmId?: string;
+  lockFarm?: boolean;
   onBack: () => void;
   onSuccess: (
     message: string,
@@ -28,6 +30,7 @@ export default function PondFormPage({
   ponds,
   editingPond,
   initialFarmId,
+  lockFarm = false,
   onBack,
   onSuccess,
 }: PondFormPageProps) {
@@ -198,29 +201,48 @@ export default function PondFormPage({
       )}
 
       <form onSubmit={handleSubmit} className="space-y-6">
-        {/* Card 1: Chọn Trang trại */}
+        {/* Card 1: Thông tin Trang trại */}
         <div className="bg-white rounded-3xl border border-slate-200/80 shadow-sm p-6 space-y-4">
-          <div>
-            <label className="block text-sm font-bold text-slate-700 mb-1.5">
-              Chọn Trang trại <span className="text-red-500">*</span>
-            </label>
-            <select
-              required
-              value={farmId}
-              onChange={(e) => setFarmId(e.target.value)}
-              className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm outline-none focus:bg-white focus:border-blue-500 focus:ring-2 focus:ring-blue-100 transition-all font-medium"
-            >
-              <option value="" disabled>-- Chọn trang trại --</option>
-              {farms.map((f) => (
-                <option key={f.id} value={f.id}>{f.name}</option>
-              ))}
-            </select>
-            {farms.length === 0 && (
-              <p className="text-xs text-amber-600 mt-1.5 font-medium">
-                Bạn chưa có trang trại nào, vui lòng tạo trang trại trước.
-              </p>
-            )}
-          </div>
+          {lockFarm && selectedFarm ? (
+            <div className="flex items-center justify-between gap-3 flex-wrap">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-2xl bg-blue-50 text-blue-600 border border-blue-100 flex items-center justify-center flex-shrink-0">
+                  <Building2 className="w-5 h-5" />
+                </div>
+                <div>
+                  <p className="text-xs font-bold text-slate-400 uppercase tracking-wider">Trang trại</p>
+                  <p className="text-base font-black text-slate-800">{selectedFarm.name}</p>
+                </div>
+              </div>
+              {selectedFarm.address && (
+                <span className="text-xs font-medium text-slate-500 bg-slate-50 px-3 py-1.5 rounded-xl border border-slate-200/70">
+                  {selectedFarm.address}
+                </span>
+              )}
+            </div>
+          ) : (
+            <div>
+              <label className="block text-sm font-bold text-slate-700 mb-1.5">
+                Chọn Trang trại <span className="text-red-500">*</span>
+              </label>
+              <select
+                required
+                value={farmId}
+                onChange={(e) => setFarmId(e.target.value)}
+                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm outline-none focus:bg-white focus:border-blue-500 focus:ring-2 focus:ring-blue-100 transition-all font-medium"
+              >
+                <option value="" disabled>-- Chọn trang trại --</option>
+                {farms.map((f) => (
+                  <option key={f.id} value={f.id}>{f.name}</option>
+                ))}
+              </select>
+              {farms.length === 0 && (
+                <p className="text-xs text-amber-600 mt-1.5 font-medium">
+                  Bạn chưa có trang trại nào, vui lòng tạo trang trại trước.
+                </p>
+              )}
+            </div>
+          )}
 
           {selectedFarm && (
             <div className={`px-4 py-3 rounded-2xl text-xs font-semibold flex flex-wrap items-center justify-between gap-3 border ${

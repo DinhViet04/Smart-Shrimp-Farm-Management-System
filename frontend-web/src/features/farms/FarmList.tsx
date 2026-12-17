@@ -200,12 +200,44 @@ export default function FarmList({ onNavigateToPonds, onNavigateToCreateCrop }: 
           ponds={allPonds}
           editingPond={pondFormState.editingPond || null}
           initialFarmId={pondFormState.farmId}
+          lockFarm={Boolean(pondFormState.farmId)}
           onBack={() => setPondFormState(null)}
           onSuccess={(msg, createdPond) => {
             setPondFormState(null);
             showToast(msg, 'success', undefined, createdPond);
             void fetchFarms(true);
           }}
+        />
+      </div>
+    );
+  }
+
+  if (isViewOpen && activeViewingFarm) {
+    return (
+      <div className="max-w-7xl mx-auto relative">
+        {toast && (
+          <div className={`fixed top-6 right-6 z-[100] px-5 py-4 rounded-2xl shadow-xl border flex items-center gap-3.5 animate-in slide-in-from-right-8 fade-in duration-300 ${
+            toast.type === 'success' ? 'bg-emerald-50/95 border-emerald-200 text-emerald-800' : 'bg-red-50/95 border-red-200 text-red-700'
+          }`}>
+            {toast.type === 'success' ? <CheckCircle2 className="w-5 h-5 text-emerald-600 flex-shrink-0" /> : <AlertCircle className="w-5 h-5 flex-shrink-0" />}
+            <div className="flex items-center gap-3">
+              <p className="text-sm font-semibold">{toast.message}</p>
+            </div>
+          </div>
+        )}
+        <FarmDetailPanel
+          isOpen={isViewOpen}
+          farm={activeViewingFarm}
+          onClose={() => {
+            setIsViewOpen(false);
+            setViewingFarm(null);
+          }}
+          onEditFarm={(farmToEdit) => handleOpenForm(farmToEdit)}
+          onOpenPondForm={(farmId, editingPond) =>
+            setPondFormState({ farmId, editingPond })
+          }
+          onCreateCropForPond={onNavigateToCreateCrop}
+          onPondsUpdated={() => void fetchFarms(true)}
         />
       </div>
     );
@@ -480,18 +512,6 @@ export default function FarmList({ onNavigateToPonds, onNavigateToCreateCrop }: 
           ))}
         </div>
       )}
-
-      {/* Farm Detail Panel */}
-      <FarmDetailPanel
-        isOpen={isViewOpen}
-        farm={activeViewingFarm}
-        onClose={() => setIsViewOpen(false)}
-        onOpenPondForm={(farmId, editingPond) =>
-          setPondFormState({ farmId, editingPond })
-        }
-        onCreateCropForPond={onNavigateToCreateCrop}
-        onPondsUpdated={() => void fetchFarms(true)}
-      />
 
       {transferFarm && <div className="fixed inset-0 z-[200] flex items-center justify-center bg-slate-950/50 p-4"><div className="w-full max-w-lg rounded-3xl bg-white p-6 shadow-2xl"><div className="flex justify-between"><div><h3 className="text-xl font-black">Chuyển quyền quản lý</h3><p className="text-sm text-slate-500">{transferFarm.name}</p></div><button disabled={isTransferring} onClick={() => setTransferFarm(null)}><X /></button></div><label className="mt-6 block text-sm font-bold">Quản lý mới<select value={newOwnerId} onChange={(event) => setNewOwnerId(event.target.value)} className="mt-2 w-full rounded-xl border p-3"><option value="">Chọn Farm Manager đang hoạt động</option>{managers.map((manager) => <option key={manager.id} value={manager.id}>{manager.fullName} · {manager.email}</option>)}</select></label><p className="mt-4 rounded-xl bg-amber-50 p-3 text-xs text-amber-700">Dữ liệu ao và vụ nuôi không thay đổi. Quản lý cũ sẽ mất quyền sở hữu trang trại này.</p><div className="mt-6 flex justify-end gap-3"><button onClick={() => setTransferFarm(null)} className="rounded-xl border px-5 py-2.5 font-bold">Hủy</button><button disabled={!newOwnerId || isTransferring} onClick={() => void transferOwnership()} className="rounded-xl bg-blue-600 px-5 py-2.5 font-black text-white disabled:opacity-50">{isTransferring ? 'Đang chuyển...' : 'Xác nhận'}</button></div></div></div>}
 

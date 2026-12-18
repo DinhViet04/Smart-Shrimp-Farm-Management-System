@@ -661,6 +661,15 @@ function ChatboxForUser({ ownerId }: { ownerId: string }) {
         return <div key={idx} className="h-2" />;
       }
 
+      const headingMatch = line.match(/^\s*#{1,4}\s+(.+)$/);
+      if (headingMatch) {
+        return (
+          <p key={idx} className="text-[13.5px] font-bold text-slate-900 pt-1">
+            {headingMatch[1].replace(/\*\*/g, '')}
+          </p>
+        );
+      }
+
       const parts = line.split(/(\*\*.*?\*\*)/g);
       const formattedParts = parts.map((part, pIdx) => {
         if (part.startsWith('**') && part.endsWith('**')) {

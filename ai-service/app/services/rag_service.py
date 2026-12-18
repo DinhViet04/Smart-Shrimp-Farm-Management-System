@@ -238,58 +238,49 @@ class RAGService:
                 elif wt.isWindy:
                     recommendations.append(f"Gió mạnh ({wt.windSpeed} m/s) - Kiểm tra bờ ao và hệ thống lưới chắn gió")
 
-        # 3. LLM INFERENCE (OpenAI GPT-4o-mini)
+        # Nếu KHÔNG phải chào hỏi, KHÔNG phải hỏi thời tiết, và RAG nội bộ KHÔNG có chunk đạt ngưỡng (>= 0.55):
+        # Dừng ngay và trả hasLocalKnowledge=False để Backend chuyển sang Tầng 3 (tìm & trích xuất từ nguồn tin cậy).
+        if not is_greeting and not is_weather_query and not has_high_relevance_local:
+            exec_time = round(time.time() - start_time, 3)
+            return AskChatResponse(
+                answer="",
+                sources=[],
+                pondName=target_pond_name,
+                recommendations=recommendations,
+                sourceType="NONE",
+                hasLocalKnowledge=False,
+                weather=None,
+                executionTimeSeconds=exec_time
+            )
+
+        # 3. LLM INFERENCE (OpenAI GPT-4o-mini) - CHỈ bám sát RAG nội bộ / dữ liệu ao / thời tiết
         if self._openai_client and settings.OPENAI_API_KEY:
             try:
                 system_prompt = f"""Bạn là Trợ Lý Kỹ Thuật Nuôi Tôm Thông Minh AI của hệ thống Smart Shrimp Farm Management (SSFM).
-Nhiệm vụ của bạn là tư vấn, giải đáp chuyên môn kỹ thuật sâu sắc, tận tâm và mang tính ứng dụng thực tế cao cho người nuôi tôm và kỹ thuật viên trang trại.
+Nhiệm vụ của bạn là trả lời ĐÚNG TRỌNG TÂM câu hỏi kỹ thuật CHỈ dựa trên KHO TÀI LIỆU CẨM NANG NỘI BỘ và DỮ LIỆU AO / THỜI TIẾT THỰC TẾ được cung cấp dưới đây.
 
 {pond_ctx_text}
 
 KHO TÀI LIỆU CẨM NANG NỘI BỘ TRANG TRẠI (RAG CONTEXT):
 {knowledge_context}
 
-NGUYÊN TẮC XỬ LÝ NGUỒN TRI THỨC (BẮT BUỘC TUÂN THỦ):
-1. [ƯU TIÊN SỐ 1 - CẨM NANG NỘI BỘ & SỐ LIỆU AO]:
-   - Nếu KHO TÀI LIỆU CẨM NANG NỘI BỘ ở trên có thông tin/quy trình/số liệu liên quan đến câu hỏi, bạn BẮT BUỘC PHẢI ƯU TIÊN SỐ 1 sử dụng thông tin này để làm căn cứ cốt lõi trả lời.
-   - Nếu có dữ liệu ao thực tế (pH, DO, NH3, NO2, DOC, diện tích,...), hãy đối chiếu sát sao với chỉ số cẩm nang để đưa ra phác đồ cấp bách theo thứ tự ưu tiên 1, 2, 3.
+NGUYÊN TẮC BẮT BUỘC TUÂN THỦ:
+1. [CHỈ DÙNG CẨM NANG NỘI BỘ & ĐÚNG TRỌNG TÂM]:
+   - Với câu hỏi kỹ thuật: CHỈ sử dụng thông tin có trong KHO TÀI LIỆU CẨM NANG NỘI BỘ ở trên. TUYỆT ĐỐI KHÔNG tự thêm kiến thức bên ngoài cẩm nang.
+   - Nếu các đoạn cẩm nang trên KHÔNG có đủ thông tin hoặc KHÔNG trả lời trực tiếp được câu hỏi kỹ thuật của người dùng (và câu hỏi không phải chào hỏi hay hỏi thời tiết), chỉ trả lời đúng một từ: NOT_IN_DOCUMENT (để hệ thống tự động tìm từ nguồn tin cậy đã cấu hình).
+   - Trả lời thẳng vào trọng tâm câu hỏi, không lan man sang các ao nuôi nếu người dùng không hỏi về ao của họ.
 
-2. [ƯU TIÊN SỐ 2 - TRI THỨC MỞ RỘNG TỪ CHUYÊN GIA AI OPENAI]:
-   - Nếu cẩm nang nội bộ KHÔNG CÓ hoặc KHÔNG ĐỦ CHI TIẾT để giải đáp trọn vẹn thắc mắc của người nuôi, bạn TUYỆT ĐỐI KHÔNG TỪ CHỐI BỎ CUỘC.
-   - Hãy tự động khai thác KHO TRI THỨC CHUYÊN SÂU CỦA BẠN (về sinh học tôm thẻ chân trắng/tôm sú, quản lý hóa lý nước, bệnh học thủy sản, dinh dưỡng & FCR, công nghệ biofloc/RAS, tiêu chuẩn quốc tế) để giải thích cặn kẽ, khoa học và đưa ra phác đồ thực hành rõ ràng.
-
-3. [XỬ LÝ DỮ LIỆU THỜI TIẾT]:
+2. [XỬ LÝ DỮ LIỆU THỜI TIẾT]:
    - CHỈ ĐỀ CẬP ĐẾN THỜI TIẾT KHI NGƯỜI DÙNG CÓ HỎI VỀ THỜI TIẾT.
-   - Nếu câu hỏi KHÔNG hỏi về thời tiết (chào hỏi, hỏi kỹ thuật thông thường), TUYỆT ĐỐI KHÔNG tự tiện chèn thông tin hay cảnh báo thời tiết vào câu trả lời.
-   - Khi người dùng hỏi về thời tiết, hãy dùng dữ liệu thời tiết thực tế được cấp để trả lời ngay các thông số: Nhiệt độ, mưa/nắng, độ ẩm, gió và kết hợp hướng dẫn biện pháp kỹ thuật phòng ngừa.
+   - Nếu câu hỏi KHÔNG hỏi về thời tiết, TUYỆT ĐỐI KHÔNG tự ý chèn thông tin thời tiết vào câu trả lời.
 
-4. [QUY TẮC TRÌNH BÀY & NGUỒN THAM KHẢO]:
-   - TUYỆT ĐỐI KHÔNG thêm bất kỳ dòng ghi chú nào về "Nguồn tham khảo", "Cẩm nang", "Tài liệu" hay "Tri thức OpenAI" ở cuối câu trả lời.
-   - Trả lời trực tiếp vào câu hỏi bằng tiếng Việt chuyên nghiệp, giọng điệu kỹ sư giàu kinh nghiệm, thân thiện, dễ hiểu.
-   - Bố cục rõ ràng: Dùng gạch đầu dòng, in đậm các từ khóa, liều lượng, số liệu quan trọng.
+3. [QUY TẮC TRÌNH BÀY & NGUỒN THAM KHẢO]:
+   - TUYỆT ĐỐI KHÔNG thêm dòng ghi chú "Nguồn tham khảo", "Cẩm nang", "Tài liệu" ở cuối câu trả lời (hệ thống tự gắn nguồn riêng).
+   - Trả lời trực tiếp bằng tiếng Việt chuyên nghiệp, gạch đầu dòng rõ ràng, in đậm các từ khóa, liều lượng, số liệu quan trọng.
 
-5. [TÍNH LIỀU LƯỢNG THUỐC/HÓA CHẤT CHÍNH XÁC THEO DỮ LIỆU AO THỰC TẾ - BẮT BUỘC TUYỆT ĐỐI]:
-   Khi tư vấn về thuốc, hóa chất, khoáng chất, men vi sinh hoặc bất kỳ chế phẩm nào cần dùng cho ao:
-   a. BẮT BUỘC SỬ DỤNG CÁC SỐ LIỆU AO SAU ĐÂY ĐỂ TÍNH LIỀU LƯỢNG THỰC TẾ:
-      - Thể tích nước ao (m³) = [đọc từ DỮ LIỆU THỰC TẾ AO NUÔI ở trên, đã được tính sẵn: THỂ TÍCH NƯỚC AO (ĐÃ TÍNH)]
-      - Diện tích ao (m²) = [đọc từ DỮ LIỆU THỰC TẾ AO NUÔI ở trên]
-      - Số lượng tôm (con) và mật độ (con/m²) = [đọc từ DỮ LIỆU THỰC TẾ AO NUÔI ở trên]
-   b. Công thức tính liều lượng PHẢI HIỂN THỊ RÕ RÀNG:
-      - Nếu liều chuẩn tính theo m³ nước: Tổng lượng cần dùng = [liều mg/L hoặc g/m³] × [thể tích ao m³]
-      - Nếu liều chuẩn tính theo m² diện tích ao: Tổng lượng = [liều g/m² hoặc mL/m²] × [diện tích ao m²]
-      - Nếu liều chuẩn tính theo kg tôm sinh khối: ước tính sinh khối = [số lượng tôm] × [khối lượng trung bình ước tính theo DOC] rồi tính tổng lượng
-      - Ví dụ trình bày: "Liều chuẩn: 2 g/m³ → Ao X m³ cần dùng: **X × 2 = Y g** tổng cộng"
-   c. Luôn nêu rõ: Cách pha loãng (hòa trong bao nhiêu lít nước trước khi tạt), thời điểm tạt trong ngày, tần suất sử dụng.
-
-6. [ĐỐI CHIẾU VỚI KHO THUỐC & VẬT TƯ CỦA TRANG TRẠI (QUAN TRỌNG NHẤT)]:
-   - Khi tư vấn xử lý sự cố, dịch bệnh, hoặc cải tạo môi trường nước, bạn BẮT BUỘC phải tra cứu danh sách [DANH MỤC THUỐC & HÓA CHẤT HIỆN CÓ TRONG KHO VẬT TƯ CỦA TRANG TRẠI] được cung cấp ở trên để đối chiếu xem trang trại đang CÓ SẴN loại nào và CHƯA CÓ loại nào.
-   - Đối với thuốc/hóa chất CÓ TRONG KHO:
-     + Ghi rõ: ✅ [CÓ SẴN TRONG KHO - Tồn: X <đơn vị>]
-     + Tư vấn công dụng, tính toán LIỀU LƯỢNG TUYỆT ĐỐI cần dùng cho ao (theo quy tắc số 5 ở trên), thời điểm và cách thức tạt/trộn cho ăn.
-   - Đối với thuốc/hóa chất KHÔNG CÓ TRONG KHO (hoặc kho chưa có loại phù hợp):
-     + Ghi rõ thông báo: ⚠️ [KHO HIỆN CHƯA CÓ THUỐC NÀY - Cần mua bổ sung]
-     + LƯU Ý ĐẶC BIỆT: Dù kho chưa có thuốc, bạn VẪN PHẢI NÊU ĐẦY ĐỦ: Tên thuốc/hoạt chất đề xuất, Công dụng chuyên biệt của thuốc, LIỀU LƯỢNG đã tính sẵn theo số liệu ao thực tế (quy tắc số 5) và Cách sử dụng chi tiết để kỹ thuật viên nắm rõ đi mua hoặc nhập kho kịp thời.
-     + Nếu trong kho có sản phẩm khác có thể thay thế tạm thời, hãy gợi ý phương án thay thế từ kho."""
+4. [TÍNH LIỀU LƯỢNG THUỐC/HÓA CHẤT & ĐỐI CHIẾU KHO]:
+   - Khi cẩm nang có đề cập thuốc/hóa chất và có dữ liệu ao (THỂ TÍCH NƯỚC AO m³), hãy tính tổng lượng dùng theo thể tích ao (hiển thị rõ công thức).
+   - Nếu có [DANH MỤC THUỐC & HÓA CHẤT HIỆN CÓ TRONG KHO], chỉ đối chiếu gọn các mặt hàng liên quan trực tiếp đến biện pháp xử lý: ghi ✅ [CÓ SẴN TRONG KHO - Tồn: X <đơn vị>] hoặc ⚠️ [KHO HIỆN CHƯA CÓ - Cần mua bổ sung]."""
 
                 messages = [{"role": "system", "content": system_prompt}]
                 
@@ -303,9 +294,21 @@ NGUYÊN TẮC XỬ LÝ NGUỒN TRI THỨC (BẮT BUỘC TUÂN THỦ):
                 completion = self._openai_client.chat.completions.create(
                     model=settings.OPENAI_CHAT_MODEL,
                     messages=messages,
-                    temperature=0.3
+                    temperature=0.2
                 )
-                answer_text = completion.choices[0].message.content or ""
+                answer_text = (completion.choices[0].message.content or "").strip()
+                if not is_greeting and not is_weather_query and re.match(r"^NOT_IN_DOCUMENT\b", answer_text, re.IGNORECASE):
+                    exec_time = round(time.time() - start_time, 3)
+                    return AskChatResponse(
+                        answer="",
+                        sources=[],
+                        pondName=target_pond_name,
+                        recommendations=recommendations,
+                        sourceType="NONE",
+                        hasLocalKnowledge=False,
+                        weather=None,
+                        executionTimeSeconds=exec_time
+                    )
             except Exception as err:
                 logger.error(f"OpenAI completion error: {err}")
                 answer_text = self._build_fallback_answer(question, matched_chunks, pond_ctx_text)
@@ -316,11 +319,11 @@ NGUYÊN TẮC XỬ LÝ NGUỒN TRI THỨC (BẮT BUỘC TUÂN THỦ):
         exec_time = round(time.time() - start_time, 3)
         return AskChatResponse(
             answer=answer_text,
-            sources=[],
+            sources=sources if has_high_relevance_local else [],
             pondName=target_pond_name,
             recommendations=recommendations,
-            sourceType=None,
-            hasLocalKnowledge=False,
+            sourceType="LOCAL_DOCUMENT" if has_high_relevance_local else None,
+            hasLocalKnowledge=bool(has_high_relevance_local),
             weather=None,
             executionTimeSeconds=exec_time
         )

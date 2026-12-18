@@ -1,4 +1,8 @@
-import { FeedingLogsService } from './feeding-logs.service.js';
+import {
+  FeedingLogsService,
+  validateFeedingScheduleTime,
+} from './feeding-logs.service.js';
+import { BadRequestException } from '@nestjs/common';
 import { validate } from 'class-validator';
 import { plainToInstance } from 'class-transformer';
 import { CreateDailyFeedingLogDto } from './dto/create-feeding-log.dto.js';
@@ -262,5 +266,117 @@ describe('FeedingLogsService inventory deduction', () => {
       notes: 'Xuất kho từ Nhật ký cho ăn - Ao A1',
       inventory: { farmId: 'farm-1' },
     });
+  });
+
+  it('chặn lưu cữ ăn tương lai ngay trong createOrUpdateDailyLog và không trừ kho', async () => {
+    const prisma = buildPrisma();
+    const service = new FeedingLogsService(prisma, farmAccess as any);
+
+    await expect(
+      service.createOrUpdateDailyLog(user as any, {
+        farmId: 'farm-1',
+        pondId: 'pond-1',
+        cropId: 'crop-1',
+        feedingDate: '2999-01-01',
+        sessions: [
+          {
+            feedingSession: FeedingSession.SESSION_1,
+            feedingTime: '06:00',
+            feedProductId: 'feed-1',
+            feedAmount: 4,
+            feedingMethod: FeedingMethod.MANUAL,
+            feedingStatus: FeedingStatus.COMPLETED,
+          },
+        ],
+      } as any),
+    ).rejects.toThrow(BadRequestException);
+
+    expect(prisma.inventory.updateMany).not.toHaveBeenCalled();
+  });
+});
+
+describe('validateFeedingScheduleTime (thời gian thực)', () => {
+  const vnTime = (iso: string) => new Date(`${iso}+07:00`);
+
+  it('cho phép hoàn thành cữ 15:00 vào các giờ sau đó (16:00, 21:30) không bị khóa', () => {
+    const session15h = [
+      {
+        feedingSession: FeedingSession.SESSION_5,
+        feedingTime: '15:00',
+        feedingStatus: FeedingStatus.COMPLETED,
+      },
+    ];
+
+    expect(() =>
+      validateFeedingScheduleTime('2026-12-18', session15h, vnTime('2026-12-18T15:00:00')),
+    ).not.toThrow();
+    expect(() =>
+      validateFeedingScheduleTime('2026-12-18', session15h, vnTime('2026-12-18T16:00:00')),
+    ).not.toThrow();
+    expect(() =>
+      validateFeedingScheduleTime('2026-12-18', session15h, vnTime('2026-12-18T21:30:00')),
+    ).not.toThrow();
+  });
+
+  it('cho phép ghi sớm trong biên độ 30 phút (cữ 15:00 mở từ 14:30)', () => {
+    const session15h = [
+      {
+        feedingSession: FeedingSession.SESSION_5,
+        feedingTime: '15:00',
+        feedingStatus: FeedingStatus.COMPLETED,
+      },
+    ];
+
+    expect(() =>
+      validateFeedingScheduleTime('2026-12-18', session15h, vnTime('2026-12-18T14:30:00')),
+    ).not.toThrow();
+  });
+
+  it('chặn bấm hoàn thành cữ chưa đến giờ (trước 14:30 cho cữ 15:00)', () => {
+    const session15h = [
+      {
+        feedingSession: FeedingSession.SESSION_5,
+        feedingTime: '15:00',
+        feedingStatus: FeedingStatus.COMPLETED,
+      },
+    ];
+
+    expect(() =>
+      validateFeedingScheduleTime('2026-12-18', session15h, vnTime('2026-12-18T14:29:00')),
+    ).toThrow(/chưa đến giờ cho ăn \(mở ghi nhận từ 14:30\)/);
+  });
+
+  it('vẫn cho phép đánh dấu BỎ CỮ (SKIPPED) cho cữ tương lai', () => {
+    expect(() =>
+      validateFeedingScheduleTime(
+        '2026-12-18',
+        [
+          {
+            feedingSession: FeedingSession.SESSION_7,
+            feedingTime: '21:00',
+            feedingStatus: FeedingStatus.SKIPPED,
+          },
+        ],
+        vnTime('2026-12-18T08:00:00'),
+      ),
+    ).not.toThrow();
+  });
+
+  it('cho phép ghi bù ngày quá khứ ở mọi khung giờ và chặn ngày tương lai', () => {
+    const lateSession = [
+      {
+        feedingSession: FeedingSession.SESSION_7,
+        feedingTime: '21:00',
+        feedingStatus: FeedingStatus.COMPLETED,
+      },
+    ];
+
+    expect(() =>
+      validateFeedingScheduleTime('2026-12-17', lateSession, vnTime('2026-12-18T07:00:00')),
+    ).not.toThrow();
+
+    expect(() =>
+      validateFeedingScheduleTime('2026-12-19', lateSession, vnTime('2026-12-18T22:00:00')),
+    ).toThrow('Không thể ghi nhật ký cho ăn cho ngày trong tương lai');
   });
 });

@@ -1,7 +1,10 @@
 import {
   dayRangeOf,
   getVietnamClock,
+  MANAGER_REMINDER_TITLE,
   reminderWindowOf,
+  TECHNICIAN_LATE_REMINDER_TITLE,
+  TECHNICIAN_REMINDER_TITLE,
   WaterQualityReminderService,
 } from './water-quality-reminder.service.js';
 
@@ -50,16 +53,20 @@ describe('WaterQualityReminderService – ai nhận nhắc nhở', () => {
   const DATE = '2026-12-08';
 
   function setup(opts: {
-    ponds?: { id: string; name: string; farmId: string }[];
+    ponds?: { id: string; name: string; farmId: string; farmName?: string }[];
     recordedPondIds?: string[];
     technicians?: { userId: string; fullName: string }[];
+    techniciansByFarm?: Record<string, { userId: string; fullName: string }[]>;
     owner?: { id: string; role: string; isActive: boolean };
     workspaceManagerIds?: string[];
     alreadyNotifiedUserIds?: string[];
+    alreadyNotifiedByTitle?: Record<string, string[]>;
   }) {
     const ponds = (opts.ponds ?? [{ id: 'p1', name: 'Ao 1', farmId: 'f1' }]).map((p) => ({
-      ...p,
-      farm: { name: 'Trại A' },
+      id: p.id,
+      name: p.name,
+      farmId: p.farmId,
+      farm: { name: p.farmName ?? 'Trại A' },
     }));
     const prisma = {
       pond: { findMany: jest.fn().mockResolvedValue(ponds) },
@@ -69,12 +76,18 @@ describe('WaterQualityReminderService – ai nhận nhắc nhở', () => {
           .mockResolvedValue((opts.recordedPondIds ?? []).map((pondId) => ({ pondId }))),
       },
       farmStaff: {
-        findMany: jest.fn().mockResolvedValue(
-          (opts.technicians ?? [{ userId: 'tech-1', fullName: 'Nguyễn Văn B' }]).map((t) => ({
-            userId: t.userId,
-            user: { fullName: t.fullName },
-          })),
-        ),
+        findMany: jest.fn().mockImplementation((args: any) => {
+          const farmId = args?.where?.farmId;
+          const list =
+            opts.techniciansByFarm?.[farmId] ??
+            opts.technicians ?? [{ userId: 'tech-1', fullName: 'Nguyễn Văn B' }];
+          return Promise.resolve(
+            list.map((t) => ({
+              userId: t.userId,
+              user: { fullName: t.fullName },
+            })),
+          );
+        }),
       },
       farm: {
         findUnique: jest.fn().mockResolvedValue({
@@ -88,9 +101,11 @@ describe('WaterQualityReminderService – ai nhận nhắc nhở', () => {
           .mockResolvedValue((opts.workspaceManagerIds ?? ['mgr-1']).map((userId) => ({ userId }))),
       },
       notification: {
-        findMany: jest
-          .fn()
-          .mockResolvedValue((opts.alreadyNotifiedUserIds ?? []).map((userId) => ({ userId }))),
+        findMany: jest.fn().mockImplementation((args: any) => {
+          const title = args?.where?.title;
+          const list = opts.alreadyNotifiedByTitle?.[title] ?? opts.alreadyNotifiedUserIds ?? [];
+          return Promise.resolve(list.map((userId) => ({ userId })));
+        }),
       },
     };
     const notifications = { createWaterRecordReminders: jest.fn().mockResolvedValue(undefined) };
@@ -186,14 +201,78 @@ describe('WaterQualityReminderService – ai nhận nhắc nhở', () => {
     expect(notifications.createWaterRecordReminders).not.toHaveBeenCalled();
   });
 
-  it('tick 17:30 chạy đợt KTV, tick 21:30 chạy đợt quản lý', async () => {
-    const { service } = setup({});
-    const tech = jest.spyOn(service, 'remindTechnicians');
-    const mgr = jest.spyOn(service, 'remindManagers');
-    await service.tick(new Date('2026-12-08T10:30:00Z'));
-    expect(tech).toHaveBeenCalledWith(DATE);
-    expect(mgr).not.toHaveBeenCalled();
-    await service.tick(new Date('2026-12-08T14:30:00Z'));
-    expect(mgr).toHaveBeenCalledWith(DATE);
+    it('tick 17:30 chạy đợt KTV (17h), tick 21:30 chạy cả Quản lý VÀ KTV nhắc lại (21h)', async () => {
+      const { service } = setup({});
+      const tech = jest.spyOn(service, 'remindTechnicians');
+      const mgr = jest.spyOn(service, 'remindManagers');
+
+      await service.tick(new Date('2026-12-08T10:30:00Z'));
+      expect(tech).toHaveBeenCalledWith(DATE, 'FIRST');
+      expect(mgr).not.toHaveBeenCalled();
+
+      await service.tick(new Date('2026-12-08T14:30:00Z'));
+      expect(mgr).toHaveBeenCalledWith(DATE);
+      expect(tech).toHaveBeenCalledWith(DATE, 'LATE');
+    });
+
+    it('21h Manager: gộp nhiều trại và nhiều ao chưa đo thành ĐÚNG 1 thông báo tổng duy nhất', async () => {
+      const { service, notifications } = setup({
+        ponds: [
+          { id: 'p1', name: 'Ao A1', farmId: 'f1', farmName: 'Trại A' },
+          { id: 'p2', name: 'Ao A2', farmId: 'f1', farmName: 'Trại A' },
+          { id: 'p3', name: 'Ao B1', farmId: 'f2', farmName: 'Trại B' },
+        ],
+        techniciansByFarm: {
+          f1: [{ userId: 'tech-1', fullName: 'Nguyễn Văn B' }],
+          f2: [],
+        },
+        workspaceManagerIds: ['mgr-1'],
+      });
+
+      const sent = await service.remindManagers(DATE);
+
+      expect(sent).toBe(1);
+      expect(notifications.createWaterRecordReminders).toHaveBeenCalledTimes(1);
+      const call = notifications.createWaterRecordReminders.mock.calls[0][0];
+      expect(call.recipientUserIds).toEqual(['mgr-1']);
+      expect(call.title).toBe(MANAGER_REMINDER_TITLE);
+      expect(call.farmId).toBeNull();
+      expect(call.pondId).toBeUndefined();
+      expect(call.message).toContain('3 ao tại 2 trang trại');
+      expect(call.message).toContain('Trại A: Ao A1, Ao A2 (KTV: Nguyễn Văn B)');
+      expect(call.message).toContain('Trại B: Ao B1 (chưa có kỹ thuật viên phụ trách)');
+    });
+
+    it('17h & 21h Technician: gộp nhiều trại và nhiều ao thành ĐÚNG 1 thông báo tổng cho từng mốc giờ', async () => {
+      const { service, notifications } = setup({
+        ponds: [
+          { id: 'p1', name: 'Ao A1', farmId: 'f1', farmName: 'Trại A' },
+          { id: 'p2', name: 'Ao A2', farmId: 'f1', farmName: 'Trại A' },
+          { id: 'p3', name: 'Ao B1', farmId: 'f2', farmName: 'Trại B' },
+        ],
+        techniciansByFarm: {
+          f1: [{ userId: 'tech-1', fullName: 'Nguyễn Văn B' }],
+          f2: [{ userId: 'tech-1', fullName: 'Nguyễn Văn B' }],
+        },
+        // Giả lập KTV đã nhận mốc 17h -> mốc 21h vẫn phải nhận 1 thông báo tổng nhắc lại
+        alreadyNotifiedByTitle: {
+          [TECHNICIAN_REMINDER_TITLE]: ['tech-1'],
+          [TECHNICIAN_LATE_REMINDER_TITLE]: [],
+        },
+      });
+
+      expect(await service.remindTechnicians(DATE, 'FIRST')).toBe(0);
+
+      const sentLate = await service.remindTechnicians(DATE, 'LATE');
+      expect(sentLate).toBe(1);
+      expect(notifications.createWaterRecordReminders).toHaveBeenCalledTimes(1);
+      const call = notifications.createWaterRecordReminders.mock.calls[0][0];
+      expect(call.recipientUserIds).toEqual(['tech-1']);
+      expect(call.title).toBe(TECHNICIAN_LATE_REMINDER_TITLE);
+      expect(call.farmId).toBeNull();
+      expect(call.pondId).toBeUndefined();
+      expect(call.message).toContain('Đã 21:00');
+      expect(call.message).toContain('3 ao tại 2 trang trại');
+      expect(call.message).toContain('Trại A (Ao A1, Ao A2); Trại B (Ao B1)');
+    });
   });
-});

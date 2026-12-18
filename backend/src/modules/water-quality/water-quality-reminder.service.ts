@@ -13,9 +13,12 @@ const TICK_MS = 60_000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 export const TECHNICIAN_REMINDER_TITLE = 'Chưa nhập dữ liệu môi trường nước';
+export const TECHNICIAN_LATE_REMINDER_TITLE =
+  'Nhắc lại (21:00): Chưa nhập dữ liệu môi trường nước hôm nay';
 export const MANAGER_REMINDER_TITLE = 'Chưa nhập dữ liệu môi trường nước hôm nay';
 
 export type ReminderWindow = 'TECHNICIAN' | 'MANAGER' | null;
+export type TechnicianReminderSlot = 'FIRST' | 'LATE';
 
 /** Ngày (YYYY-MM-DD) và giờ phút hiện tại theo múi giờ Việt Nam. */
 export function getVietnamClock(now: Date) {
@@ -55,10 +58,18 @@ interface MissingFarm {
   ponds: { id: string; name: string }[];
 }
 
+interface ConsolidatedReminderEntry {
+  userId: string;
+  farmId?: string | null;
+  pondId?: string;
+  message: string;
+}
+
 /**
  * Nhắc nhập dữ liệu môi trường nước (mỗi ao đang nuôi cần đo 1 lần/ngày):
- *  - 17:00: nhắc KỸ THUẬT VIÊN của trại còn ao chưa đo.
- *  - 21:00: nếu vẫn chưa đo, báo QUẢN LÝ TRANG TRẠI (kèm tên KTV phụ trách).
+ *  - 17:00: gửi 1 thông báo tổng duy nhất cho mỗi KỸ THUẬT VIÊN (gộp toàn bộ trại & ao còn thiếu).
+ *  - 21:00: nếu vẫn còn ao chưa đo -> gửi 1 thông báo tổng cho mỗi QUẢN LÝ TRANG TRẠI
+ *    VÀ 1 thông báo tổng nhắc lại cho mỗi KỸ THUẬT VIÊN (gộp toàn bộ trại & ao còn thiếu).
  * Nông dân (FARMER) không thuộc phạm vi nhắc nhở này.
  */
 @Injectable()
@@ -70,7 +81,7 @@ export class WaterQualityReminderService implements OnModuleInit, OnModuleDestro
   constructor(
     private readonly prisma: PrismaService,
     private readonly notifications: NotificationsService,
-  ) {}
+  ) { }
 
   onModuleInit() {
     if (process.env.NODE_ENV === 'test') return;
@@ -91,9 +102,13 @@ export class WaterQualityReminderService implements OnModuleInit, OnModuleDestro
       const clock = getVietnamClock(now);
       const window = reminderWindowOf(clock.hour);
       if (window === 'TECHNICIAN') {
-        await this.remindTechnicians(clock.dateKey);
+        await this.remindTechnicians(clock.dateKey, 'FIRST');
       } else if (window === 'MANAGER') {
-        await this.remindManagers(clock.dateKey);
+        // 21:00: gộp thành 1 thông báo tổng cho từng Quản lý và 1 thông báo tổng nhắc lại cho từng KTV
+        await Promise.all([
+          this.remindManagers(clock.dateKey),
+          this.remindTechnicians(clock.dateKey, 'LATE'),
+        ]);
       }
     } catch (err: any) {
       this.logger.warn(`Nhắc nhập môi trường nước thất bại: ${err?.message ?? err}`);
@@ -102,89 +117,172 @@ export class WaterQualityReminderService implements OnModuleInit, OnModuleDestro
     }
   }
 
-  async remindTechnicians(dateKey: string) {
-    const missing = await this.findMissingByFarm(dateKey);
-    let sent = 0;
-    for (const farm of missing) {
-      const technicians = await this.findTechnicians(farm.farmId);
-      const message =
-        `Bạn chưa đo môi trường nước hôm nay cho: ${pondList(farm)} (trại ${farm.farmName}). ` +
-        `Vui lòng đo và nhập số liệu trước 21:00.`;
-      sent += await this.notifyOnce(
-        farm,
-        technicians.map((t) => t.userId),
-        dateKey,
-        TECHNICIAN_REMINDER_TITLE,
-        message,
-      );
-    }
-    return sent;
-  }
+  /**
+   * Gửi 1 thông báo tổng duy nhất cho mỗi Kỹ thuật viên (gộp toàn bộ trại & ao còn thiếu).
+   * - slot = 'FIRST' (17:00): nhắc lần 1 trước 21:00.
+   * - slot = 'LATE'  (21:00): nhắc lại lần 2 khi đã 21:00 mà vẫn còn ao chưa đo.
+   */
+  async remindTechnicians(
+    dateKey: string,
+    slot: TechnicianReminderSlot = 'FIRST',
+  ) {
+      const missing = await this.findMissingByFarm(dateKey);
+      if (missing.length === 0) return 0;
 
-  async remindManagers(dateKey: string) {
-    const missing = await this.findMissingByFarm(dateKey);
-    let sent = 0;
-    for (const farm of missing) {
-      const [managerIds, technicians] = await Promise.all([
-        this.findManagerIds(farm.farmId),
-        this.findTechnicians(farm.farmId),
-      ]);
-      const techPart =
-        technicians.length > 0
-          ? `KTV phụ trách: ${technicians.map((t) => t.fullName).join(', ')} (đã được nhắc lúc 17:00).`
-          : 'Trại chưa có kỹ thuật viên phụ trách.';
-      const message =
-        `Trại ${farm.farmName} chưa đo môi trường nước hôm nay cho: ${pondList(farm)}. ${techPart}`;
-      sent += await this.notifyOnce(farm, managerIds, dateKey, MANAGER_REMINDER_TITLE, message);
+      const farmsByTech = new Map<string, MissingFarm[]>();
+      for (const farm of missing) {
+        const technicians = await this.findTechnicians(farm.farmId);
+        for (const tech of technicians) {
+          const list = farmsByTech.get(tech.userId) ?? [];
+          list.push(farm);
+          farmsByTech.set(tech.userId, list);
+        }
+      }
+      if (farmsByTech.size === 0) return 0;
+
+      const title =
+        slot === 'LATE'
+          ? TECHNICIAN_LATE_REMINDER_TITLE
+          : TECHNICIAN_REMINDER_TITLE;
+
+      const entries: ConsolidatedReminderEntry[] = [];
+      for (const [userId, userFarms] of farmsByTech.entries()) {
+        const totalPonds = userFarms.reduce((sum, f) => sum + f.ponds.length, 0);
+        const singleFarm = userFarms.length === 1 ? userFarms[0] : null;
+        const farmId = singleFarm ? singleFarm.farmId : null;
+        // Chỉ gắn pondId khi tổng cộng chỉ còn đúng 1 ao ở 1 trại -> bấm vào mở thẳng ao đó
+        const pondId =
+          singleFarm && singleFarm.ponds.length === 1
+            ? singleFarm.ponds[0].id
+            : undefined;
+
+        const scopeText = singleFarm
+          ? `${totalPonds} ao: ${pondList(singleFarm)} (trại ${singleFarm.farmName})`
+          : `${totalPonds} ao tại ${userFarms.length} trang trại: ${userFarms
+            .map((f) => `${f.farmName} (${pondList(f)})`)
+            .join('; ')}`;
+
+        const message =
+        slot === 'LATE'
+          ? `Đã 21:00, bạn vẫn chưa đo môi trường nước hôm nay cho ${scopeText}. Hệ thống đã báo cáo quản lý trang trại, vui lòng đo và bổ sung ngay.`
+          : `Bạn chưa đo môi trường nước hôm nay cho ${scopeText}. Vui lòng đo và nhập số liệu trước 21:00.`;
+
+        entries.push({ userId, farmId, pondId, message });
+      }
+
+      return this.notifyConsolidatedOnce(entries, dateKey, title);
     }
-    return sent;
-  }
+
+  /**
+   * 21:00: gửi 1 thông báo tổng duy nhất cho mỗi Quản lý trang trại
+   * (gộp toàn bộ các trại & các ao chưa nhập dữ liệu môi trường nước hôm nay).
+   */
+  async remindManagers(dateKey: string) {
+      const missing = await this.findMissingByFarm(dateKey);
+      if (missing.length === 0) return 0;
+
+      const itemsByManager = new Map<
+        string,
+        Array<{
+          farm: MissingFarm;
+          technicians: Array<{ userId: string; fullName: string }>;
+        }>
+      >();
+
+      for (const farm of missing) {
+        const [managerIds, technicians] = await Promise.all([
+          this.findManagerIds(farm.farmId),
+          this.findTechnicians(farm.farmId),
+        ]);
+        for (const managerId of managerIds) {
+          const list = itemsByManager.get(managerId) ?? [];
+          list.push({ farm, technicians });
+          itemsByManager.set(managerId, list);
+        }
+      }
+      if (itemsByManager.size === 0) return 0;
+
+      const entries: ConsolidatedReminderEntry[] = [];
+      for (const [userId, items] of itemsByManager.entries()) {
+        const totalPonds = items.reduce((sum, x) => sum + x.farm.ponds.length, 0);
+        const single = items.length === 1 ? items[0] : null;
+        const farmId = single ? single.farm.farmId : null;
+        const pondId =
+          single && single.farm.ponds.length === 1
+            ? single.farm.ponds[0].id
+            : undefined;
+
+        let message: string;
+        if (single) {
+          const techPart =
+            single.technicians.length > 0
+              ? `KTV phụ trách: ${single.technicians.map((t) => t.fullName).join(', ')} (đã được nhắc lúc 17:00 và 21:00).`
+              : 'Trại chưa có kỹ thuật viên phụ trách.';
+          message = `Trại ${single.farm.farmName} chưa đo môi trường nước hôm nay cho ${totalPonds} ao: ${pondList(single.farm)}. ${techPart}`;
+        } else {
+          const detail = items
+            .map(({ farm, technicians }) => {
+              const techText =
+                technicians.length > 0
+                  ? `KTV: ${technicians.map((t) => t.fullName).join(', ')}`
+                  : 'chưa có kỹ thuật viên phụ trách';
+              return `${farm.farmName}: ${pondList(farm)} (${techText})`;
+            })
+            .join('; ');
+          message = `Tổng hợp 21:00: Còn ${totalPonds} ao tại ${items.length} trang trại chưa đo môi trường nước hôm nay — ${detail}.`;
+        }
+
+        entries.push({ userId, farmId, pondId, message });
+      }
+
+      return this.notifyConsolidatedOnce(entries, dateKey, MANAGER_REMINDER_TITLE);
+    }
 
   /**
    * Các trại có ao đang nuôi (vụ ACTIVE) chưa có bản ghi môi trường nước nào trong ngày.
    * Bỏ qua ao có vụ được tạo sau 17:00 hôm đó (đã qua giờ nhắc kỹ thuật viên).
    */
-  async findMissingByFarm(dateKey: string): Promise<MissingFarm[]> {
-    const { start, end } = dayRangeOf(dateKey);
-    const cutoff = new Date(start.getTime() + TECHNICIAN_REMINDER_HOUR * 60 * 60 * 1000);
-    const ponds = await this.prisma.pond.findMany({
-      where: {
-        farm: { deletedAt: null, workspace: { status: 'ACTIVE' } },
-        crops: { some: { status: 'ACTIVE', createdAt: { lt: cutoff } } },
-      },
-      select: {
-        id: true,
-        name: true,
-        farmId: true,
-        farm: { select: { name: true } },
-      },
-      orderBy: { name: 'asc' },
-    });
-    if (ponds.length === 0) return [];
+  async findMissingByFarm(dateKey: string): Promise < MissingFarm[] > {
+      const { start, end } = dayRangeOf(dateKey);
+      const cutoff = new Date(start.getTime() + TECHNICIAN_REMINDER_HOUR * 60 * 60 * 1000);
+      const ponds = await this.prisma.pond.findMany({
+        where: {
+          farm: { deletedAt: null, workspace: { status: 'ACTIVE' } },
+          crops: { some: { status: 'ACTIVE', createdAt: { lt: cutoff } } },
+        },
+        select: {
+          id: true,
+          name: true,
+          farmId: true,
+          farm: { select: { name: true } },
+        },
+        orderBy: { name: 'asc' },
+      });
+      if(ponds.length === 0) return [];
 
-    const recorded = await this.prisma.waterQualityRecord.findMany({
-      where: {
-        pondId: { in: ponds.map((p) => p.id) },
-        recordTime: { gte: start, lt: end },
-      },
-      select: { pondId: true },
-      distinct: ['pondId'],
-    });
-    const recordedIds = new Set(recorded.map((r) => r.pondId));
+      const recorded = await this.prisma.waterQualityRecord.findMany({
+        where: {
+          pondId: { in: ponds.map((p) => p.id) },
+          recordTime: { gte: start, lt: end },
+        },
+        select: { pondId: true },
+        distinct: ['pondId'],
+      });
+      const recordedIds = new Set(recorded.map((r) => r.pondId));
 
-    const byFarm = new Map<string, MissingFarm>();
-    for (const pond of ponds) {
-      if (recordedIds.has(pond.id)) continue;
-      const entry = byFarm.get(pond.farmId) ?? {
-        farmId: pond.farmId,
-        farmName: pond.farm.name,
-        ponds: [],
-      };
-      entry.ponds.push({ id: pond.id, name: pond.name });
-      byFarm.set(pond.farmId, entry);
-    }
+      const byFarm = new Map<string, MissingFarm>();
+      for(const pond of ponds) {
+        if (recordedIds.has(pond.id)) continue;
+        const entry = byFarm.get(pond.farmId) ?? {
+          farmId: pond.farmId,
+          farmName: pond.farm.name,
+          ponds: [],
+        };
+        entry.ponds.push({ id: pond.id, name: pond.name });
+        byFarm.set(pond.farmId, entry);
+      }
     return Array.from(byFarm.values());
-  }
+    }
 
   /** Kỹ thuật viên đang làm việc tại trại (tài khoản còn hoạt động, đúng role TECHNICIAN). */
   private async findTechnicians(farmId: string) {
@@ -226,37 +324,64 @@ export class WaterQualityReminderService implements OnModuleInit, OnModuleDestro
     return Array.from(ids);
   }
 
-  /** Gửi một thông báo cho mỗi người nhận trong trại, bỏ qua người đã nhận trong ngày. */
-  private async notifyOnce(
-    farm: MissingFarm,
-    userIds: string[],
-    dateKey: string,
-    title: string,
-    message: string,
-  ) {
-    const unique = Array.from(new Set(userIds.filter(Boolean)));
-    if (unique.length === 0) return 0;
+    /**
+     * Gửi ĐÚNG 1 thông báo tổng cho mỗi người nhận trong đợt, bỏ qua người đã nhận đợt này trong ngày.
+     * Gom các người nhận có cùng nội dung/phạm vi để tạo theo lô trong 1 lần gọi DB.
+     */
+    private async notifyConsolidatedOnce(
+      entries: ConsolidatedReminderEntry[],
+      dateKey: string,
+      title: string,
+    ) {
+      const uniqueUserIds = Array.from(
+        new Set(entries.map((e) => e.userId).filter(Boolean)),
+      );
+      if (uniqueUserIds.length === 0) return 0;
 
-    const { start } = dayRangeOf(dateKey);
-    const already = await this.prisma.notification.findMany({
-      where: { farmId: farm.farmId, title, userId: { in: unique }, createdAt: { gte: start } },
-      select: { userId: true },
-    });
-    const alreadySet = new Set(already.map((n) => n.userId));
-    const recipients = unique.filter((id) => !alreadySet.has(id));
-    if (recipients.length === 0) return 0;
+      const { start } = dayRangeOf(dateKey);
+      const already = await this.prisma.notification.findMany({
+        where: {
+          title,
+          userId: { in: uniqueUserIds },
+          createdAt: { gte: start },
+        },
+        select: { userId: true },
+      });
+      const alreadySet = new Set(already.map((n) => n.userId));
+      const pending = entries.filter(
+        (e) => e.userId && !alreadySet.has(e.userId),
+      );
+      if (pending.length === 0) return 0;
 
-    await this.notifications.createWaterRecordReminders({
-      farmId: farm.farmId,
-      // Chỉ còn 1 ao chưa đo -> gắn ao để bấm thông báo mở thẳng ao đó
-      pondId: farm.ponds.length === 1 ? farm.ponds[0].id : undefined,
-      recipientUserIds: recipients,
-      level: NotificationLevel.WARNING,
-      title,
-      message,
-    });
-    return recipients.length;
-  }
+      const batches = new Map<
+        string,
+        { farmId?: string | null; pondId?: string; message: string; userIds: string[] }
+      >();
+      for (const entry of pending) {
+        const key = `${entry.farmId ?? ''}::${entry.pondId ?? ''}::${entry.message}`;
+        const existing = batches.get(key) ?? {
+          farmId: entry.farmId ?? null,
+          pondId: entry.pondId,
+          message: entry.message,
+          userIds: [],
+        };
+        existing.userIds.push(entry.userId);
+        batches.set(key, existing);
+      }
+
+      for (const batch of batches.values()) {
+        await this.notifications.createWaterRecordReminders({
+          farmId: batch.farmId,
+          pondId: batch.pondId,
+          recipientUserIds: batch.userIds,
+          level: NotificationLevel.WARNING,
+          title,
+          message: batch.message,
+        });
+      }
+
+      return pending.length;
+    }
 }
 
 function pondList(farm: MissingFarm) {

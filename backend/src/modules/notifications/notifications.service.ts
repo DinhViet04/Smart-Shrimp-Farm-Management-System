@@ -24,7 +24,7 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
     private readonly prisma: PrismaService,
     private readonly gateway: NotificationsGateway,
     @Optional() private readonly expoPush?: ExpoPushService,
-  ) {}
+  ) { }
 
   onModuleInit() {
     if (process.env.NODE_ENV === 'test') return;
@@ -311,7 +311,7 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
   private async createAndDeliverMany(params: {
     recipientUserIds: string[];
     data: {
-      farmId: string;
+      farmId?: string | null;
       pondId?: string | null;
       level: NotificationLevel;
       title: string;
@@ -328,6 +328,7 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
     const created = await this.prisma.notification.createManyAndReturn({
       data: userIds.map((userId) => ({
         ...params.data,
+        farmId: params.data.farmId ?? null,
         pondId: params.data.pondId || null,
         userId,
         isRead: false,
@@ -351,9 +352,9 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
   /**
    * Tạo và gửi thông báo cập nhật môi trường nước thời gian thực tới Manager và Farmer
    */
-  /** Nhắc nhập dữ liệu môi trường nước (gửi nhiều người, không gắn một ao cụ thể). */
+  /** Nhắc nhập dữ liệu môi trường nước (1 thông báo tổng/người, farmId chỉ gắn khi thiếu ở đúng 1 trại). */
   async createWaterRecordReminders(params: {
-    farmId: string;
+    farmId?: string | null;
     pondId?: string;
     recipientUserIds: string[];
     level: NotificationLevel;
@@ -363,12 +364,13 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
     return this.createAndDeliverMany({
       recipientUserIds: params.recipientUserIds,
       data: {
-        farmId: params.farmId,
+        farmId: params.farmId ?? null,
         pondId: params.pondId ?? null,
         level: params.level,
         title: params.title,
         message: params.message,
       },
+      extra: { category: 'ENVIRONMENT' },
     });
   }
 
@@ -485,9 +487,9 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
 
     const level =
       severity === 'CRITICAL' ||
-      severity === 'HIGH' ||
-      severity === 'Khẩn cấp' ||
-      severity === 'Cao'
+        severity === 'HIGH' ||
+        severity === 'Khẩn cấp' ||
+        severity === 'Cao'
         ? NotificationLevel.WARNING
         : NotificationLevel.INFO;
 

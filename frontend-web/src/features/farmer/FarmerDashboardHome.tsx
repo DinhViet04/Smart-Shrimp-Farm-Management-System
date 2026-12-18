@@ -279,9 +279,9 @@ export default function FarmerDashboardHome({ onNavigateTab, canNavigateTo = () 
         r.pondName === pond.name && (!farmName || !r.farmName || r.farmName === farmName);
       const latestWq = waterQualities.find(samePond) || null;
 
-      // Today's feeding progress for this pond
+      // Today's feeding progress for this pond (tính cả cữ hoàn thành và cữ trễ)
       const feedingGroup = todayFeedingGroups.find(g => String(g.pondId) === String(pond.id));
-      const completedSessions = feedingGroup?.completedSessions || 0;
+      const completedSessions = (feedingGroup?.completedSessions || 0) + (feedingGroup?.delayedSessions || 0);
       const totalFeedTodayKg = feedingGroup?.totalFeedKg || 0;
 
       // Open incidents for this pond
@@ -374,10 +374,10 @@ export default function FarmerDashboardHome({ onNavigateTab, canNavigateTo = () 
         const level: PondLevel = isIdle
           ? 'idle'
           : issues.some(i => i.level === 'danger')
-          ? 'danger'
-          : issues.some(i => i.level === 'warning') || isDoWarning
-          ? 'warning'
-          : 'ok';
+            ? 'danger'
+            : issues.some(i => i.level === 'warning') || isDoWarning
+              ? 'warning'
+              : 'ok';
 
         return { ...card, isIdle, issues, level };
       })
@@ -461,8 +461,8 @@ export default function FarmerDashboardHome({ onNavigateTab, canNavigateTo = () 
             {kpis.totalPonds === 0
               ? 'Bạn chưa được giao ao nào.'
               : urgentCount > 0
-              ? <>Hôm nay có <b className="text-rose-600">{urgentCount} ao cần chú ý</b> trong {kpis.totalPonds} ao của bạn.</>
-              : <>Các ao của bạn đang <b className="text-teal-600">ổn định</b>.</>}
+                ? <>Hôm nay có <b className="text-rose-600">{urgentCount} ao cần chú ý</b> trong {kpis.totalPonds} ao của bạn.</>
+                : <>Các ao của bạn đang <b className="text-teal-600">ổn định</b>.</>}
           </p>
         </div>
 
@@ -525,9 +525,8 @@ export default function FarmerDashboardHome({ onNavigateTab, canNavigateTo = () 
                     onClick={() => { setStatusFilter(active ? 'ALL' : lv); setPage(1); }}
                     aria-pressed={active}
                     disabled={count === 0}
-                    className={`flex items-center gap-3 rounded-2xl border-2 px-4 py-3 text-left transition-all ${
-                      active ? s.activeChip : count > 0 ? `${s.chip} cursor-pointer` : 'bg-stone-50 border-stone-100 opacity-60 cursor-default'
-                    }`}
+                    className={`flex items-center gap-3 rounded-2xl border-2 px-4 py-3 text-left transition-all ${active ? s.activeChip : count > 0 ? `${s.chip} cursor-pointer` : 'bg-stone-50 border-stone-100 opacity-60 cursor-default'
+                      }`}
                   >
                     <span className={`w-4 h-4 rounded-full shrink-0 ${s.bar}`} />
                     <div className="min-w-0">
@@ -564,8 +563,8 @@ export default function FarmerDashboardHome({ onNavigateTab, canNavigateTo = () 
                 kpis.waterAlertPonds > 0
                   ? `${kpis.waterAlertPonds} ao oxy hoặc pH chưa đạt`
                   : kpis.measuredPonds < kpis.activePonds
-                  ? `${kpis.activePonds - kpis.measuredPonds} ao chưa có số liệu đo`
-                  : 'Các ao đều ổn định'
+                    ? `${kpis.activePonds - kpis.measuredPonds} ao chưa có số liệu đo`
+                    : 'Các ao đều ổn định'
               }
               progress={pct(kpis.measuredPonds - kpis.waterAlertPonds, kpis.activePonds)}
             />
@@ -721,9 +720,8 @@ export default function FarmerDashboardHome({ onNavigateTab, canNavigateTo = () 
                       </div>
 
                       {/* Cho ăn hôm nay */}
-                      <div className={`flex items-center gap-3 rounded-2xl px-4 py-3 border ${
-                        completedSessions > 0 ? 'bg-teal-50 border-teal-100' : 'bg-amber-50 border-amber-200'
-                      }`}>
+                      <div className={`flex items-center gap-3 rounded-2xl px-4 py-3 border ${completedSessions > 0 ? 'bg-teal-50 border-teal-100' : 'bg-amber-50 border-amber-200'
+                        }`}>
                         {completedSessions > 0 ? (
                           <CheckCircle2 className="w-6 h-6 text-teal-600 shrink-0" />
                         ) : (
@@ -841,9 +839,8 @@ function SummaryCard({
   return (
     <Wrapper
       onClick={onClick}
-      className={`rounded-3xl p-5 border-2 shadow-sm flex flex-col gap-3 text-left ${s.card} ${
-        onClick ? 'cursor-pointer hover:shadow-md transition-shadow' : ''
-      }`}
+      className={`rounded-3xl p-5 border-2 shadow-sm flex flex-col gap-3 text-left ${s.card} ${onClick ? 'cursor-pointer hover:shadow-md transition-shadow' : ''
+        }`}
     >
       <div className="flex items-center gap-3">
         <div className={`w-12 h-12 rounded-2xl flex items-center justify-center shrink-0 ${s.icon}`}>{icon}</div>
@@ -882,8 +879,8 @@ function WaterParam({
     status === 'bad'
       ? 'bg-rose-100 text-rose-700'
       : status === 'warn'
-      ? 'bg-amber-100 text-amber-800'
-      : 'bg-teal-100 text-teal-700';
+        ? 'bg-amber-100 text-amber-800'
+        : 'bg-teal-100 text-teal-700';
   const box =
     status === 'bad' ? 'bg-rose-50 border-rose-200' : status === 'warn' ? 'bg-amber-50 border-amber-200' : 'bg-stone-50 border-stone-100';
 
@@ -953,11 +950,10 @@ function Pagination({
               type="button"
               onClick={() => onChange(p)}
               aria-current={p === page ? 'page' : undefined}
-              className={`h-11 min-w-11 px-3 rounded-xl text-base font-bold transition-colors cursor-pointer ${
-                p === page
+              className={`h-11 min-w-11 px-3 rounded-xl text-base font-bold transition-colors cursor-pointer ${p === page
                   ? 'bg-teal-600 text-white shadow-md shadow-teal-600/20'
                   : 'border-2 border-stone-200 bg-white text-stone-700 hover:border-teal-400 hover:text-teal-700'
-              }`}
+                }`}
             >
               {p}
             </button>

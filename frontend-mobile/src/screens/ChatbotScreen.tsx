@@ -467,6 +467,15 @@ export default function ChatbotScreen({ onClose }: ChatbotScreenProps = {}) {
         return <View key={idx} style={{ height: 6 }} />;
       }
 
+      const headingMatch = line.match(/^\s*#{1,4}\s+(.+)$/);
+      if (headingMatch) {
+        return (
+          <View key={idx} style={[styles.textLineWrapper, { marginTop: 4 }]}>
+            <Text style={styles.boldText}>{headingMatch[1].replace(/\*\*/g, '')}</Text>
+          </View>
+        );
+      }
+
       // Check bold tags **bold**
       const parts = line.split(/(\*\*.*?\*\*)/g);
       const isBullet = line.startsWith('•') || line.startsWith('-') || line.startsWith('*');

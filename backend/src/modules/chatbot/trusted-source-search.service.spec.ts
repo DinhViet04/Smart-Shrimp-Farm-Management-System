@@ -1,5 +1,6 @@
 import { ArticleExtractorService } from './article-extractor.service';
 import { ChatbotService } from './chatbot.service';
+import { ChatToolsService } from './data-scope/chat-tools.service';
 import { TrustedSourceSearchService } from './trusted-source-search.service';
 import {
   DEFAULT_TRUSTED_SOURCES,
@@ -357,6 +358,173 @@ describe('ChatbotService – luồng RAG -> Nguồn tin cậy -> NOT_FOUND (bỏ
     expect(res.answer).toContain('Decapod Iridescent Virus 1');
     expect(res.answer).not.toContain('ong mật');
     expect(res.sources[0].url).toBe('https://tepbac.com/tin-tuc/full/benh-div1-tren-tom.html');
+  });
+
+  it('role FARM_MANAGER hỏi xử lý bệnh chung ("Tôm bị lờ đờ / thân đốm trắng thì xử lí như thế nào") đi thẳng RAG -> Nguồn tin cậy, KHÔNG lan man tra cứu ao', async () => {
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        answer: '',
+        sources: [],
+        hasLocalKnowledge: false,
+        sourceType: 'NONE',
+      }),
+    }) as any;
+
+    const { service, trustedSourceSearch } = makeService({
+      found: true,
+      answer: '**Cách xử lý tôm bị đốm trắng:**\n- Cách ly ao bệnh, không xả nước trực tiếp ra môi trường...',
+      sources: [
+        {
+          title: 'Bệnh đốm trắng trên tôm thẻ chân trắng và cách phòng trị',
+          url: 'https://tepbac.com/tin-tuc/full/benh-dom-trang-tren-tom.html',
+          domain: 'tepbac.com',
+          sourceName: 'Tép Bạc',
+          snippet: 'Bệnh đốm trắng...',
+          kind: 'WEB',
+        },
+      ],
+    });
+
+    const dataToolCreate = jest.fn();
+    (service as any).openai = {
+      chat: { completions: { create: dataToolCreate } },
+    };
+
+    for (const q of [
+      'Tôm bị lờ đờ thì xử lí như thế nào',
+      'Tôm bị thân đốm trắng thì xử lí như thế nào',
+    ]) {
+      const res: any = await service.ask({ question: q }, { userId: 'u1', role: 'FARM_MANAGER' });
+      expect(res.sourceType).toBe('TRUSTED_WEB');
+      expect(res.sources).toHaveLength(1);
+      expect(res.sources[0].url).toContain('tepbac.com');
+    }
+
+    // Không hề gọi vòng OpenAI Tool-Calling để đi lục lọi Ao A1/A2/A3
+    expect(dataToolCreate).not.toHaveBeenCalled();
+    expect(trustedSourceSearch.searchAndExtract).toHaveBeenCalledTimes(2);
+  });
+
+  it('vẫn gọi Tool-Calling bình thường khi Manager hỏi có nêu tên ao cụ thể ("Ao A1 tôm bị lờ đờ...")', async () => {
+    const { service } = makeService({ found: false, answer: '', sources: [] });
+    const dataToolCreate = jest.fn().mockResolvedValue({
+      choices: [{ message: { tool_calls: [{ id: 'tc1', type: 'function', function: { name: 'query_shrimp_health', arguments: '{"pondName":"Ao A1"}' } }] } }],
+    });
+    const chatTools = (service as any).chatTools;
+    chatTools.execute = jest.fn().mockResolvedValue({ totalRecords: 1, records: [{ pond: 'Ao A1', status: 'LETHARGIC' }] });
+    dataToolCreate
+      .mockResolvedValueOnce({
+        choices: [{ message: { tool_calls: [{ id: 'tc1', type: 'function', function: { name: 'query_shrimp_health', arguments: '{"pondName":"Ao A1"}' } }] } }],
+      })
+      .mockResolvedValueOnce({
+        choices: [{ message: { content: 'Ao A1 ghi nhận tôm lờ đờ...' } }],
+      });
+    (service as any).openai = {
+      chat: { completions: { create: dataToolCreate } },
+    };
+
+    const res: any = await service.ask(
+      { question: 'Ao A1 tôm bị lờ đờ thì xử lí như thế nào' },
+      { userId: 'u1', role: 'FARM_MANAGER' },
+    );
+
+    expect(chatTools.execute).toHaveBeenCalledWith('query_shrimp_health', { pondName: 'Ao A1' }, expect.anything());
+    expect(res.answer).toContain('Ao A1');
+  });
+
+  it('hỏi dữ liệu ao không tồn tại ("Hôm nay ao Z999 cho ăn bao nhiêu kg?") -> trả lời lịch sự theo phạm vi ao, KHÔNG đẩy sang Tép Bạc', async () => {
+    const { service, trustedSourceSearch } = makeService({
+      found: false,
+      answer: 'Tép Bạc fallback không nên bị gọi',
+      sources: [],
+    });
+    const chatTools = (service as any).chatTools;
+    chatTools.getAvailableFarmsAndPonds = jest.fn().mockResolvedValue([
+      { farmName: 'Trại A', ponds: ['Ao A1', 'Ao A2', 'Ao A3'] },
+    ]);
+
+    // Case 1: OpenAI trả lời trực tiếp ở lượt 0 dựa trên scopeSummary
+    (service as any).openai = {
+      chat: {
+        completions: {
+          create: jest.fn().mockResolvedValue({
+            choices: [
+              {
+                message: {
+                  content:
+                    'Dạ, trong hệ thống trang trại của bạn hiện không có **Ao Z999**. Các ao hiện có là: **Ao A1, Ao A2, Ao A3**. Bạn muốn kiểm tra lượng cho ăn hôm nay của ao nào ạ?',
+                },
+              },
+            ],
+          }),
+        },
+      },
+    };
+
+    const res1: any = await service.ask(
+      { question: 'Hôm nay ao Z999 cho ăn bao nhiêu kg?' },
+      { userId: 'u1', role: 'FARM_MANAGER' },
+    );
+
+    expect(trustedSourceSearch.searchAndExtract).not.toHaveBeenCalled();
+    expect(res1.answer).toContain('Ao Z999');
+    expect(res1.answer).toContain('Ao A1');
+    expect(res1.answer).not.toContain('Tép Bạc');
+
+    // Case 2: Nếu OpenAI trả KNOWLEDGE nhầm hoặc lỗi -> vẫn trả farm-data fallback, không search web
+    (service as any).openai = {
+      chat: {
+        completions: {
+          create: jest.fn().mockResolvedValue({
+            choices: [{ message: { content: 'KNOWLEDGE' } }],
+          }),
+        },
+      },
+    };
+
+    const res2: any = await service.ask(
+      { question: 'Hôm nay ao Z999 cho ăn bao nhiêu kg?' },
+      { userId: 'u1', role: 'FARM_MANAGER' },
+    );
+
+    expect(trustedSourceSearch.searchAndExtract).not.toHaveBeenCalled();
+    expect(res2.answer).toContain('không tìm thấy Ao Z999');
+    expect(res2.answer).toContain('Ao A1');
+    expect(res2.answer).toContain('Ao A2');
+    expect(res2.answer).not.toContain('tepbac.com');
+  });
+
+  it('ChatToolsService trả về pondNotFound kèm danh sách ao thật khi truy vấn ao không tồn tại (Ao Z999)', async () => {
+    const prisma = {
+      pond: {
+        findMany: jest.fn().mockResolvedValue([
+          { id: 'p1', name: 'Ao A1' },
+          { id: 'p2', name: 'Ao A2' },
+        ]),
+      },
+      farm: {
+        findMany: jest.fn().mockResolvedValue([
+          { name: 'Trại A', ponds: [{ name: 'Ao A1' }, { name: 'Ao A2' }] },
+        ]),
+      },
+    };
+    const scopeService = {
+      pondWhere: jest.fn().mockReturnValue({}),
+      farmWhere: jest.fn().mockReturnValue({}),
+    };
+    const tools = new ChatToolsService(prisma as any, scopeService as any);
+
+    const result: any = await tools.execute(
+      'get_feeding_status',
+      { pondName: 'Ao Z999' },
+      { userId: 'u1', role: 'FARM_MANAGER', farmIds: ['f1'] },
+    );
+
+    expect(result.pondNotFound).toBe(true);
+    expect(result.requestedPondName).toBe('Ao Z999');
+    expect(result.availablePonds).toEqual(['Ao A1', 'Ao A2']);
+    expect(result.message).toContain('Không tìm thấy ao "Ao Z999"');
   });
 });
 

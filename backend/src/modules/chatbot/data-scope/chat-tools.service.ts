@@ -99,7 +99,7 @@ export class ChatToolsService {
     private readonly scopeService: ChatDataScopeService,
     @Optional() private readonly weatherService?: WeatherService,
     @Optional() private readonly feedingAgent?: FeedingRecordAgentService,
-  ) {}
+  ) { }
 
   // ───────────────────────────── TOOL DEFINITIONS ─────────────────────────────
 
@@ -149,7 +149,7 @@ export class ChatToolsService {
         tool(
           'get_feeding_status',
           'TÌNH HÌNH CHO ĂN TRONG 1 NGÀY (mặc định hôm nay) của TẤT CẢ ao đang nuôi trong phạm vi: từng ao -> từng cử đã cho ăn (giờ, loại thức ăn, số kg, người ghi), cử bỏ, tổng kg, và danh sách AO CHƯA CHO ĂN. ' +
-            'Gọi khi hỏi "hôm nay đã cho ăn chưa", "cho ăn mấy cử rồi", "cử nào còn thiếu", "ao nào chưa cho ăn", "hôm qua cho ăn thế nào".',
+          'Gọi khi hỏi "hôm nay đã cho ăn chưa", "cho ăn mấy cử rồi", "cử nào còn thiếu", "ao nào chưa cho ăn", "hôm qua cho ăn thế nào".',
           {
             date: { type: 'string', description: 'Ngày cần xem, YYYY-MM-DD (bỏ trống = hôm nay)' },
             pondName: COMMON_PROPS.pondName,
@@ -215,7 +215,7 @@ export class ChatToolsService {
         'HEALTH',
         tool(
           'query_shrimp_health',
-          'Tra cứu lịch sử kiểm tra sức khỏe tôm: trạng thái, mức độ, tỉ lệ ảnh hưởng.',
+          'Tra cứu LỊCH SỬ / KẾT QUẢ kiểm tra sức khỏe tôm đã ghi nhận trong ao/trang trại của người dùng. CHỈ gọi khi hỏi tình trạng thực tế của ao/trại; KHÔNG gọi khi hỏi kiến thức chung về cách xử lý bệnh.',
           { ...COMMON_PROPS, ...staff },
         ),
       ],
@@ -308,8 +308,8 @@ export class ChatToolsService {
         tool(
           'get_feeding_suggestion',
           'GỢI Ý CHO ĂN theo giai đoạn tôm của ao đang nuôi: tổng kg nên cho ăn trong ngày, đã cho bao nhiêu, còn lại bao nhiêu, ' +
-            'trọng lượng tôm, sinh khối, tỷ lệ cho ăn, cỡ / loại thức ăn phù hợp trong kho, điều chỉnh theo chất lượng nước, các cữ đã ghi hôm nay. ' +
-            'Gọi khi hỏi "hôm nay nên cho ăn bao nhiêu", "cữ tới cho mấy ký", "dùng cám số mấy", "có nên tăng / giảm thức ăn".',
+          'trọng lượng tôm, sinh khối, tỷ lệ cho ăn, cỡ / loại thức ăn phù hợp trong kho, điều chỉnh theo chất lượng nước, các cữ đã ghi hôm nay. ' +
+          'Gọi khi hỏi "hôm nay nên cho ăn bao nhiêu", "cữ tới cho mấy ký", "dùng cám số mấy", "có nên tăng / giảm thức ăn".',
           {
             pondName: COMMON_PROPS.pondName,
             date: { type: 'string', description: 'Ngày YYYY-MM-DD (bỏ trống = hôm nay)' },
@@ -340,12 +340,12 @@ export class ChatToolsService {
       ['get_feeding_status', '"hôm nay (tôi) đã cho ăn chưa", "cho ăn mấy cữ/cử rồi", "cử nào còn thiếu / bỏ", "ao nào chưa cho ăn", "hôm qua cho ăn thế nào" -> trả lời ĐỦ TẤT CẢ ao (kể cả ao chưa cho ăn) và từng cử (Cử 1, Cử 2... giờ, loại cám, kg)'],
       ['query_feeding_logs', '"tổng thức ăn tuần này / tháng này / cả vụ", "lịch sử cho ăn ao X", "ăn có giảm không", "trung bình mỗi ngày bao nhiêu kg cám"'],
       ['query_growth_samples', '"size tôm", "bao nhiêu con/kg", "tôm được mấy gam", "ABW/ADG", "tôm lớn nhanh không", "sinh khối ước tính"'],
-      ['query_shrimp_health', '"tôm bệnh", "đốm trắng", "phân trắng", "gan tụy", "mềm vỏ", "tôm yếu/lờ đờ", "kết quả kiểm tra sức khỏe"'],
-      ['query_mortality', '"tôm chết", "tôm hao", "rớt đáy", "hao hụt bao nhiêu con", "chết vì sao"'],
+      ['query_shrimp_health', '"kết quả kiểm tra sức khỏe ao X", "ao nào đang có tôm bệnh/yếu/lờ đờ", "lịch sử sức khỏe tôm của trại/ao" (CHỈ gọi khi hỏi DỮ LIỆU/TÌNH TRẠNG thực tế của ao; KHÔNG gọi khi chỉ hỏi kiến thức chung "tôm bị lờ đờ/đốm trắng xử lý thế nào")'],
+      ['query_mortality', '"ao X chết/hao bao nhiêu con", "nhật ký tôm hao tuần này", "tình hình rớt đáy ở trại" (CHỈ gọi khi hỏi số liệu thực tế của ao; KHÔNG gọi khi hỏi cách xử lý chung)'],
       ['query_inventory', '"kho còn bao nhiêu", "cám còn mấy bao", "thuốc/hóa chất trong kho", "sắp hết hàng", "đã xuất kho gì"'],
       ['get_crop_summary', '"vụ trước lời hay lỗ", "FCR vụ", "tỉ lệ sống", "thu hoạch được bao nhiêu tấn", "chi phí vụ", "đánh giá vụ" (gọi list_crops trước để lấy cropId)'],
       ['query_incidents', '"sự cố", "ao đang có vấn đề gì đã báo", "sự cố đang xử lý", "lịch sử điều trị sự cố"'],
-      ['get_water_status', '"nước ao X thế nào", "pH/DO/kiềm/NH3 hiện tại", "ao nào có vấn đề", "nước có ổn không"'],
+      ['get_water_status', '"nước ao X thế nào", "pH/DO/kiềm/NH3 hiện tại của ao", "ao nào đang có vấn đề nước" (CHỈ gọi khi hỏi số liệu thực tế của ao; KHÔNG gọi khi hỏi kiến thức chung "pH cao xử lý thế nào")'],
       ['query_water_quality', '"diễn biến pH tuần qua", "so sánh chỉ số nước các ngày", "lịch sử đo nước"'],
       ['get_farm_overview', '"tình hình trại/ao của tôi", "ao nào đang nuôi", "ao bao nhiêu ngày tuổi (DOC)", "mật độ thả"'],
       ['list_farm_staff', '"ai đang làm ở trại", "kỹ thuật viên phụ trách là ai"'],
@@ -371,8 +371,9 @@ export class ChatToolsService {
       (lines.length ? lines.join('\n') + '\n' : '   (không có công cụ dữ liệu)\n') +
       `   - Mốc thời gian "hôm nay / hôm qua / tuần này / tháng này / 7 ngày qua" -> tự quy đổi ra fromDate/toDate (YYYY-MM-DD) theo ngày hôm nay.\n` +
       `   - Câu nêu tên ao/trang trại viết tắt hoặc sai chính tả nhẹ ("ao 1", "a1", "ao A 1") -> truyền vào pondName/farmName, hệ thống tự so khớp gần đúng.\n` +
-      `   - PHẠM VI AO: câu hỏi hiện tại KHÔNG nêu ao/trang trại -> KHÔNG truyền pondName/farmName, tra cứu & trả lời TỔNG HỢP TẤT CẢ ao (liệt kê theo từng ao). ` +
-      `Ao được nhắc ở các lượt trước KHÔNG tự áp dụng cho câu mới; chỉ dùng lại khi người dùng nói "ao đó", "ao này", "còn ao đó thì sao".\n` +
+      `   - PHẠM VI AO: CHỈ tra cứu TẤT CẢ ao (KHÔNG truyền pondName/farmName) khi người dùng thực sự hỏi về DỮ LIỆU / TÌNH HÌNH THỰC TẾ các ao/trang trại của họ (vd: "hôm nay đã cho ăn chưa", "ao nào đang có vấn đề", "tình hình sức khỏe các ao"). ` +
+      `Nếu câu hỏi CHỈ hỏi kiến thức kỹ thuật / cách xử lý bệnh chung (vd: "tôm bị lờ đờ xử lý thế nào", "tôm bị đốm trắng phải làm sao") mà KHÔNG nhắc tới ao hay trang trại của họ -> KHÔNG gọi công cụ nào, chỉ trả về KNOWLEDGE.\n` +
+      `   - Ao được nhắc ở các lượt trước KHÔNG tự áp dụng cho câu mới; chỉ dùng lại khi người dùng nói "ao đó", "ao này", "còn ao đó thì sao".\n` +
       `${roleGuide[scope.role] ? `VAI TRÒ: ${roleGuide[scope.role]}\n` : ''}`
     );
   }
@@ -415,28 +416,62 @@ export class ChatToolsService {
 
     const farmText = farms.length
       ? farms
-          .map(
-            (f) =>
-              `   - ${f.name}: ${f.ponds.map((p) => p.name).join(', ') || '(chưa có ao)'}`,
-          )
-          .join('\n')
+        .map(
+          (f) =>
+            `   - ${f.name}: ${f.ponds.map((p) => p.name).join(', ') || '(chưa có ao)'}`,
+        )
+        .join('\n')
       : '   (Chưa sở hữu hoặc chưa được phân công vào trang trại nào)';
 
     return (
       `[PHẠM VI DỮ LIỆU NGƯỜI DÙNG]\n` +
       `- Người dùng: ${user?.fullName || 'Người dùng'} | Vai trò: ${scope.role}\n` +
       `- Trang trại và ao trong phạm vi:\n${farmText}\n` +
-      `- Được tra cứu: ${
-        allowed
-          .filter((d) => d !== 'STAFF_FILTER')
-          .map((d) => domainLabels[d])
-          .join(', ') || 'không có'
+      `- Được tra cứu: ${allowed
+        .filter((d) => d !== 'STAFF_FILTER')
+        .map((d) => domainLabels[d])
+        .join(', ') || 'không có'
       } — ${ownership}.\n` +
       `- KHÔNG được tiết lộ dữ liệu ngoài phạm vi trên.\n`
     );
   }
 
+  /** Danh sách trang trại và ao hiện có trong phạm vi người dùng (dùng khi không khớp tên ao/trại) */
+  async getAvailableFarmsAndPonds(scope: ChatScope): Promise<
+    Array<{ farmName: string; ponds: string[] }>
+  > {
+    const farms = await this.prisma.farm.findMany({
+      where: this.scopeService.farmWhere(scope),
+      select: {
+        name: true,
+        ponds: { select: { name: true }, orderBy: { name: 'asc' } },
+      },
+      orderBy: { name: 'asc' },
+      take: 20,
+    });
+    return farms.map((f) => ({
+      farmName: f.name,
+      ponds: f.ponds.map((p) => p.name),
+    }));
+  }
+
   // ───────────────────────────── EXECUTION ─────────────────────────────
+
+  private static readonly POND_SCOPED_TOOLS = new Set([
+    'list_crops',
+    'get_feeding_status',
+    'get_feeding_suggestion',
+    'query_feeding_logs',
+    'query_water_quality',
+    'get_water_status',
+    'query_water_treatments',
+    'get_treatment_stock',
+    'get_farm_weather',
+    'query_shrimp_health',
+    'query_growth_samples',
+    'query_incidents',
+    'query_mortality',
+  ]);
 
   async execute(
     name: string,
@@ -446,7 +481,50 @@ export class ChatToolsService {
     try {
       // Tên ao do AI truyền có thể viết tắt / khác dấu ("Ao D3" cho "Ao nuôi D3") -> quy đổi ra id ao
       if (typeof args.pondName === 'string' && args.pondName.trim()) {
-        args = { ...args, pondIds: await this.resolvePondIds(scope, args.pondName) };
+        const requestedPondName = args.pondName.trim();
+        const pondIds = await this.resolvePondIds(scope, requestedPondName);
+        if (pondIds.length === 0 && ChatToolsService.POND_SCOPED_TOOLS.has(name)) {
+          const farmList = await this.getAvailableFarmsAndPonds(scope).catch(
+          () => [] as Array<{ farmName: string; ponds: string[] }>,
+        );
+          const availablePonds = farmList.flatMap((f) =>
+            f.ponds.map((p) => (farmList.length > 1 ? `${p} (${f.farmName})` : p)),
+          );
+          return {
+            pondNotFound: true,
+            requestedPondName,
+            availablePonds,
+            message:
+              availablePonds.length > 0
+                ? `Không tìm thấy ao "${requestedPondName}" trong phạm vi trang trại của bạn. Các ao hiện có: ${availablePonds.join(', ')}.`
+                : `Không tìm thấy ao "${requestedPondName}" vì tài khoản của bạn hiện chưa có ao nuôi nào trong hệ thống.`,
+          };
+        }
+        args = { ...args, pondIds };
+      }
+
+      if (typeof args.farmName === 'string' && args.farmName.trim()) {
+        const requestedFarmName = args.farmName.trim();
+        const farmList = await this.getAvailableFarmsAndPonds(scope).catch(
+          () => [] as Array<{ farmName: string; ponds: string[] }>,
+        );
+        const normalizedTarget = normalizePondName(requestedFarmName);
+        const matchedFarm = farmList.some((f) => {
+          const n = normalizePondName(f.farmName);
+          return (
+            f.farmName.toLowerCase().includes(requestedFarmName.toLowerCase()) ||
+            (Boolean(normalizedTarget) && Boolean(n) && (n.includes(normalizedTarget) || normalizedTarget.includes(n)))
+          );
+        });
+        if (!matchedFarm && farmList.length > 0) {
+          const availableFarms = farmList.map((f) => f.farmName);
+          return {
+            farmNotFound: true,
+            requestedFarmName,
+            availableFarms,
+            message: `Không tìm thấy trang trại "${requestedFarmName}" trong phạm vi của bạn. Các trang trại hiện có: ${availableFarms.join(', ')}.`,
+          };
+        }
       }
       switch (name) {
         case 'list_crops':
@@ -514,27 +592,27 @@ export class ChatToolsService {
         s.error
           ? s
           : {
-              pondName: s.pondName,
-              farmName: s.farmName,
-              date: s.date,
-              doc: s.doc,
-              abwGram: s.abwGram,
-              abwSource: s.abwSource,
-              aliveCount: s.aliveCount,
-              biomassKg: s.biomassKg,
-              feedRatePercent: s.feedRatePercent,
-              dailyKg: s.dailyKg,
-              fedTodayKg: s.fedTodayKg,
-              remainingKg: s.remainingKg,
-              recentDailyAvgKg: s.recentDailyAvgKg,
-              recentSessionsPerDay: s.recentSessionsPerDay,
-              recommendedFeedSize: s.recommendedFeedSize,
-              recommendedFeed: s.feedOptions.find((f: any) => f.recommended) || null,
-              feedInStock: s.feedOptions.map((f: any) => ({ name: f.name, stock: f.stock, unit: f.unit })),
-              todayLogs: s.todayLogs,
-              notes: s.notes,
-              warnings: s.warnings,
-            },
+            pondName: s.pondName,
+            farmName: s.farmName,
+            date: s.date,
+            doc: s.doc,
+            abwGram: s.abwGram,
+            abwSource: s.abwSource,
+            aliveCount: s.aliveCount,
+            biomassKg: s.biomassKg,
+            feedRatePercent: s.feedRatePercent,
+            dailyKg: s.dailyKg,
+            fedTodayKg: s.fedTodayKg,
+            remainingKg: s.remainingKg,
+            recentDailyAvgKg: s.recentDailyAvgKg,
+            recentSessionsPerDay: s.recentSessionsPerDay,
+            recommendedFeedSize: s.recommendedFeedSize,
+            recommendedFeed: s.feedOptions.find((f: any) => f.recommended) || null,
+            feedInStock: s.feedOptions.map((f: any) => ({ name: f.name, stock: f.stock, unit: f.unit })),
+            todayLogs: s.todayLogs,
+            notes: s.notes,
+            warnings: s.warnings,
+          },
       ),
     };
   }
@@ -688,11 +766,11 @@ export class ChatToolsService {
         splitFromCropId: c.parentCropId,
         ...(isManager
           ? {
-              harvestKg: c.actualHarvestKg,
-              fcr: c.actualHarvestFcr,
-              survivalRate: c.actualHarvestSurvivalRate,
-              profit: c.actualHarvestProfit,
-            }
+            harvestKg: c.actualHarvestKg,
+            fcr: c.actualHarvestFcr,
+            survivalRate: c.actualHarvestSurvivalRate,
+            profit: c.actualHarvestProfit,
+          }
           : {}),
       };
     });
@@ -1201,12 +1279,12 @@ export class ChatToolsService {
         waterVolumeM3: round(area * depth),
         activeCrop: crop
           ? {
-              doc,
-              stage: crop.stage,
-              initialShrimpCount: crop.initialShrimpCount,
-              densityPerM2:
-                area > 0 ? round(Number(crop.initialShrimpCount) / area, 1) : null,
-            }
+            doc,
+            stage: crop.stage,
+            initialShrimpCount: crop.initialShrimpCount,
+            densityPerM2:
+              area > 0 ? round(Number(crop.initialShrimpCount) / area, 1) : null,
+          }
           : null,
       };
       if (!latest) {
@@ -1242,14 +1320,14 @@ export class ChatToolsService {
         },
         changeSincePrevious: previous
           ? {
-              previousTime: time(previous.recordTime),
-              ph: delta('ph'),
-              dissolvedOxygen: delta('dissolvedOxygen'),
-              temperature: delta('temperature'),
-              salinity: delta('salinity'),
-              alkalinity: delta('alkalinity'),
-              nh3: delta('nh3'),
-            }
+            previousTime: time(previous.recordTime),
+            ph: delta('ph'),
+            dissolvedOxygen: delta('dissolvedOxygen'),
+            temperature: delta('temperature'),
+            salinity: delta('salinity'),
+            alkalinity: delta('alkalinity'),
+            nh3: delta('nh3'),
+          }
           : null,
       };
     });
@@ -1329,11 +1407,11 @@ export class ChatToolsService {
     const pondNames = new Map(
       usedPondIds.length
         ? (
-            await this.prisma.pond.findMany({
-              where: { id: { in: usedPondIds } },
-              select: { id: true, name: true },
-            })
-          ).map((p) => [p.id, p.name] as const)
+          await this.prisma.pond.findMany({
+            where: { id: { in: usedPondIds } },
+            select: { id: true, name: true },
+          })
+        ).map((p) => [p.id, p.name] as const)
         : [],
     );
 
@@ -1610,10 +1688,10 @@ export class ChatToolsService {
     const incidentScope = this.scopeService.incidentWhere(scope);
     const openIncidents = incidentScope
       ? await this.prisma.incident.findMany({
-          where: { AND: [incidentScope, { status: { in: ['OPEN', 'TREATING'] } }] },
-          select: { title: true, status: true, crop: { select: { pond: { select: { name: true, farm: { select: { name: true } } } } } } },
-          take: 200,
-        })
+        where: { AND: [incidentScope, { status: { in: ['OPEN', 'TREATING'] } }] },
+        select: { title: true, status: true, crop: { select: { pond: { select: { name: true, farm: { select: { name: true } } } } } } },
+        take: 200,
+      })
       : [];
 
     const now = Date.now();
@@ -1641,27 +1719,27 @@ export class ChatToolsService {
             waterVolumeM3: round(area * depth),
             activeCrop: crop
               ? {
-                  doc: Math.max(1, Math.floor((now - crop.startDate.getTime()) / 86_400_000)),
-                  stage: crop.stage,
-                  startDate: day(crop.startDate),
-                  initialShrimpCount: crop.initialShrimpCount,
-                  densityPerM2: area > 0 ? round(Number(crop.initialShrimpCount) / area, 1) : null,
-                }
+                doc: Math.max(1, Math.floor((now - crop.startDate.getTime()) / 86_400_000)),
+                stage: crop.stage,
+                startDate: day(crop.startDate),
+                initialShrimpCount: crop.initialShrimpCount,
+                densityPerM2: area > 0 ? round(Number(crop.initialShrimpCount) / area, 1) : null,
+              }
               : null,
             latestWater: last
               ? {
-                  time: time(last.recordTime),
-                  status: WATER_STATUS_LABEL[this.assess(last).overall],
-                  alerts: this.assess(last).alerts,
-                }
+                time: time(last.recordTime),
+                status: WATER_STATUS_LABEL[this.assess(last).overall],
+                alerts: this.assess(last).alerts,
+              }
               : null,
             latestGrowthSample: sample && canSeeGrowth
               ? {
-                  date: day(sample.samplingDate),
-                  averageWeightG: num(sample.abwGram),
-                  estimatedBiomassKg: num(sample.estimatedBiomassKg),
-                  sizePerKg: num(sample.sizePerKg),
-                }
+                date: day(sample.samplingDate),
+                averageWeightG: num(sample.abwGram),
+                estimatedBiomassKg: num(sample.estimatedBiomassKg),
+                sizePerKg: num(sample.sizePerKg),
+              }
               : null,
             openIncidents: incidents.map((i) => ({ title: i.title, status: i.status })),
           };
@@ -1699,15 +1777,15 @@ export class ChatToolsService {
       args.role && args.role !== 'FARM_MANAGER'
         ? Promise.resolve([])
         : this.prisma.farm.findMany({
-            where: {
-              AND: [
-                this.scopeService.farmWhere(scope),
-                ...(args.farmName ? [{ name: contains(args.farmName) }] : []),
-              ],
-            },
-            select: { name: true, owner: { select: { fullName: true } } },
-            take: 30,
-          }),
+          where: {
+            AND: [
+              this.scopeService.farmWhere(scope),
+              ...(args.farmName ? [{ name: contains(args.farmName) }] : []),
+            ],
+          },
+          select: { name: true, owner: { select: { fullName: true } } },
+          take: 30,
+        }),
     ]);
     const roleLabel: Record<string, string> = {
       FARM_MANAGER: 'Quản lý',
@@ -1790,11 +1868,11 @@ export class ChatToolsService {
           ...(this.dateRange(args) ? { createdAt: this.dateRange(args) } : {}),
           ...(staff
             ? {
-                OR: [
-                  { reporterId: { in: staff } },
-                  { assignedToId: { in: staff } },
-                ],
-              }
+              OR: [
+                { reporterId: { in: staff } },
+                { assignedToId: { in: staff } },
+              ],
+            }
             : {}),
         },
       ],

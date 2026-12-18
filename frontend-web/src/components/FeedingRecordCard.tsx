@@ -32,7 +32,7 @@ import {
   type FeedingSuggestion,
 } from "../services/chatbot.service";
 import { DEFAULT_FEEDING_SESSIONS, FEEDING_SESSION_PRESETS } from "../services/feeding-log.service";
-import { localToday, sessionInfo, roundKg } from "../features/feeding-logs/feeding-utils";
+import { localToday, sessionInfo, roundKg, getSessionTimeStatus } from "../features/feeding-logs/feeding-utils";
 
 type TodayLog = FeedingSuggestion["todayLogs"][number];
 
@@ -185,6 +185,12 @@ export default function FeedingRecordCard({ draft, executed, executing, readOnly
   };
   const [touched, setTouched] = useState(false);
   const [notice, setNotice] = useState("");
+  const [now, setNow] = useState(() => new Date());
+
+  useEffect(() => {
+    const id = setInterval(() => setNow(new Date()), 30_000);
+    return () => clearInterval(id);
+  }, []);
 
   const [suggestion, setSuggestion] = useState<FeedingSuggestion | null>(null);
   const [loadingSuggestion, setLoadingSuggestion] = useState(false);
@@ -369,7 +375,14 @@ export default function FeedingRecordCard({ draft, executed, executing, readOnly
   if (rowsToSave.length === 0) errors.push("Chưa có cử nào để lưu.");
   pendingKeys.forEach((k) => {
     if (!(parseKg(drafts[k].amount) > 0)) errors.push(`${sessionInfo(k).name}: nhập số kg.`);
-    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(drafts[k].time)) errors.push(`${sessionInfo(k).name}: giờ không hợp lệ.`);
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(drafts[k].time)) {
+      errors.push(`${sessionInfo(k).name}: giờ không hợp lệ.`);
+    } else {
+      const timeStatus = getSessionTimeStatus(date, drafts[k].time, now);
+      if (timeStatus.isFutureSession) {
+        errors.push(`${sessionInfo(k).name} (${drafts[k].time}): chưa đến giờ cho ăn (mở từ ${timeStatus.unlocksAt}).`);
+      }
+    }
   });
 
   const handleSubmit = () => {
@@ -558,9 +571,8 @@ export default function FeedingRecordCard({ draft, executed, executing, readOnly
               value={productId}
               onChange={(e) => setProductId(e.target.value)}
               disabled={locked || feedOptions.length === 0}
-              className={`flex-1 min-w-0 h-8 rounded-xl border bg-white px-2 font-semibold text-slate-800 outline-none focus:border-teal-500 ${
-                notEnoughStock ? "border-rose-300" : "border-slate-200"
-              }`}
+              className={`flex-1 min-w-0 h-8 rounded-xl border bg-white px-2 font-semibold text-slate-800 outline-none focus:border-teal-500 ${notEnoughStock ? "border-rose-300" : "border-slate-200"
+                }`}
             >
               {feedOptions.length === 0 && <option value="">{loadingSuggestion ? "Đang tải..." : "Kho chưa có thức ăn"}</option>}
               {feedOptions.map((f) => (
@@ -588,9 +600,8 @@ export default function FeedingRecordCard({ draft, executed, executing, readOnly
                     type="button"
                     onClick={() => applyPreset(p.count)}
                     aria-pressed={summary.feedCount === p.count}
-                    className={`h-7 min-w-8 px-2 rounded-lg border font-black cursor-pointer ${
-                      summary.feedCount === p.count ? "bg-teal-600 border-teal-600 text-white" : "bg-white border-slate-200 text-slate-700 hover:border-teal-400"
-                    }`}
+                    className={`h-7 min-w-8 px-2 rounded-lg border font-black cursor-pointer ${summary.feedCount === p.count ? "bg-teal-600 border-teal-600 text-white" : "bg-white border-slate-200 text-slate-700 hover:border-teal-400"
+                      }`}
                   >
                     {p.count}
                   </button>
@@ -640,9 +651,8 @@ export default function FeedingRecordCard({ draft, executed, executing, readOnly
               const head = (
                 <span className="flex items-center gap-1.5 min-w-0">
                   <span
-                    className={`w-6 h-6 rounded-md flex items-center justify-center text-[10px] font-black shrink-0 ${
-                      st === "done" ? "bg-teal-600 text-white" : st === "pending" ? "bg-teal-50 text-teal-700 border border-teal-200" : "bg-slate-200 text-slate-500"
-                    }`}
+                    className={`w-6 h-6 rounded-md flex items-center justify-center text-[10px] font-black shrink-0 ${st === "done" ? "bg-teal-600 text-white" : st === "pending" ? "bg-teal-50 text-teal-700 border border-teal-200" : "bg-slate-200 text-slate-500"
+                      }`}
                   >
                     {st === "done" ? <Check className="w-3.5 h-3.5" /> : k.replace("SESSION_", "")}
                   </span>
@@ -696,9 +706,20 @@ export default function FeedingRecordCard({ draft, executed, executing, readOnly
               }
 
               const kgMissing = touched && !(parseKg(d.amount) > 0);
+              const timeStatus = getSessionTimeStatus(date, d.time, now);
               return (
                 <div key={k} className="flex items-center justify-between gap-1.5 rounded-lg px-2 py-1 bg-white border border-slate-200">
-                  {head}
+                  <span className="flex items-center gap-1.5 min-w-0 flex-wrap">
+                    {head}
+                    {timeStatus.isFutureSession && timeStatus.unlocksAt && (
+                      <span
+                        title={`Chưa đến giờ cho ăn (mở từ ${timeStatus.unlocksAt}). Chỉnh giờ thực tế hoặc bấm Bỏ nếu chưa cho ăn cử này.`}
+                        className="px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-800 text-[10px] font-semibold shrink-0"
+                      >
+                        Mở {timeStatus.unlocksAt}
+                      </span>
+                    )}
+                  </span>
                   <span className="flex items-center gap-1 shrink-0">
                     <input
                       type="time"
@@ -706,7 +727,8 @@ export default function FeedingRecordCard({ draft, executed, executing, readOnly
                       onChange={(e) => patch(k, { time: e.target.value })}
                       disabled={locked}
                       aria-label={`Giờ ${name}`}
-                      className="h-7 w-[84px] rounded-lg border border-slate-200 px-1 font-semibold text-slate-800 outline-none focus:border-teal-500"
+                      className={`h-7 w-[84px] rounded-lg border px-1 font-semibold text-slate-800 outline-none focus:border-teal-500 ${timeStatus.isFutureSession ? "border-amber-300 bg-amber-50/40" : "border-slate-200"
+                        }`}
                     />
                     <span className="relative">
                       <input

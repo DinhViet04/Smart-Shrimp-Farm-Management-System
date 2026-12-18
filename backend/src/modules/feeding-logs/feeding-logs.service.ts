@@ -15,6 +15,105 @@ import { FeedingStatus, CropStatus } from '@prisma/client';
 /** Tiền tố ghi chú của phiếu xuất kho tự động sinh từ nhật ký cho ăn */
 const FEEDING_USAGE_NOTE_PREFIX = 'Xuất kho từ Nhật ký cho ăn';
 
+/** Múi giờ nghiệp vụ để đối chiếu ngày/giờ cho ăn thực tế */
+export const FEEDING_TZ = 'Asia/Ho_Chi_Minh';
+
+/** Cho phép ghi sớm tối đa 30 phút trước giờ dự kiến của cữ ăn */
+export const EARLY_FEEDING_GRACE_MINUTES = 30;
+
+/** Lấy ngày (YYYY-MM-DD) và số phút trong ngày theo giờ Việt Nam */
+export function getVietnamClock(now: Date = new Date()): {
+  dateKey: string;
+  minutesOfDay: number;
+} {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: FEEDING_TZ,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(now);
+  const get = (type: string) => parts.find((p) => p.type === type)?.value ?? '';
+  return {
+    dateKey: `${get('year')}-${get('month')}-${get('day')}`,
+    minutesOfDay: Number(get('hour')) * 60 + Number(get('minute')),
+  };
+}
+
+function parseHHmmMinutes(hhmm: string): number | null {
+  const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec((hhmm || '').trim());
+  if (!match) return null;
+  return Number(match[1]) * 60 + Number(match[2]);
+}
+
+function formatMinutesHHmm(totalMinutes: number): string {
+  const clamped = Math.max(0, Math.min(23 * 60 + 59, totalMinutes));
+  const h = Math.floor(clamped / 60);
+  const m = clamped % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
+/**
+ * Validate thời gian thực cho nhật ký cho ăn:
+ * - Chặn ngày ở tương lai (so với ngày hiện tại theo giờ VN).
+ * - Ngày quá khứ: luôn cho phép ghi bù / chỉnh sửa.
+ * - Trong ngày hôm nay:
+ *   + Cữ đã qua giờ (ví dụ cữ 15:00 ghi lúc 16:00 hoặc 21:00): LUÔN CHO PHÉP hoàn thành.
+ *   + Cữ bỏ (SKIPPED): LUÔN CHO PHÉP đánh dấu bỏ trước.
+ *   + Cữ hoàn thành / trễ ở tương lai (giờ cữ > giờ hiện tại + 30 phút): CHẶN vì chưa đến giờ.
+ */
+export function validateFeedingScheduleTime(
+  feedingDate: string,
+  sessions: Array<{
+    feedingSession: string;
+    feedingTime: string;
+    feedingStatus: FeedingStatus;
+  }>,
+  now: Date = new Date(),
+): void {
+  const targetDateKey = String(feedingDate || '').slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(targetDateKey)) {
+    throw new BadRequestException('Ngày cho ăn không hợp lệ');
+  }
+
+  const vnNow = getVietnamClock(now);
+  if (targetDateKey > vnNow.dateKey) {
+    throw new BadRequestException(
+      'Không thể ghi nhật ký cho ăn cho ngày trong tương lai',
+    );
+  }
+
+  // Ngày quá khứ: luôn cho phép ghi bù hoặc sửa lại bất kể khung giờ
+  if (targetDateKey < vnNow.dateKey) {
+    return;
+  }
+
+  // Ngày hôm nay: chỉ chặn cữ chưa đến giờ (cho phép sớm tối đa 30 phút),
+  // KHÔNG chặn các cữ đã qua giờ hoặc cữ SKIPPED.
+  for (const session of sessions) {
+    if (session.feedingStatus === FeedingStatus.SKIPPED) {
+      continue;
+    }
+    const sessionMinutes = parseHHmmMinutes(session.feedingTime);
+    if (sessionMinutes === null) {
+      continue;
+    }
+    const unlockMinutes = Math.max(
+      0,
+      sessionMinutes - EARLY_FEEDING_GRACE_MINUTES,
+    );
+    if (vnNow.minutesOfDay < unlockMinutes) {
+      const sessionNum = String(session.feedingSession).replace('SESSION_', '');
+      const unlockTime = formatMinutesHHmm(unlockMinutes);
+      throw new BadRequestException(
+        `Cữ ${sessionNum} (${session.feedingTime}) chưa đến giờ cho ăn (mở ghi nhận từ ${unlockTime}). Nếu bạn đã cho ăn sớm hơn, hãy chỉnh lại giờ thực tế của cữ này.`,
+      );
+    }
+  }
+}
+
 /** Ghi chú phiếu xuất kho cho 1 ao (dùng chung khi tạo/cập nhật/xoá để luôn khớp nhau) */
 export const buildFeedingUsageNote = (pondName: string) => {
   const pondLabel = pondName.toLowerCase().startsWith('ao')
@@ -71,6 +170,10 @@ export class FeedingLogsService {
         'Chỉ có thể ghi nhận nhật ký thức ăn cho vụ nuôi ĐANG HOẠT ĐỘNG (ACTIVE)',
       );
     }
+
+    // 3b. Validate thời gian thực: chặn ngày tương lai và cữ chưa đến giờ hôm nay
+    // (cữ đã qua giờ và cữ bỏ luôn được phép ghi nhận bình thường).
+    validateFeedingScheduleTime(dto.feedingDate, dto.sessions);
 
     const feedingDateObj = new Date(dto.feedingDate);
 

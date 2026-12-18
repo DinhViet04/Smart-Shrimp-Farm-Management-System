@@ -367,6 +367,125 @@ export class ChatbotService implements OnModuleInit {
     }
   }
 
+  private normalizeQuestionText(question: string): string {
+    return (question || '')
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/đ/g, 'd')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  private hasFarmDataOrOperationalCue(question: string): boolean {
+    const norm = this.normalizeQuestionText(question);
+    if (!norm) return false;
+    return /\b(ao\s*(?:nuoi\s+|so\s+)?[a-z]{0,4}\d+[a-z0-9]*|ao\s+(cua\s+)?(toi|minh|em|anh|chi|nha|nay|do|kia|nao|hien\s+tai|dang\s+nuoi)|cac\s+ao|tat\s+ca\s+(cac\s+)?ao|toan\s+bo\s+ao|trang\s+trai|trai\s+(cua\s+)?(toi|minh|nay|do|nao)|vu\s+(nay|truoc|vua\s+roi|hien\s+tai|thu\s*\d+|cu|moi)|kho\b|ton\s+kho|nhap\s+kho|xuat\s+kho|xuat\s+file|nha\s+cung\s+cap|nhan\s+vien|ky\s+thuat\s+vien|nong\s+dan|su\s+co|loi\s+nhuan|doanh\s+thu|chi\s+phi|thu\s+hoach|nhat\s+ky|lich\s+su|ban\s+ghi|hom\s+nay|hom\s+qua|tuan\s+nay|tuan\s+truoc|thang\s+nay|vua\s+do|vua\s+cho\s+an|da\s+cho\s+an|cho\s+an\s+chua|cua\s+toi|cua\s+minh|cua\s+trai|hien\s+tai\s+(ph|do|nh3|no2|kiem|man|nuoc)|bao\s+nhieu\s+(ao|con|kg|ky|cu|bao|tan)|tao\s+(trang\s+trai|ao|vu)|them\s+(\d+\s+)?ao|tha\s+giong|ghi\s+nhan|nhap\s+so\s+do)\b/i.test(
+      norm,
+    );
+  }
+
+  private asksTechnicalHowOrWhat(question: string): boolean {
+    const norm = this.normalizeQuestionText(question);
+    if (!norm) return false;
+    return /\b(xu\s*l[iy]\s*(nhu\s+)?(the\s+nao|ra\s+sao|sao)|phai\s+lam\s+(sao|gi|the\s+nao)|lam\s+(the\s+nao|sao)\s+de|cach\s+(xu\s*l[iy]|dieu\s+tri|tri|phong|khac\s+phuc|ha|tang|giam|nuoi|cho\s+an|gay\s+mau|cai\s+tao)|phac\s+do|dieu\s+tri\s+(nhu\s+)?(the\s+nao|ra\s+sao|bang\s+gi)|phong\s+ngua\s+(nhu\s+)?(the\s+nao|ra\s+sao)|nguyen\s+nhan(\s+do\s+dau)?|trieu\s+chung|bieu\s+hien|dau\s+hieu|la\s+benh\s+gi|la\s+gi\b|la\s+hien\s+tuong\s+gi)\b/i.test(
+      norm,
+    );
+  }
+
+  private extractMentionedPondLabel(question: string): string | null {
+    const match = (question || '').match(/\bao\s+(?:nuôi\s+|số\s+)?([a-zA-ZÀ-ỹ]{0,4}\d+[a-zA-Z0-9-]*)\b/i);
+    if (!match?.[1]) return null;
+    return `Ao ${match[1].toUpperCase()}`;
+  }
+
+  /**
+   * Nhận diện câu hỏi KIẾN THỨC / CÁCH XỬ LÝ KỸ THUẬT CHUNG (không nhắc tới ao/trang trại/dữ liệu
+   * cụ thể của người dùng và không mở màn hình ao cụ thể).
+   * Những câu này phải đi thẳng Tầng 2 (RAG nội bộ) -> Tầng 3 (Nguồn tin cậy tepbac.com, thuysanvietnam.com.vn),
+   * KHÔNG đi vào Tool-Calling để tránh AI tự ý đi kiểm tra Ao A1/A2/A3 rồi trả lời lan man.
+   */
+  private isPureTechnicalKnowledgeQuestion(question: string, focusPondId?: string): boolean {
+    if (!question || focusPondId) return false;
+    const norm = this.normalizeQuestionText(question);
+    if (!norm) return false;
+
+    // 1. Nếu câu có nhắc tới ao/trang trại/vụ/kho/dữ liệu cá nhân hoặc lệnh thao tác -> ĐỂ Tầng 1 (Tool-Calling) xử lý
+    if (this.hasFarmDataOrOperationalCue(question)) return false;
+
+    // 2. Thuật ngữ / tên bệnh viết tắt ngắn chuyên ngành nuôi tôm (vd: "DIV1", "EHP", "TPD", "EMS", "WSSV", "PCR")
+    if (/^(div1|ehp|tpd|ems|ahpnd|wssv|yhv|tsv|ihhnv|imnv|cms|wfd|fcr|pcr)(\s+la\s+(benh\s+)?gi)?\??$/i.test(norm)) {
+      return true;
+    }
+
+    // 3. Câu hỏi cách xử lý / điều trị / phòng ngừa / nguyên nhân / định nghĩa kỹ thuật chung
+    return this.asksTechnicalHowOrWhat(question);
+  }
+
+  /**
+   * Phản hồi lịch sự, hợp tình hợp lý khi câu hỏi rõ ràng hỏi DỮ LIỆU VẬN HÀNH TRANG TRẠI
+   * (vd: "Hôm nay ao Z999 cho ăn bao nhiêu kg?") nhưng không tìm thấy ao/bản ghi phù hợp —
+   * TUYỆT ĐỐI không đẩy sang tìm bài báo trên Tép Bạc / Thủy Sản Việt Nam.
+   */
+  private async buildFarmDataNotFoundFallback(
+    question: string,
+    scope: ChatScope,
+  ): Promise<string> {
+    const farmList = this.chatTools.getAvailableFarmsAndPonds
+      ? await this.chatTools
+          .getAvailableFarmsAndPonds(scope)
+          .catch(() => [] as Array<{ farmName: string; ponds: string[] }>)
+      : [];
+    const availablePonds = farmList.flatMap((f) =>
+      f.ponds.map((p) => (farmList.length > 1 ? `**${p}** (${f.farmName})` : `**${p}**`)),
+    );
+    const mentionedPond = this.extractMentionedPondLabel(question);
+
+    if (mentionedPond) {
+      const normalizedMentioned = mentionedPond.toLowerCase().replace(/[^a-z0-9]/g, '').replace(/^ao/, '');
+      const hasMatchingPond = farmList.some((f) =>
+        f.ponds.some((p) => {
+          const n = p
+            .toLowerCase()
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '')
+            .replace(/đ/g, 'd')
+            .replace(/\b(ao|nuoi|so)\b/g, ' ')
+            .replace(/[^a-z0-9]/g, '');
+          return Boolean(n) && (n === normalizedMentioned || n.includes(normalizedMentioned));
+        }),
+      );
+      if (!hasMatchingPond) {
+        if (availablePonds.length > 0) {
+          return (
+            `Dạ, trong hệ thống trang trại của bạn hiện **không tìm thấy ${mentionedPond}** ` +
+            `(hoặc ao này không nằm trong phạm vi tài khoản của bạn).\n\n` +
+            `- **Các ao hiện có của bạn:** ${availablePonds.join(', ')}.\n` +
+            `- Bạn vui lòng kiểm tra lại tên ao hoặc cho tôi biết bạn muốn xem dữ liệu của ao nào trong danh sách trên nhé!`
+          );
+        }
+        return (
+          `Dạ, trong hệ thống hiện **không tìm thấy ${mentionedPond}** vì tài khoản của bạn chưa có ao nuôi nào thuộc phạm vi quản lý. ` +
+          `Bạn vui lòng kiểm tra lại hoặc liên hệ quản lý trang trại để được phân công ao nhé.`
+        );
+      }
+    }
+
+    if (availablePonds.length > 0) {
+      return (
+        `Dạ, tôi chưa tìm thấy bản ghi dữ liệu phù hợp trong hệ thống cho câu hỏi này ` +
+        `(có thể ao/vụ nuôi chưa được ghi nhận dữ liệu trong thời gian bạn hỏi).\n\n` +
+        `- **Các ao hiện có của bạn:** ${availablePonds.join(', ')}.\n` +
+        `- Bạn có thể nêu rõ tên ao và ngày cần xem để tôi tra cứu chính xác hơn nhé!`
+      );
+    }
+
+    return (
+      `Dạ, tài khoản của bạn hiện **chưa có dữ liệu trang trại hoặc ao nuôi nào** trong hệ thống để tra cứu yêu cầu này. ` +
+      `Bạn có thể tạo trang trại/ao nuôi mới hoặc liên hệ quản lý để được phân công vào trang trại nhé.`
+    );
+  }
+
   private isCasualGreeting(question: string): boolean {
     if (!question) return false;
     const q = question.toLowerCase().trim();
@@ -443,353 +562,377 @@ export class ChatbotService implements OnModuleInit {
       }
     }
 
-    if (this.openai) {
-      const dataAnswer = await this.answerWithDataTools(
-        question,
-        scope,
-        roleBasedSystemContext + focusPondHint,
-        dto.history,
-        currentUser,
-        dto.pondId,
-      );
-      if (dataAnswer && typeof dataAnswer === 'object') {
-        // AI hiểu người dùng muốn tạo trang trại / ao / vụ -> trả phiếu
+      const skipDataTools = this.isPureTechnicalKnowledgeQuestion(question, dto.pondId);
+      const isOperationalFarmQuery =
+        !dto.pondId &&
+        !skipDataTools &&
+        !this.isCasualGreeting(question) &&
+        !this.weatherService?.isWeatherInquiry?.(question) &&
+        this.hasFarmDataOrOperationalCue(question);
+
+      if (this.openai && !skipDataTools) {
+        const dataAnswer = await this.answerWithDataTools(
+          question,
+          scope,
+          roleBasedSystemContext + focusPondHint,
+          dto.history,
+          currentUser,
+          dto.pondId,
+        );
+        if (dataAnswer && typeof dataAnswer === 'object') {
+          // AI hiểu người dùng muốn tạo trang trại / ao / vụ -> trả phiếu
+          return {
+            answer: dataAnswer.answer || '',
+            sources: [],
+            hasLocalKnowledge: false,
+            sourceType: 'OPENAI_KNOWLEDGE',
+            actionDraft: this.agentActionService.stampDraft(dataAnswer.actionDraft),
+            poweredBy: 'SSFM Smart Action Agent (OpenAI)',
+          };
+        }
+        if (dataAnswer) {
+          return {
+            answer: this.stripReferenceSources(dataAnswer),
+            sources: [],
+            hasLocalKnowledge: false,
+            poweredBy: 'SSFM Data Assistant (OpenAI)',
+          };
+        }
+      }
+
+      // Nếu câu hỏi là tra cứu dữ liệu vận hành trang trại (vd: "Hôm nay ao Z999 cho ăn bao nhiêu kg?")
+      // và không phải câu hỏi kỹ thuật chung -> KHÔNG đẩy xuống RAG/Tép Bạc mà trả lời theo ngữ cảnh trang trại.
+      if (isOperationalFarmQuery && !this.asksTechnicalHowOrWhat(question)) {
+        const farmFallback = await this.buildFarmDataNotFoundFallback(question, scope);
         return {
-          answer: dataAnswer.answer || '',
+          answer: farmFallback,
           sources: [],
+          pondName: targetPondName || undefined,
+          sourceType: 'NOT_FOUND',
           hasLocalKnowledge: false,
-          sourceType: 'OPENAI_KNOWLEDGE',
-          actionDraft: this.agentActionService.stampDraft(dataAnswer.actionDraft),
-          poweredBy: 'SSFM Smart Action Agent (OpenAI)',
+          weather: undefined,
+          poweredBy: 'SSFM Data Assistant',
         };
       }
-      if (dataAnswer) {
-        return {
-          answer: this.stripReferenceSources(dataAnswer),
-          sources: [],
-          hasLocalKnowledge: false,
-          poweredBy: 'SSFM Data Assistant (OpenAI)',
-        };
-      }
-    }
 
-    try {
-      // 1. Thu thập dữ liệu ngữ cảnh ao nuôi thực tế từ DB
-      if (dto.pondId) {
-        try {
-          const pond = await this.prisma.pond.findUnique({
-            where: { id: dto.pondId },
-            include: {
-              farm: true,
-              crops: { where: { status: 'ACTIVE' }, take: 1 },
-              waterQualityRecords: { orderBy: { recordTime: 'desc' }, take: 1 },
-            },
-          });
+      try {
+        // 1. Thu thập dữ liệu ngữ cảnh ao nuôi thực tế từ DB
+        if (dto.pondId) {
+          try {
+            const pond = await this.prisma.pond.findUnique({
+              where: { id: dto.pondId },
+              include: {
+                farm: true,
+                crops: { where: { status: 'ACTIVE' }, take: 1 },
+                waterQualityRecords: { orderBy: { recordTime: 'desc' }, take: 1 },
+              },
+            });
 
-          if (pond) {
-            await this.farmAccess.assertCanAccessFarm(currentUser, pond.farmId);
-            targetPondName = pond.name;
-            const latestWater = pond.waterQualityRecords[0];
-            const activeCrop = pond.crops[0];
+            if (pond) {
+              await this.farmAccess.assertCanAccessFarm(currentUser, pond.farmId);
+              targetPondName = pond.name;
+              const latestWater = pond.waterQualityRecords[0];
+              const activeCrop = pond.crops[0];
 
-            let docDays = 0;
-            if (activeCrop) {
-              const start = new Date(activeCrop.startDate);
-              const now = new Date();
-              docDays = Math.max(1, Math.floor((now.getTime() - start.getTime()) / (1000 * 60 * 60 * 24)));
-            }
+              let docDays = 0;
+              if (activeCrop) {
+                const start = new Date(activeCrop.startDate);
+                const now = new Date();
+                docDays = Math.max(1, Math.floor((now.getTime() - start.getTime()) / (1000 * 60 * 60 * 24)));
+              }
 
-            // Tính thể tích nước ao (m³) và mật độ tôm (con/m²) để AI tính liều lượng chính xác
-            const areaSize = Number(pond.areaSize) || 0;
-            const depth = Number(pond.depth) || 1.2;
-            const waterVolume = Math.round(areaSize * depth * 100) / 100; // m³
-            const shrimpCount = activeCrop?.initialShrimpCount ? Number(activeCrop.initialShrimpCount) : 0;
-            const shrimpDensity = areaSize > 0 && shrimpCount > 0 ? Math.round((shrimpCount / areaSize) * 10) / 10 : null; // con/m²
+              // Tính thể tích nước ao (m³) và mật độ tôm (con/m²) để AI tính liều lượng chính xác
+              const areaSize = Number(pond.areaSize) || 0;
+              const depth = Number(pond.depth) || 1.2;
+              const waterVolume = Math.round(areaSize * depth * 100) / 100; // m³
+              const shrimpCount = activeCrop?.initialShrimpCount ? Number(activeCrop.initialShrimpCount) : 0;
+              const shrimpDensity = areaSize > 0 && shrimpCount > 0 ? Math.round((shrimpCount / areaSize) * 10) / 10 : null; // con/m²
 
-            pondContextPayload = {
-              pondId: pond.id,
-              pondName: pond.name,
-              farmName: pond.farm?.name || '',
-              farmLocation: pond.farm?.location || pond.farm?.address || null,
-              areaSize,
-              depth,
-              waterVolume,
-              shrimpDensity,
-              doc: activeCrop ? docDays : null,
-              initialShrimpCount: shrimpCount || null,
-              stage: activeCrop?.stage || null,
-              latestWaterQuality: latestWater ? {
-                ph: latestWater.ph,
-                dissolvedOxygen: latestWater.dissolvedOxygen,
-                salinity: latestWater.salinity,
-                temperature: latestWater.temperature,
-                nh3: latestWater.nh3,
-                no2: latestWater.no2,
-                alkalinity: (latestWater as any).alkalinity || null,
-              } : null,
-            };
+              pondContextPayload = {
+                pondId: pond.id,
+                pondName: pond.name,
+                farmName: pond.farm?.name || '',
+                farmLocation: pond.farm?.location || pond.farm?.address || null,
+                areaSize,
+                depth,
+                waterVolume,
+                shrimpDensity,
+                doc: activeCrop ? docDays : null,
+                initialShrimpCount: shrimpCount || null,
+                stage: activeCrop?.stage || null,
+                latestWaterQuality: latestWater ? {
+                  ph: latestWater.ph,
+                  dissolvedOxygen: latestWater.dissolvedOxygen,
+                  salinity: latestWater.salinity,
+                  temperature: latestWater.temperature,
+                  nh3: latestWater.nh3,
+                  no2: latestWater.no2,
+                  alkalinity: (latestWater as any).alkalinity || null,
+                } : null,
+              };
 
-            const shrimpCountFormatted = shrimpCount > 0 ? shrimpCount.toLocaleString('vi-VN') : 'Chưa rõ';
-            pondRealtimeContext = `\n[DỮ LIỆU THỰC TẾ AO NUÔI ${pond.name.toUpperCase()} - DÙNG ĐỂ TÍNH LIỀU LƯỢNG THUỐC CHÍNH XÁC]:\n` +
-              `- Diện tích ao: ${areaSize} m²\n` +
-              `- Độ sâu trung bình: ${depth} m\n` +
-              `- ⚠️ THỂ TÍCH NƯỚC AO (ĐÃ TÍNH): ${waterVolume} m³ (= ${areaSize} m² × ${depth} m) — AI BẮT BUỘC dùng số này để tính tổng lượng thuốc/hóa chất cần dùng cho ao\n` +
-              `- Trang trại: ${pond.farm?.name || 'Không rõ'}\n` +
-              (activeCrop
-                ? `- Vụ nuôi đang chạy: Bắt đầu ${new Date(activeCrop.startDate).toLocaleDateString('vi-VN')} (Ngày nuôi - DOC: ${docDays} ngày)\n` +
+              const shrimpCountFormatted = shrimpCount > 0 ? shrimpCount.toLocaleString('vi-VN') : 'Chưa rõ';
+              pondRealtimeContext = `\n[DỮ LIỆU THỰC TẾ AO NUÔI ${pond.name.toUpperCase()} - DÙNG ĐỂ TÍNH LIỀU LƯỢNG THUỐC CHÍNH XÁC]:\n` +
+                `- Diện tích ao: ${areaSize} m²\n` +
+                `- Độ sâu trung bình: ${depth} m\n` +
+                `- ⚠️ THỂ TÍCH NƯỚC AO (ĐÃ TÍNH): ${waterVolume} m³ (= ${areaSize} m² × ${depth} m) — AI BẮT BUỘC dùng số này để tính tổng lượng thuốc/hóa chất cần dùng cho ao\n` +
+                `- Trang trại: ${pond.farm?.name || 'Không rõ'}\n` +
+                (activeCrop
+                  ? `- Vụ nuôi đang chạy: Bắt đầu ${new Date(activeCrop.startDate).toLocaleDateString('vi-VN')} (Ngày nuôi - DOC: ${docDays} ngày)\n` +
                   `- Số lượng giống thả: ${shrimpCountFormatted} con\n` +
                   (shrimpDensity ? `- Mật độ nuôi: ${shrimpDensity} con/m²\n` : '') +
                   (activeCrop.stage ? `- Giai đoạn phát triển: ${activeCrop.stage}\n` : '')
-                : '- Trạng thái: Chưa có vụ nuôi nào đang hoạt động\n') +
-              (latestWater
-                ? `- Chỉ số đo nước gần nhất: pH: ${latestWater.ph ?? 'Chưa đo'}, Oxy hòa tan (DO): ${latestWater.dissolvedOxygen ?? 'Chưa đo'} mg/L, Độ mặn: ${latestWater.salinity ?? 'Chưa đo'}‰, Nhiệt độ: ${latestWater.temperature ?? 'Chưa đo'}°C, Khí độc NH3: ${latestWater.nh3 ?? 'Chưa đo'} mg/L, NO2: ${latestWater.no2 ?? 'Chưa đo'} mg/L${ (latestWater as any).alkalinity ? `, Kiềm: ${(latestWater as any).alkalinity} mg/L` : ''}.\n`
-                : '- Chưa có bản ghi đo chất lượng nước gần đây.\n');
-          }
-        } catch (e) {
-          if (e instanceof ForbiddenException) {
-            throw e;
-          }
-          this.logger.warn('Failed to fetch pond realtime context:', e);
-        }
-      }
-
-      // 1.1 Thu thập tồn kho thuốc & hóa chất của trang trại để AI đối chiếu
-      let targetFarmId: string | null = null;
-      if (pondContextPayload?.pondId) {
-        try {
-          const pondObj = await this.prisma.pond.findUnique({
-            where: { id: pondContextPayload.pondId },
-            select: { farmId: true },
-          });
-          targetFarmId = pondObj?.farmId || null;
-        } catch {
-          /* ignore */
-        }
-      }
-
-      if (!targetFarmId) {
-        const uid = (currentUser as any)?.userId || (currentUser as any)?.id;
-        if (uid) {
-          try {
-            const accessible = await this.farmAccess.getAccessibleFarmIds(currentUser);
-            if (accessible && accessible.length > 0) {
-              targetFarmId = accessible[0];
-            } else {
-              const userFarm = await this.prisma.farm.findFirst({
-                where: {
-                  OR: [
-                    { ownerId: uid, deletedAt: null },
-                    { staff: { some: { userId: uid, isActive: true } }, deletedAt: null },
-                  ],
-                },
-                select: { id: true },
-              });
-              targetFarmId = userFarm?.id || null;
+                  : '- Trạng thái: Chưa có vụ nuôi nào đang hoạt động\n') +
+                (latestWater
+                  ? `- Chỉ số đo nước gần nhất: pH: ${latestWater.ph ?? 'Chưa đo'}, Oxy hòa tan (DO): ${latestWater.dissolvedOxygen ?? 'Chưa đo'} mg/L, Độ mặn: ${latestWater.salinity ?? 'Chưa đo'}‰, Nhiệt độ: ${latestWater.temperature ?? 'Chưa đo'}°C, Khí độc NH3: ${latestWater.nh3 ?? 'Chưa đo'} mg/L, NO2: ${latestWater.no2 ?? 'Chưa đo'} mg/L${(latestWater as any).alkalinity ? `, Kiềm: ${(latestWater as any).alkalinity} mg/L` : ''}.\n`
+                  : '- Chưa có bản ghi đo chất lượng nước gần đây.\n');
             }
-          } catch (farmErr) {
-            this.logger.debug?.(`Could not find farm for user: ${farmErr}`);
+          } catch (e) {
+            if (e instanceof ForbiddenException) {
+              throw e;
+            }
+            this.logger.warn('Failed to fetch pond realtime context:', e);
           }
         }
-      }
 
-      let farmInventory: any[] = [];
-      if (targetFarmId) {
-        try {
-          farmInventory = await this.prisma.inventory.findMany({
-            where: {
-              farmId: targetFarmId,
-              deletedAt: null,
-              category: { in: ['MEDICINE', 'CHEMICAL'] },
-            },
-            select: {
-              itemName: true,
-              category: true,
-              quantity: true,
-              unit: true,
-              description: true,
-              minThreshold: true,
-            },
-            orderBy: [{ category: 'asc' }, { itemName: 'asc' }],
-          });
-        } catch (invErr) {
-          this.logger.warn('Failed to fetch farm inventory for chatbot:', invErr);
+        // 1.1 Thu thập tồn kho thuốc & hóa chất của trang trại để AI đối chiếu
+        let targetFarmId: string | null = null;
+        if (pondContextPayload?.pondId) {
+          try {
+            const pondObj = await this.prisma.pond.findUnique({
+              where: { id: pondContextPayload.pondId },
+              select: { farmId: true },
+            });
+            targetFarmId = pondObj?.farmId || null;
+          } catch {
+            /* ignore */
+          }
         }
-      }
 
-      let inventoryRealtimeContext = '';
-      if (farmInventory.length > 0) {
-        inventoryRealtimeContext = `\n[DANH MỤC THUỐC & HÓA CHẤT HIỆN CÓ TRONG KHO VẬT TƯ CỦA TRANG TRẠI (TỔNG CỘNG: ${farmInventory.length} MẶT HÀNG)]:\n` +
-          farmInventory
-            .map((item, idx) => {
-              const catLabel = item.category === 'MEDICINE' ? 'Thuốc / Men vi sinh' : 'Hóa chất / Khoáng';
-              return `- [${idx + 1}] Tên: "${item.itemName}" | Loại: ${catLabel} | Tồn kho thực tế: ${item.quantity} ${item.unit}${
-                item.description ? ` | Công dụng: ${item.description}` : ''
-              }`;
-            })
-            .join('\n') + '\n';
-      } else {
-        inventoryRealtimeContext = '\n[KHO VẬT TƯ THUỐC & HÓA CHẤT CỦA TRANG TRẠI]: Kho hiện tại chưa có mặt hàng thuốc hoặc hóa chất nào được nhập sẵn.\n';
-      }
-
-      pondRealtimeContext += inventoryRealtimeContext;
-      if (!pondContextPayload) pondContextPayload = {};
-      pondContextPayload.inventory = farmInventory;
-
-      // 1.1 Kiểm tra xem người dùng CÓ HỎI về thời tiết hay không
-      let weatherData: WeatherData | null = null;
-      const isAskingWeather = this.weatherService.isWeatherInquiry(question);
-      if (isAskingWeather) {
-        try {
-          let farmLocationHint = '';
-          if (pondContextPayload?.farmLocation) {
-            farmLocationHint = pondContextPayload.farmLocation;
-          } else {
-            // Dùng trang trại trong phạm vi người dùng (chủ trại, Kỹ thuật viên, Nông dân được phân công)
-            // thay vì chỉ trang trại do người dùng sở hữu.
-            if (targetFarmId) {
-              try {
+        if (!targetFarmId) {
+          const uid = (currentUser as any)?.userId || (currentUser as any)?.id;
+          if (uid) {
+            try {
+              const accessible = await this.farmAccess.getAccessibleFarmIds(currentUser);
+              if (accessible && accessible.length > 0) {
+                targetFarmId = accessible[0];
+              } else {
                 const userFarm = await this.prisma.farm.findFirst({
-                  where: { id: targetFarmId, deletedAt: null },
-                  select: { location: true, address: true, name: true },
+                  where: {
+                    OR: [
+                      { ownerId: uid, deletedAt: null },
+                      { staff: { some: { userId: uid, isActive: true } }, deletedAt: null },
+                    ],
+                  },
+                  select: { id: true },
                 });
-                if (userFarm) {
-                  farmLocationHint = userFarm.location || userFarm.address || userFarm.name || '';
+                targetFarmId = userFarm?.id || null;
+              }
+            } catch (farmErr) {
+              this.logger.debug?.(`Could not find farm for user: ${farmErr}`);
+            }
+          }
+        }
+
+        let farmInventory: any[] = [];
+        if (targetFarmId) {
+          try {
+            farmInventory = await this.prisma.inventory.findMany({
+              where: {
+                farmId: targetFarmId,
+                deletedAt: null,
+                category: { in: ['MEDICINE', 'CHEMICAL'] },
+              },
+              select: {
+                itemName: true,
+                category: true,
+                quantity: true,
+                unit: true,
+                description: true,
+                minThreshold: true,
+              },
+              orderBy: [{ category: 'asc' }, { itemName: 'asc' }],
+            });
+          } catch (invErr) {
+            this.logger.warn('Failed to fetch farm inventory for chatbot:', invErr);
+          }
+        }
+
+        let inventoryRealtimeContext = '';
+        if (farmInventory.length > 0) {
+          inventoryRealtimeContext = `\n[DANH MỤC THUỐC & HÓA CHẤT HIỆN CÓ TRONG KHO VẬT TƯ CỦA TRANG TRẠI (TỔNG CỘNG: ${farmInventory.length} MẶT HÀNG)]:\n` +
+            farmInventory
+              .map((item, idx) => {
+                const catLabel = item.category === 'MEDICINE' ? 'Thuốc / Men vi sinh' : 'Hóa chất / Khoáng';
+                return `- [${idx + 1}] Tên: "${item.itemName}" | Loại: ${catLabel} | Tồn kho thực tế: ${item.quantity} ${item.unit}${item.description ? ` | Công dụng: ${item.description}` : ''
+                  }`;
+              })
+              .join('\n') + '\n';
+        } else if (dto.pondId) {
+          inventoryRealtimeContext = '\n[KHO VẬT TƯ THUỐC & HÓA CHẤT CỦA TRANG TRẠI]: Kho hiện tại chưa có mặt hàng thuốc hoặc hóa chất nào được nhập sẵn.\n';
+        }
+
+        if (inventoryRealtimeContext) {
+          pondRealtimeContext += inventoryRealtimeContext;
+        }
+        if (!pondContextPayload) pondContextPayload = {};
+        pondContextPayload.inventory = farmInventory;
+
+        // 1.1 Kiểm tra xem người dùng CÓ HỎI về thời tiết hay không
+        let weatherData: WeatherData | null = null;
+        const isAskingWeather = this.weatherService.isWeatherInquiry(question);
+        if (isAskingWeather) {
+          try {
+            let farmLocationHint = '';
+            if (pondContextPayload?.farmLocation) {
+              farmLocationHint = pondContextPayload.farmLocation;
+            } else {
+              // Dùng trang trại trong phạm vi người dùng (chủ trại, Kỹ thuật viên, Nông dân được phân công)
+              // thay vì chỉ trang trại do người dùng sở hữu.
+              if (targetFarmId) {
+                try {
+                  const userFarm = await this.prisma.farm.findFirst({
+                    where: { id: targetFarmId, deletedAt: null },
+                    select: { location: true, address: true, name: true },
+                  });
+                  if (userFarm) {
+                    farmLocationHint = userFarm.location || userFarm.address || userFarm.name || '';
+                  }
+                } catch (dbFarmErr) {
+                  this.logger.debug?.(`Could not query farm ${targetFarmId} for weather: ${dbFarmErr}`);
                 }
-              } catch (dbFarmErr) {
-                this.logger.debug?.(`Could not query farm ${targetFarmId} for weather: ${dbFarmErr}`);
               }
             }
-          }
 
-          weatherData = await this.weatherService.getWeather(question, farmLocationHint);
-          if (weatherData) {
-            if (!pondContextPayload) {
-              pondContextPayload = {};
+            weatherData = await this.weatherService.getWeather(question, farmLocationHint);
+            if (weatherData) {
+              if (!pondContextPayload) {
+                pondContextPayload = {};
+              }
+              pondContextPayload.weather = weatherData;
+              pondRealtimeContext += this.weatherService.buildWeatherContextString(weatherData);
             }
-            pondContextPayload.weather = weatherData;
-            pondRealtimeContext += this.weatherService.buildWeatherContextString(weatherData);
+          } catch (weatherErr) {
+            this.logger.warn('Could not fetch realtime weather data:', weatherErr);
           }
-        } catch (weatherErr) {
-          this.logger.warn('Could not fetch realtime weather data:', weatherErr);
         }
-      }
 
-      // Lịch sử hội thoại gần nhất để hiểu các câu hỏi nối tiếp ("thế còn ao kia?")
-      const recentHistory = (dto.history || []).slice(-4).map((h) => ({
-        role: h.sender === 'user' ? 'user' : 'assistant',
-        content: String(h.text || '').slice(0, 1500),
-      })) as Array<{ role: 'user' | 'assistant'; content: string }>;
+        // Lịch sử hội thoại gần nhất để hiểu các câu hỏi nối tiếp ("thế còn ao kia?")
+        const recentHistory = (dto.history || []).slice(-4).map((h) => ({
+          role: h.sender === 'user' ? 'user' : 'assistant',
+          content: String(h.text || '').slice(0, 1500),
+        })) as Array<{ role: 'user' | 'assistant'; content: string }>;
 
-      const isGreeting = this.isCasualGreeting(question);
+        const isGreeting = this.isCasualGreeting(question);
 
-      // 2. Gọi sang Python AI Microservice (FastAPI on :8000)
-      const aiServiceUrl =
-        process.env.AI_SERVICE_URL || 'http://localhost:8000';
-      try {
-        const response = await fetch(`${aiServiceUrl}/api/v1/chat/ask`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            question,
-            pondId: pondContextPayload?.pondId,
-            pondContext: pondContextPayload,
-            conversationHistory: recentHistory,
-          }),
-          signal: AbortSignal.timeout(45000), // Timeout sau 45 giây cho phân tích lâm sàng RAG & đối chiếu kho
-        });
+        // 2. Gọi sang Python AI Microservice (FastAPI on :8000)
+        const aiServiceUrl =
+          process.env.AI_SERVICE_URL || 'http://localhost:8000';
+        try {
+          const response = await fetch(`${aiServiceUrl}/api/v1/chat/ask`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              question,
+              pondId: pondContextPayload?.pondId,
+              pondContext: pondContextPayload,
+              conversationHistory: recentHistory,
+            }),
+            signal: AbortSignal.timeout(45000), // Timeout sau 45 giây cho phân tích lâm sàng RAG & đối chiếu kho
+          });
 
-        if (response.ok) {
-          const aiData = await response.json();
+          if (response.ok) {
+            const aiData = await response.json();
 
-          // Ngoại lệ: chào hỏi xã giao hoặc hỏi thời tiết thực tế -> trả trực tiếp
-          if (isGreeting || isAskingWeather) {
-            return {
-              answer: this.stripReferenceSources(aiData.answer || ''),
-              sources: [],
-              pondName: targetPondName || aiData.pondName || undefined,
-              recommendations: aiData.recommendations || [],
-              sourceType: undefined,
-              hasLocalKnowledge: false,
-              weather: isAskingWeather ? (aiData.weather || weatherData || undefined) : undefined,
-              poweredBy: 'Python AI Service (FastAPI Hybrid RAG)',
-            };
-          }
+            // Ngoại lệ: chào hỏi xã giao hoặc hỏi thời tiết thực tế -> trả trực tiếp
+            if (isGreeting || isAskingWeather) {
+              return {
+                answer: this.stripReferenceSources(aiData.answer || ''),
+                sources: [],
+                pondName: targetPondName || aiData.pondName || undefined,
+                recommendations: aiData.recommendations || [],
+                sourceType: undefined,
+                hasLocalKnowledge: false,
+                weather: isAskingWeather ? (aiData.weather || weatherData || undefined) : undefined,
+                poweredBy: 'Python AI Service (FastAPI Hybrid RAG)',
+              };
+            }
 
-          // Tầng 2: Có dữ liệu khớp trong RAG nội bộ
-          if (aiData.hasLocalKnowledge && aiData.answer) {
-            const docSources = Array.isArray(aiData.sources)
-              ? aiData.sources.map((s: any) => ({
+            // Tầng 2: Có dữ liệu khớp trong RAG nội bộ
+            if (aiData.hasLocalKnowledge && aiData.answer) {
+              const docSources = Array.isArray(aiData.sources)
+                ? aiData.sources.map((s: any) => ({
                   title: s.documentTitle || s.title || 'Tài liệu nội bộ',
                   chunkIndex: s.chunkIndex,
                   snippet: s.snippet,
                   relevanceScore: s.relevanceScore,
                   kind: 'DOCUMENT' as const,
                 }))
-              : [];
-            return {
-              answer: this.stripReferenceSources(aiData.answer),
-              sources: docSources,
-              pondName: targetPondName || aiData.pondName || undefined,
-              recommendations: aiData.recommendations || [],
-              sourceType: 'LOCAL_DOCUMENT',
-              hasLocalKnowledge: true,
-              weather: undefined,
-              poweredBy: 'Python AI Service (FastAPI RAG)',
-            };
-          }
+                : [];
+              return {
+                answer: this.stripReferenceSources(aiData.answer),
+                sources: docSources,
+                pondName: targetPondName || aiData.pondName || undefined,
+                recommendations: aiData.recommendations || [],
+                sourceType: 'LOCAL_DOCUMENT',
+                hasLocalKnowledge: true,
+                weather: undefined,
+                poweredBy: 'Python AI Service (FastAPI RAG)',
+              };
+            }
 
-          // Tầng 3: RAG nội bộ KHÔNG có -> tự động tìm & trích xuất từ nguồn tin cậy (bỏ Tầng 4)
-          return await this.answerFromTrustedSourcesOrNotFound(
+            // Tầng 3: RAG nội bộ KHÔNG có -> tự động tìm & trích xuất từ nguồn tin cậy (bỏ Tầng 4)
+            return await this.answerFromTrustedSourcesOrNotFound(
+              question,
+              pondRealtimeContext,
+              recentHistory,
+              targetPondName,
+            );
+          }
+        } catch (pythonErr: any) {
+          this.logger.warn(
+            'Python AI Service is unreachable, using built-in NestJS RAG fallback:',
+            pythonErr?.message || pythonErr,
+          );
+        }
+
+        // 3. Fallback nội bộ NestJS (khi Python AI Service chưa chạy)
+        // 3a. Chào hỏi xã giao hoặc hỏi thời tiết thực tế
+        if (isGreeting || (isAskingWeather && weatherData)) {
+          const directAnswer = await this.answerGreetingOrWeather(
             question,
             pondRealtimeContext,
             recentHistory,
-            targetPondName,
+            isAskingWeather,
           );
+          return {
+            answer: this.stripReferenceSources(directAnswer),
+            sources: [],
+            pondName: targetPondName || undefined,
+            sourceType: undefined,
+            hasLocalKnowledge: false,
+            weather: isAskingWeather ? (weatherData || undefined) : undefined,
+          };
         }
-      } catch (pythonErr: any) {
-        this.logger.warn(
-          'Python AI Service is unreachable, using built-in NestJS RAG fallback:',
-          pythonErr?.message || pythonErr,
-        );
-      }
 
-      // 3. Fallback nội bộ NestJS (khi Python AI Service chưa chạy)
-      // 3a. Chào hỏi xã giao hoặc hỏi thời tiết thực tế
-      if (isGreeting || (isAskingWeather && weatherData)) {
-        const directAnswer = await this.answerGreetingOrWeather(
-          question,
-          pondRealtimeContext,
-          recentHistory,
-          isAskingWeather,
-        );
-        return {
-          answer: this.stripReferenceSources(directAnswer),
-          sources: [],
-          pondName: targetPondName || undefined,
-          sourceType: undefined,
-          hasLocalKnowledge: false,
-          weather: isAskingWeather ? (weatherData || undefined) : undefined,
-        };
-      }
+        // 3b. Tầng 2: Tìm kiếm RAG trong bảng KnowledgeChunk nội bộ
+        const questionEmbedding = await this.getEmbedding(question);
+        const rawChunks = await this.searchSimilarChunks(questionEmbedding, 3);
+        const topChunks = rawChunks.filter((c: ChunkMatch) => c.score >= 0.40);
+        const hasLocalMatch = topChunks.some((c: ChunkMatch) => c.score >= 0.55);
 
-      // 3b. Tầng 2: Tìm kiếm RAG trong bảng KnowledgeChunk nội bộ
-      const questionEmbedding = await this.getEmbedding(question);
-      const rawChunks = await this.searchSimilarChunks(questionEmbedding, 3);
-      const topChunks = rawChunks.filter((c: ChunkMatch) => c.score >= 0.40);
-      const hasLocalMatch = topChunks.some((c: ChunkMatch) => c.score >= 0.55);
+        if (hasLocalMatch) {
+          let answerText = '';
+          if (this.openai && this.apiKey) {
+            try {
+              const contextDocuments = topChunks
+                .map(
+                  (c: ChunkMatch, i: number) =>
+                    `[TÀI LIỆU CẨM NANG ${i + 1} - "${c.documentTitle}" (Độ khớp ${Math.round(c.score * 100)}%)]: ${c.content}`,
+                )
+                .join('\n\n');
 
-      if (hasLocalMatch) {
-        let answerText = '';
-        if (this.openai && this.apiKey) {
-          try {
-            const contextDocuments = topChunks
-              .map(
-                (c: ChunkMatch, i: number) =>
-                  `[TÀI LIỆU CẨM NANG ${i + 1} - "${c.documentTitle}" (Độ khớp ${Math.round(c.score * 100)}%)]: ${c.content}`,
-              )
-              .join('\n\n');
-
-            const systemPrompt = `Bạn là Trợ lý Kỹ thuật Nuôi Tôm Thông Minh AI của hệ thống Smart Shrimp Farm Management.
+              const systemPrompt = `Bạn là Trợ lý Kỹ thuật Nuôi Tôm Thông Minh AI của hệ thống Smart Shrimp Farm Management.
 Nhiệm vụ của bạn là trả lời câu hỏi kỹ thuật CHỈ dựa trên KHO TÀI LIỆU CẨM NANG NỘI BỘ và DỮ LIỆU AO THỰC TẾ được cung cấp dưới đây.
 
 ${roleBasedSystemContext}
@@ -809,63 +952,63 @@ NGUYÊN TẮC BẮT BUỘC:
    - TUYỆT ĐỐI KHÔNG thêm dòng "Nguồn tham khảo", "Cẩm nang" hay "Tài liệu" ở cuối câu trả lời (hệ thống tự gắn nguồn riêng).
    - Trả lời trực tiếp vào trọng tâm bằng tiếng Việt chuyên nghiệp, gạch đầu dòng rõ ràng, in đậm số liệu và liều lượng quan trọng.`;
 
-            const completion = await this.openai.chat.completions.create({
-              model: 'gpt-4o-mini',
-              messages: [
-                { role: 'system', content: systemPrompt },
-                ...recentHistory,
-                { role: 'user', content: question },
-              ],
-              temperature: 0.2,
-            });
+              const completion = await this.openai.chat.completions.create({
+                model: 'gpt-4o-mini',
+                messages: [
+                  { role: 'system', content: systemPrompt },
+                  ...recentHistory,
+                  { role: 'user', content: question },
+                ],
+                temperature: 0.2,
+              });
 
-            answerText = (completion.choices[0]?.message?.content || '').trim();
-          } catch (openaiErr) {
-            this.logger.error('OpenAI chat completion failed:', openaiErr);
+              answerText = (completion.choices[0]?.message?.content || '').trim();
+            } catch (openaiErr) {
+              this.logger.error('OpenAI chat completion failed:', openaiErr);
+              answerText = this.buildFallbackResponse(question, topChunks, pondRealtimeContext);
+            }
+          } else {
             answerText = this.buildFallbackResponse(question, topChunks, pondRealtimeContext);
           }
-        } else {
-          answerText = this.buildFallbackResponse(question, topChunks, pondRealtimeContext);
+
+          if (answerText && !/^NOT_IN_DOCUMENT\b/i.test(answerText)) {
+            const docSources = topChunks.map((c) => ({
+              title: c.documentTitle,
+              chunkIndex: c.chunkIndex,
+              snippet: c.content.slice(0, 160) + (c.content.length > 160 ? '...' : ''),
+              relevanceScore: Math.round(c.score * 1000) / 1000,
+              kind: 'DOCUMENT' as const,
+            }));
+            return {
+              answer: this.stripReferenceSources(answerText),
+              sources: docSources,
+              pondName: targetPondName || undefined,
+              sourceType: 'LOCAL_DOCUMENT',
+              hasLocalKnowledge: true,
+              weather: undefined,
+            };
+          }
         }
 
-        if (answerText && !/^NOT_IN_DOCUMENT\b/i.test(answerText)) {
-          const docSources = topChunks.map((c) => ({
-            title: c.documentTitle,
-            chunkIndex: c.chunkIndex,
-            snippet: c.content.slice(0, 160) + (c.content.length > 160 ? '...' : ''),
-            relevanceScore: Math.round(c.score * 1000) / 1000,
-            kind: 'DOCUMENT' as const,
-          }));
-          return {
-            answer: this.stripReferenceSources(answerText),
-            sources: docSources,
-            pondName: targetPondName || undefined,
-            sourceType: 'LOCAL_DOCUMENT',
-            hasLocalKnowledge: true,
-            weather: undefined,
-          };
+        // 3c. Tầng 3: Không có trong RAG nội bộ -> tìm & trích xuất từ nguồn tin cậy (bỏ Tầng 4)
+        return await this.answerFromTrustedSourcesOrNotFound(
+          question,
+          pondRealtimeContext,
+          recentHistory,
+          targetPondName,
+        );
+      } catch (topErr) {
+        if (topErr instanceof HttpException) {
+          throw topErr;
         }
+        this.logger.error('Error handling askChatbot:', topErr);
+        return {
+          answer: this.stripReferenceSources(this.buildFallbackResponse(question, [], pondRealtimeContext)),
+          sources: [],
+          pondName: targetPondName || undefined,
+        };
       }
-
-      // 3c. Tầng 3: Không có trong RAG nội bộ -> tìm & trích xuất từ nguồn tin cậy (bỏ Tầng 4)
-      return await this.answerFromTrustedSourcesOrNotFound(
-        question,
-        pondRealtimeContext,
-        recentHistory,
-        targetPondName,
-      );
-    } catch (topErr) {
-      if (topErr instanceof HttpException) {
-        throw topErr;
-      }
-      this.logger.error('Error handling askChatbot:', topErr);
-      return {
-        answer: this.stripReferenceSources(this.buildFallbackResponse(question, [], pondRealtimeContext)),
-        sources: [],
-        pondName: targetPondName || undefined,
-      };
     }
-  }
 
   /**
    * Tầng 3: Tự động tìm bài viết trong danh sách nguồn tin cậy (tepbac.com, thuysanvietnam.com.vn),
@@ -873,11 +1016,11 @@ NGUYÊN TẮC BẮT BUỘC:
    * Không tìm thấy -> trả về NOT_FOUND (bỏ Tầng 4, không trả lời bằng kiến thức tự do OpenAI).
    */
   private async answerFromTrustedSourcesOrNotFound(
-    question: string,
-    pondRealtimeContext: string,
-    recentHistory: Array<{ role: 'user' | 'assistant'; content: string }>,
-    targetPondName: string,
-  ) {
+      question: string,
+      pondRealtimeContext: string,
+      recentHistory: Array<{ role: 'user' | 'assistant'; content: string }>,
+      targetPondName: string,
+    ) {
     if (this.trustedSourceSearch) {
       const result = await this.trustedSourceSearch.searchAndExtract(question, {
         pondRealtimeContext,
@@ -973,11 +1116,11 @@ NGUYÊN TẮC BẮT BUỘC:
 
     const pond = dto.pondId
       ? await this.prisma.pond
-          .findUnique({
-            where: { id: dto.pondId },
-            select: { name: true, areaSize: true, depth: true, farmId: true, farm: { select: { name: true } } },
-          })
-          .catch(() => null)
+        .findUnique({
+          where: { id: dto.pondId },
+          select: { name: true, areaSize: true, depth: true, farmId: true, farm: { select: { name: true } } },
+        })
+        .catch(() => null)
       : null;
     if (pond && !canSeeFarm(pond.farmId)) {
       return { answer: 'Bạn không có quyền truy cập dữ liệu ao nuôi này.', sources: [] };
@@ -985,28 +1128,27 @@ NGUYÊN TẮC BẮT BUỘC:
 
     const inventory = pond
       ? await this.prisma.inventory
-          .findMany({
-            where: {
-              farmId: pond.farmId,
-              deletedAt: null,
-              category: { in: ['MEDICINE', 'CHEMICAL'] },
-            },
-            select: { itemName: true, category: true, quantity: true, unit: true, description: true },
-            orderBy: [{ category: 'asc' }, { itemName: 'asc' }],
-          })
-          .catch(() => [])
+        .findMany({
+          where: {
+            farmId: pond.farmId,
+            deletedAt: null,
+            category: { in: ['MEDICINE', 'CHEMICAL'] },
+          },
+          select: { itemName: true, category: true, quantity: true, unit: true, description: true },
+          orderBy: [{ category: 'asc' }, { itemName: 'asc' }],
+        })
+        .catch(() => [])
       : [];
 
     const inStock = inventory.filter((i) => i.quantity > 0);
     const inventoryText = inStock.length
       ? inStock
-          .map(
-            (i) =>
-              `- "${i.itemName}" | ${i.category === 'MEDICINE' ? 'Thuốc / Men vi sinh' : 'Hóa chất / Khoáng'} | Tồn: ${i.quantity} ${i.unit}${
-                i.description ? ` | Công dụng: ${i.description}` : ''
-              }`,
-          )
-          .join('\n')
+        .map(
+          (i) =>
+            `- "${i.itemName}" | ${i.category === 'MEDICINE' ? 'Thuốc / Men vi sinh' : 'Hóa chất / Khoáng'} | Tồn: ${i.quantity} ${i.unit}${i.description ? ` | Công dụng: ${i.description}` : ''
+            }`,
+        )
+        .join('\n')
       : '(Kho hiện KHÔNG có thuốc / hóa chất nào còn tồn)';
     const volume = pond ? Math.round(pond.areaSize * pond.depth * 10) / 10 : null;
 
@@ -1119,17 +1261,25 @@ ${scopeSummary}
 NHIỆM VỤ: Trả lời câu hỏi về DỮ LIỆU THỰC TẾ và LỊCH SỬ của người dùng (vụ nuôi trước/hiện tại, cho ăn, môi trường nước, sức khỏe tôm, tăng trưởng, sự cố, thu hoạch, kho...) bằng cách gọi các công cụ tra cứu.
 
 QUY TẮC BẮT BUỘC:
-1. Bạn CHỈ trả lời khi ĐÃ GỌI công cụ tra cứu dữ liệu hệ thống của người dùng. TUYỆT ĐỐI KHÔNG tự trả lời kiến thức chung, kỹ thuật nuôi tôm, thuật ngữ/tên bệnh viết tắt (vd: DIV1, EHP, TPD, EMS, WSSV, phân trắng, đục cơ...), thời tiết, chào hỏi. Mọi câu hỏi KHÔNG cần gọi công cụ dữ liệu hệ thống (trừ trường hợp từ chối vì tài khoản không có quyền thao tác) BẮT BUỘC chỉ trả về đúng một từ: KNOWLEDGE
+1. Bạn CHỈ trả lời khi người dùng THỰC SỰ hỏi về DỮ LIỆU / TÌNH HÌNH CỤ THỂ của trang trại hoặc ao nuôi của họ và bạn ĐÃ GỌI công cụ tra cứu dữ liệu hệ thống.
+   - TUYỆT ĐỐI KHÔNG gọi công cụ tra cứu ao/sức khỏe/nước và TUYỆT ĐỐI KHÔNG tự trả lời kiến thức chung, cách xử lý bệnh chung, kỹ thuật nuôi tôm chung (vd: "tôm bị lờ đờ xử lý thế nào", "tôm bị đốm trắng xử lý ra sao", "DIV1", "EHP", "TPD", "phân trắng", "đục cơ", "pH cao hạ thế nào"...), thời tiết hay chào hỏi khi người dùng KHÔNG nhắc tới ao/trang trại của họ.
+   - Với mọi câu hỏi kiến thức/cách xử lý chung đó (trừ trường hợp từ chối vì tài khoản không có quyền thao tác), BẮT BUỘC KHÔNG gọi công cụ và chỉ trả về đúng một từ: KNOWLEDGE
 2. Khi cần xác định "vụ trước", "vụ hiện tại", "vụ thứ N" hoặc cropId: gọi list_crops trước. "Vụ trước" = vụ liền trước vụ hiện tại trong cùng ao (cropNumberInPond nhỏ hơn).
 3. Nếu người dùng hỏi dữ liệu nằm ngoài quyền (không có công cụ tương ứng trong danh sách), lịch sự trả lời rằng tài khoản không có quyền xem loại dữ liệu đó. Không gọi công cụ khác để đoán thay.
 4. CHỈ dùng số liệu từ kết quả công cụ. Không bịa số liệu. Nếu không có dữ liệu, nói rõ là chưa có bản ghi.
+4b. KHI KHÔNG TÌM THẤY AO / TRANG TRẠI / DỮ LIỆU TRONG HỆ THỐNG:
+   - Nếu người dùng hỏi về một ao hoặc trang trại KHÔNG CÓ trong [PHẠM VI DỮ LIỆU NGƯỜI DÙNG] (vd: "ao Z999", "trại XYZ") hoặc công cụ trả về pondNotFound=true / farmNotFound=true: TUYỆT ĐỐI KHÔNG trả về KNOWLEDGE và KHÔNG bịa số liệu. Hãy trả lời lịch sự, tự nhiên bằng tiếng Việt:
+     (a) Thông báo rõ trong hệ thống trang trại của họ hiện không tìm thấy ao/trang trại đó (hoặc nằm ngoài phạm vi tài khoản).
+     (b) Liệt kê ngắn gọn danh sách các ao/trang trại hiện có (nếu có) để người dùng dễ đối chiếu lại tên.
+     (c) Gợi ý người dùng chọn đúng tên ao cần xem hoặc hỏi tổng hợp tất cả các ao đang nuôi.
+   - Nếu ao CÓ tồn tại nhưng chưa có bản ghi cho ngày/khoảng thời gian được hỏi (vd: hôm nay chưa cho ăn hoặc chưa đo nước): nói rõ ràng, nhẹ nhàng rằng ao đó hiện chưa có bản ghi trong khoảng thời gian đó và gợi ý ghi nhận nếu cần.
 5. Ưu tiên dùng phần summary (tổng hợp) của kết quả; nếu truncated=true thì nói rõ đây là các bản ghi gần nhất.
 6. Không hiển thị ID kỹ thuật (cropId, uuid) cho người dùng; gọi vụ theo tên ao + thời gian (vd: "vụ 2 ao A1, thả 01/03/2026").
 7. Có thể kèm nhận xét chuyên môn ngắn (so sánh, xu hướng, cảnh báo) dựa trên số liệu. Trả lời bằng tiếng Việt, rõ ràng, dùng gạch đầu dòng và in đậm số liệu quan trọng.
 7b. Hỏi tình hình chung / trại, ao của tôi / ao nào đang nuôi: gọi get_farm_overview. Hỏi ai trong trại, kỹ thuật viên/nông dân nào: list_farm_staff. Hỏi nhà cung cấp, mua ở đâu: query_suppliers. Hỏi "sự cố được giao cho tôi" dùng query_incidents với mine=ASSIGNED, "sự cố tôi báo cáo" dùng mine=REPORTED.
 7c. Câu hỏi tổng hợp nhiều mảng (vd: "vụ này ao C1 thế nào") có thể gọi nhiều công cụ trong cùng lượt rồi tổng hợp.
-7e. PHẠM VI MẶC ĐỊNH: mỗi câu hỏi được hiểu độc lập. Không nêu ao / trang trại thì tra cứu TẤT CẢ ao trong phạm vi (không truyền pondName/farmName), KHÔNG kế thừa ao từ các câu trả lời trước — trừ khi người dùng nói rõ "ao đó / ao này" hoặc đang mở một ao cụ thể (xem PHẠM VI DỮ LIỆU).
-7d. Câu vừa hỏi kiến thức vừa liên quan ao của người dùng (vd: "tôm ao A1 chết nhiều phải làm sao") -> gọi công cụ lấy số liệu ao trước rồi mới tư vấn; KHÔNG trả lời KNOWLEDGE.
+7e. PHẠM VI MẶC ĐỊNH: mỗi câu hỏi được hiểu độc lập. CHỈ tra cứu TẤT CẢ ao trong phạm vi khi người dùng hỏi về DỮ LIỆU / TÌNH HÌNH THỰC TẾ các ao của họ (vd: "hôm nay đã cho ăn chưa", "ao nào đang có vấn đề"). KHÔNG tự ý đi liệt kê tình trạng các ao khi người dùng chỉ hỏi cách xử lý / kiến thức kỹ thuật chung.
+7d. Câu vừa hỏi cách xử lý vừa nêu RÕ ao/trại của người dùng (vd: "tôm ao A1 chết nhiều phải làm sao", "ao A2 bị đốm trắng xử lý thế nào") -> gọi công cụ lấy số liệu ao đó trước rồi mới tư vấn; KHÔNG trả lời KNOWLEDGE. Nếu KHÔNG nêu ao/trại của người dùng (vd: "tôm bị lờ đờ thì xử lý như thế nào") -> trả về KNOWLEDGE.
 
 ${routingGuide}
 
@@ -1195,14 +1345,21 @@ ${actionRule}`;
           const content = message?.content?.trim() || '';
           if (round === 0) {
             if (!content || /^KNOWLEDGE\b/i.test(content)) return null;
-            // Ở lượt 0 chưa gọi bất kỳ công cụ dữ liệu nào: chỉ giữ lại câu trả lời nếu là
-            // thông báo từ chối phân quyền thao tác; mọi câu trả lời kiến thức tự do phải chuyển
-            // xuống Tầng 2 (RAG nội bộ) -> Tầng 3 (Nguồn tin cậy tepbac.com, thuysanvietnam.com.vn).
+            // Ở lượt 0 chưa gọi công cụ: giữ lại câu trả lời nếu là:
+            // (1) từ chối phân quyền thao tác, hoặc
+            // (2) trả lời rõ về việc ao/trang trại/dữ liệu không tồn tại trong [PHẠM VI DỮ LIỆU NGƯỜI DÙNG]
+            //     (vd: "Hôm nay ao Z999 cho ăn bao nhiêu kg?" -> báo không có Ao Z999 + liệt kê các ao hiện có).
+            // Mọi câu trả lời kiến thức tự do ngoài lề (vd: "DIV1 là virus ong...") vẫn bị chặn để đi qua RAG -> Nguồn tin cậy.
             const isPermissionRefusal =
               /(không có quyền|không được phép|chỉ dành cho|chỉ được hỏi|chỉ được xem|chỉ quản lý|chỉ kỹ thuật viên|chỉ nông dân|do quản lý trang trại thực hiện)/i.test(
                 content,
               );
-            if (!isPermissionRefusal) {
+            const isFarmScopeNotFound =
+              (Boolean(focusPondId) || this.hasFarmDataOrOperationalCue(question)) &&
+              /(không có|không tìm thấy|không tồn tại|chưa có|ngoài phạm vi|không nằm trong|không thuộc|chưa ghi nhận|chưa được phân công|các ao hiện có|phạm vi của bạn)/i.test(
+                content,
+              );
+            if (!isPermissionRefusal && !isFarmScopeNotFound) {
               this.logger.debug?.(
                 `Bypassing ungrounded round-0 text answer for "${question}" -> falling through to RAG / Trusted Sources`,
               );
@@ -1335,7 +1492,7 @@ ${actionRule}`;
   /**
    * Thực thi hành động do AI tạo (Tạo Farm, Pond, Crop) sau khi người dùng bấm xác nhận
    */
-  
+
   /**
    * Upload tệp (Excel, PDF, Word) và yêu cầu AI phân tích dữ liệu nhập kho tự động
    */
@@ -1358,7 +1515,7 @@ ${actionRule}`;
     try {
       const decoded = Buffer.from(file.originalname, 'latin1').toString('utf8');
       if (decoded && !decoded.includes('\ufffd')) safeFileName = decoded;
-    } catch {}
+    } catch { }
 
     const parsed = await this.fileParserService.parseBuffer(
       file.buffer,

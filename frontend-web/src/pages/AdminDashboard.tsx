@@ -8,14 +8,12 @@ import {
   BarChart3,
   BellRing,
   BookOpen,
-  Bot,
   Building2,
   ChevronLeft,
   ChevronRight,
   ClipboardList,
   Clock,
   Download,
-  Eye,
   FileText,
   HeartPulse,
   Home,
@@ -31,7 +29,6 @@ import {
   Search,
   Settings,
   ShieldCheck,
-  Trash2,
   Users,
   Waves,
   X,
@@ -42,7 +39,6 @@ import SupportTicketAttachment from "../components/SupportTicketAttachment";
 import SupportReplyPublishing from "../features/user-guides/SupportReplyPublishing";
 import { UPDATES_TAB } from "../components/supportNavigation";
 import LoadingMotion from "../components/LoadingMotion";
-import { chatbotService, type KnowledgeDoc } from "../services/chatbot.service";
 import { apiFetch, logoutSession } from "../utils/api";
 import { useRealtimeRefresh } from "../hooks/useRealtimeRefresh";
 import { useActionBadgeCounts } from "../hooks/useActionBadgeCounts";
@@ -67,7 +63,6 @@ type AdminTab =
   | "Tổng quan"
   | "Người dùng"
   | "Workspace"
-  | "Kho tri thức AI"
   | "Trang trại"
   | "Ao & Mùa vụ"
   | "Giám sát sự cố"
@@ -271,7 +266,6 @@ const navGroups: Array<{
         { label: "Tổng quan", icon: Home },
         { label: "Người dùng", icon: Users },
         { label: "Workspace", icon: Network },
-        { label: "Kho tri thức AI", icon: Bot },
       ],
     },
     {
@@ -556,7 +550,7 @@ export default function AdminDashboard() {
               </span>
             </div>
             <p className="text-xs text-slate-500">
-              Quản trị tài khoản, quyền truy cập, tri thức AI và giám sát sức khỏe nền tảng SSFM
+              Quản trị tài khoản, quyền truy cập và giám sát sức khỏe nền tảng SSFM
             </p>
           </div>
           <NotificationDropdown
@@ -601,7 +595,6 @@ export default function AdminDashboard() {
             {activeTab === "Workspace" && (
               <WorkspacesView initialStatus={filterPreset.workspaceStatus} />
             )}
-            {activeTab === "Kho tri thức AI" && <KnowledgeBaseView />}
             {activeTab === "Trang trại" && (
               <FarmList
                 onNavigateToPonds={(farmId) =>
@@ -3872,430 +3865,6 @@ function ErrorState({
         <RefreshCw className="h-4 w-4" />
         Thử lại
       </button>
-    </div>
-  );
-}
-function KnowledgeBaseView() {
-  const [docs, setDocs] = useState<KnowledgeDoc[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-  const [search, setSearch] = useState("");
-  const [categoryFilter, setCategoryFilter] = useState("ALL");
-  const [createOpen, setCreateOpen] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [deletingId, setDeletingId] = useState<string | null>(null);
-  const [viewingDoc, setViewingDoc] = useState<
-    (KnowledgeDoc & { chunks?: Array<{ id: string; chunkIndex: number; content: string }> }) | null
-  >(null);
-  const [loadingDetail, setLoadingDetail] = useState(false);
-  const [form, setForm] = useState({
-    title: "",
-    category: "DISEASE_TREATMENT",
-    content: "",
-  });
-
-  const categoryLabels: Record<string, string> = {
-    WATER_QUALITY: "Môi trường nước",
-    DISEASE_TREATMENT: "Bệnh & Phác đồ điều trị",
-    FEEDING_NUTRITION: "Dinh dưỡng & Cho ăn",
-    FARM_OPERATIONS: "Quy trình vận hành",
-    GENERAL: "Cẩm nang chung",
-  };
-
-  const loadDocs = async () => {
-    setLoading(true);
-    setError("");
-    try {
-      const list = await chatbotService.getDocuments();
-      setDocs(list);
-    } catch (reason: unknown) {
-      setError(
-        reason instanceof Error
-          ? reason.message
-          : "Không thể tải kho tri thức AI",
-      );
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    void loadDocs();
-  }, []);
-  useRealtimeRefresh("knowledge", () => void loadDocs());
-
-  const openDetail = async (doc: KnowledgeDoc) => {
-    setViewingDoc(doc);
-    setLoadingDetail(true);
-    try {
-      const response = await apiFetch(`/api/chatbot/documents/${doc.id}`);
-      if (response.ok) {
-        const detail = (await response.json()) as KnowledgeDoc & {
-          chunks?: Array<{ id: string; chunkIndex: number; content: string }>;
-        };
-        setViewingDoc(detail);
-      }
-    } catch {
-      // fallback to base doc content
-    } finally {
-      setLoadingDetail(false);
-    }
-  };
-
-  const handleCreate = async (event: React.FormEvent) => {
-    event.preventDefault();
-    if (!form.title.trim() || !form.content.trim()) {
-      toast.error("Vui lòng nhập tiêu đề và nội dung tài liệu");
-      return;
-    }
-    setSaving(true);
-    try {
-      const result = await chatbotService.createDocument({
-        title: form.title.trim(),
-        category: form.category,
-        content: form.content.trim(),
-      });
-      toast.success(result.message || "Đã nạp tài liệu vào Kho tri thức AI");
-      setCreateOpen(false);
-      setForm({ title: "", category: "DISEASE_TREATMENT", content: "" });
-      await loadDocs();
-    } catch (reason: unknown) {
-      toast.error(
-        reason instanceof Error ? reason.message : "Không thể lưu tài liệu",
-      );
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const handleDelete = async (doc: KnowledgeDoc) => {
-    setDeletingId(doc.id);
-    try {
-      await chatbotService.deleteDocument(doc.id);
-      toast.success(`Đã xóa tài liệu "${doc.title}"`);
-      if (viewingDoc?.id === doc.id) setViewingDoc(null);
-      await loadDocs();
-    } catch (reason: unknown) {
-      toast.error(
-        reason instanceof Error ? reason.message : "Không thể xóa tài liệu",
-      );
-    } finally {
-      setDeletingId(null);
-    }
-  };
-
-  if (error) {
-    return <ErrorState message={error} retry={() => void loadDocs()} />;
-  }
-
-  const filteredDocs = docs.filter((doc) => {
-    const q = search.trim().toLowerCase();
-    const matchSearch =
-      !q ||
-      doc.title.toLowerCase().includes(q) ||
-      doc.content.toLowerCase().includes(q);
-    const matchCategory =
-      categoryFilter === "ALL" || doc.category === categoryFilter;
-    return matchSearch && matchCategory;
-  });
-
-  const totalChunks = docs.reduce(
-    (sum, doc) => sum + (doc._count?.chunks || 0),
-    0,
-  );
-
-  return (
-    <div className="mx-auto max-w-7xl space-y-6">
-      {/* Header Banner */}
-      <div className="flex flex-col justify-between gap-4 rounded-3xl border border-white/80 bg-white/90 p-5 shadow-lg shadow-purple-900/5 backdrop-blur-xl sm:flex-row sm:items-center sm:p-6">
-        <div className="flex items-center gap-4">
-          <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-purple-100 bg-gradient-to-br from-purple-50 to-indigo-50 text-purple-600 shadow-inner">
-            <BookOpen className="h-7 w-7" />
-          </div>
-          <div>
-            <h2 className="text-xl font-black text-slate-800 sm:text-2xl">
-              Kho Tri Thức AI (RAG Knowledge Base)
-            </h2>
-            <p className="text-xs font-medium text-slate-500 sm:text-sm">
-              Quản trị cẩm nang kỹ thuật nuôi tôm, phác đồ xử lý bệnh và ngưỡng môi trường phục vụ Trợ lý AI
-            </p>
-          </div>
-        </div>
-        <div className="flex items-center gap-2.5">
-          <button
-            onClick={() => void loadDocs()}
-            className="rounded-xl border border-slate-200 bg-white p-2.5 text-slate-600 transition hover:bg-slate-50 cursor-pointer"
-            title="Làm mới danh sách"
-          >
-            <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
-          </button>
-          <button
-            onClick={() => setCreateOpen(true)}
-            className="flex items-center gap-2 rounded-xl bg-gradient-to-r from-purple-600 to-violet-500 px-4 py-2.5 text-xs font-bold text-white shadow-lg shadow-purple-500/25 transition hover:-translate-y-0.5 hover:from-purple-700 hover:to-violet-600 cursor-pointer"
-          >
-            <Plus className="h-4 w-4" /> Nạp tài liệu RAG mới
-          </button>
-        </div>
-      </div>
-
-      {/* KPI Summary */}
-      <div className="grid gap-4 sm:grid-cols-3">
-        <Metric label="Tổng tài liệu kỹ thuật" value={docs.length} />
-        <Metric label="Tổng đoạn trích (RAG Chunks)" value={totalChunks} />
-        <Metric
-          label="Danh mục chuyên môn"
-          value={new Set(docs.map((d) => d.category)).size}
-        />
-      </div>
-
-      {/* Filters */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-3xl border border-slate-200/80 bg-white p-4 shadow-sm">
-        <div className="relative flex-1 min-w-[220px]">
-          <Search className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-          <input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Tìm theo tiêu đề hoặc nội dung cẩm nang..."
-            className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2.5 pl-10 pr-4 text-sm outline-none focus:border-purple-500 focus:bg-white"
-          />
-        </div>
-        <select
-          value={categoryFilter}
-          onChange={(e) => setCategoryFilter(e.target.value)}
-          className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs font-bold text-slate-700 outline-none focus:border-purple-500 cursor-pointer"
-        >
-          <option value="ALL">Tất cả danh mục ({docs.length})</option>
-          {Object.entries(categoryLabels).map(([key, label]) => (
-            <option key={key} value={key}>
-              {label}
-            </option>
-          ))}
-        </select>
-      </div>
-
-      {/* Documents List */}
-      {loading ? (
-        <LoadingMotion
-          mode="card"
-          title="Đang tải kho tri thức AI..."
-          subtitle="Đang đồng bộ danh sách cẩm nang và phân đoạn RAG..."
-          color="purple"
-        />
-      ) : filteredDocs.length === 0 ? (
-        <div className="rounded-3xl border border-dashed border-slate-200 bg-white p-12 text-center">
-          <FileText className="mx-auto h-10 w-10 text-slate-300" />
-          <p className="mt-3 font-black text-slate-700">
-            Không tìm thấy tài liệu tri thức phù hợp
-          </p>
-          <p className="mt-1 text-xs text-slate-400">
-            Hãy nạp tài liệu kỹ thuật mới để nâng cao độ chính xác khi Trợ lý AI tư vấn cho trang trại.
-          </p>
-        </div>
-      ) : (
-        <div className="grid gap-4 md:grid-cols-2">
-          {filteredDocs.map((doc) => (
-            <article
-              key={doc.id}
-              onClick={() => void openDetail(doc)}
-              className="group flex cursor-pointer flex-col justify-between rounded-3xl border border-slate-200/80 bg-white p-6 shadow-sm transition-all hover:-translate-y-0.5 hover:border-purple-300 hover:shadow-lg"
-            >
-              <div>
-                <div className="flex items-start justify-between gap-3">
-                  <span className="inline-flex items-center gap-1.5 rounded-lg bg-purple-50 px-2.5 py-1 text-[11px] font-bold text-purple-700">
-                    <Bot className="h-3.5 w-3.5" />
-                    {categoryLabels[doc.category] || doc.category}
-                  </span>
-                  <span className="rounded-lg bg-slate-100 px-2.5 py-1 text-[11px] font-bold text-slate-600">
-                    {doc._count?.chunks || 0} đoạn trích
-                  </span>
-                </div>
-                <h3 className="mt-3 text-base font-black text-slate-800 group-hover:text-purple-700">
-                  {doc.title}
-                </h3>
-                <p className="mt-2 line-clamp-3 text-xs leading-relaxed text-slate-500">
-                  {doc.content}
-                </p>
-              </div>
-              <div className="mt-5 flex items-center justify-between border-t border-slate-100 pt-3.5 text-xs text-slate-400">
-                <span>
-                  Cập nhật:{" "}
-                  {new Date(doc.createdAt).toLocaleDateString("vi-VN")}
-                </span>
-                <div
-                  className="flex items-center gap-1.5"
-                  onClick={(e) => e.stopPropagation()}
-                >
-                  <button
-                    onClick={() => void openDetail(doc)}
-                    className="inline-flex items-center gap-1 rounded-lg bg-slate-100 px-2.5 py-1.5 font-bold text-slate-700 hover:bg-purple-50 hover:text-purple-700 cursor-pointer"
-                  >
-                    <Eye className="h-3.5 w-3.5" /> Xem đoạn trích
-                  </button>
-                  <button
-                    disabled={deletingId === doc.id}
-                    onClick={() => void handleDelete(doc)}
-                    className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-50 cursor-pointer"
-                    title="Xóa tài liệu"
-                  >
-                    {deletingId === doc.id ? (
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                    ) : (
-                      <Trash2 className="h-4 w-4" />
-                    )}
-                  </button>
-                </div>
-              </div>
-            </article>
-          ))}
-        </div>
-      )}
-
-      {/* Create Document Modal */}
-      {createOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-sm"
-          onClick={() => !saving && setCreateOpen(false)}
-        >
-          <form
-            onSubmit={handleCreate}
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-2xl space-y-4 rounded-3xl bg-white p-6 shadow-2xl"
-          >
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <div>
-                <h3 className="text-lg font-black text-slate-800">
-                  Nạp Tài Liệu Huấn Luyện RAG Mới
-                </h3>
-                <p className="text-xs text-slate-500">
-                  Hệ thống sẽ tự động chia nhỏ văn bản thành các đoạn trích (chunks) để AI tra cứu
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setCreateOpen(false)}
-                className="rounded-xl p-1.5 text-slate-400 hover:bg-slate-100"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-            <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="Tiêu đề tài liệu *">
-                <input
-                  required
-                  value={form.title}
-                  onChange={(e) => setForm({ ...form, title: e.target.value })}
-                  placeholder="VD: Phác đồ xử lý bệnh phân trắng trên tôm thẻ"
-                  className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm outline-none focus:border-purple-500"
-                />
-              </Field>
-              <Field label="Danh mục chuyên môn">
-                <select
-                  value={form.category}
-                  onChange={(e) =>
-                    setForm({ ...form, category: e.target.value })
-                  }
-                  className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm font-bold outline-none focus:border-purple-500"
-                >
-                  {Object.entries(categoryLabels).map(([key, label]) => (
-                    <option key={key} value={key}>
-                      {label}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-            </div>
-            <Field label="Nội dung cẩm nang kỹ thuật *">
-              <textarea
-                required
-                rows={8}
-                value={form.content}
-                onChange={(e) => setForm({ ...form, content: e.target.value })}
-                placeholder="Nhập chi tiết triệu chứng, nguyên nhân, ngưỡng chỉ số môi trường và các bước xử lý..."
-                className="w-full rounded-xl border border-slate-200 p-3.5 text-sm outline-none focus:border-purple-500"
-              />
-            </Field>
-            <div className="flex justify-end gap-2.5 pt-2">
-              <button
-                type="button"
-                onClick={() => setCreateOpen(false)}
-                className="rounded-xl bg-slate-100 px-4 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-200 cursor-pointer"
-              >
-                Hủy
-              </button>
-              <button
-                type="submit"
-                disabled={saving}
-                className="inline-flex items-center gap-2 rounded-xl bg-purple-600 px-5 py-2.5 text-xs font-bold text-white hover:bg-purple-700 disabled:opacity-60 cursor-pointer"
-              >
-                {saving && <Loader2 className="h-4 w-4 animate-spin" />}
-                {saving ? "Đang phân đoạn & lưu..." : "Lưu vào Kho tri thức"}
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
-
-      {/* View Document & Chunks Modal */}
-      {viewingDoc && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-sm"
-          onClick={() => setViewingDoc(null)}
-        >
-          <section
-            onClick={(e) => e.stopPropagation()}
-            className="flex max-h-[85vh] w-full max-w-3xl flex-col overflow-hidden rounded-3xl bg-white shadow-2xl"
-          >
-            <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4">
-              <div>
-                <span className="inline-block rounded-lg bg-purple-50 px-2.5 py-0.5 text-[11px] font-bold text-purple-700">
-                  {categoryLabels[viewingDoc.category] || viewingDoc.category}
-                </span>
-                <h3 className="mt-1 text-lg font-black text-slate-800">
-                  {viewingDoc.title}
-                </h3>
-              </div>
-              <button
-                onClick={() => setViewingDoc(null)}
-                className="rounded-xl p-1.5 text-slate-400 hover:bg-slate-100"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-            <div className="flex-1 space-y-4 overflow-y-auto p-6">
-              <div className="rounded-2xl border border-slate-200/80 bg-slate-50 p-4">
-                <p className="text-xs font-black uppercase tracking-wider text-slate-400">
-                  Nội dung gốc
-                </p>
-                <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed text-slate-700">
-                  {viewingDoc.content}
-                </p>
-              </div>
-              {loadingDetail ? (
-                <p className="text-center text-xs text-slate-400 animate-pulse">
-                  Đang tải danh sách đoạn trích RAG...
-                </p>
-              ) : viewingDoc.chunks && viewingDoc.chunks.length > 0 ? (
-                <div className="space-y-2.5">
-                  <p className="text-xs font-black uppercase tracking-wider text-purple-700">
-                    Các đoạn trích RAG ({viewingDoc.chunks.length} đoạn)
-                  </p>
-                  {viewingDoc.chunks.map((chunk) => (
-                    <div
-                      key={chunk.id}
-                      className="rounded-2xl border border-purple-100 bg-purple-50/40 p-3.5 text-xs text-slate-700"
-                    >
-                      <span className="font-black text-purple-700">
-                        Đoạn #{chunk.chunkIndex + 1}:
-                      </span>{" "}
-                      {chunk.content}
-                    </div>
-                  ))}
-                </div>
-              ) : null}
-            </div>
-          </section>
-        </div>
-      )}
     </div>
   );
 }

@@ -62,10 +62,10 @@ export class TrustedSourceSearchService {
   buildNotFoundAnswer(sources: TrustedSourceConfig[] = getTrustedSources()): string {
     const sourceLabels = sources.map((s) => `**${s.name}** (${s.domain})`).join(', ');
     return (
-      `Hiện tại hệ thống **chưa tìm thấy thông tin phù hợp** trong cẩm nang nội bộ ` +
-      `cũng như trên các nguồn tin cậy (${sourceLabels}) cho câu hỏi này.\n\n` +
-      `Bạn có thể diễn đạt cụ thể hơn câu hỏi (ví dụ: nêu rõ tên bệnh, chỉ số nước hoặc kỹ thuật nuôi tôm cần tra cứu) ` +
-      `hoặc bổ sung tài liệu vào kho tri thức của trang trại.`
+        `Dạ, tôi đã kiểm tra trong cẩm nang nội bộ và các nguồn thủy sản tin cậy (${sourceLabels}) ` +
+      `nhưng hiện **chưa tìm thấy thông tin phù hợp** cho câu hỏi này — nên tôi không tự đoán để tránh tư vấn sai cho bạn.\n\n` +
+      `Bạn có thể thử diễn đạt rõ hơn (ví dụ: tên bệnh, biểu hiện của tôm, chỉ số nước hoặc kỹ thuật cần tra cứu), ` +
+      `hoặc hỏi trực tiếp về dữ liệu các ao, vụ nuôi và kho vật tư trong trang trại của bạn nhé!`
     );
   }
 
@@ -310,8 +310,8 @@ export class TrustedSourceSearchService {
       `1. CHỈ sử dụng thông tin có thật trong phần [NỘI DUNG BÀI VIẾT ĐÃ TRÍCH XUẤT] ở trên. TUYỆT ĐỐI KHÔNG tự thêm số liệu hoặc phác đồ ngoài bài viết.\n` +
       `2. Chấp nhận các thuật ngữ đồng nghĩa hoặc gần nghĩa trong ngành nuôi tôm (ví dụ: "hội chứng co cơ" / "cong thân đục cơ" / "CMS"), và nếu người dùng hỏi nhầm khái niệm (ví dụ: "PCR là bệnh gì" trong khi bài viết nói PCR là kỹ thuật xét nghiệm bệnh tôm) thì giải thích rõ lại dựa đúng theo nội dung bài viết.\n` +
       `3. CHỈ trả lời đúng một từ NOT_IN_ARTICLE khi các bài viết trên hoàn toàn KHÔNG liên quan đến chủ đề người dùng hỏi.\n` +
-      `4. Nếu có dữ liệu thực tế ao nuôi (diện tích, thể tích nước) và kho vật tư ở trên, hãy áp dụng đúng liều lượng từ bài viết để tính tổng lượng dùng cho ao và đối chiếu kho (✅ CÓ SẴN / ⚠️ CHƯA CÓ).\n` +
-      `5. Trình bày rõ ràng bằng tiếng Việt: dùng gạch đầu dòng, in đậm các từ khóa, số liệu, liều lượng quan trọng.\n` +
+      `4. Trả lời thẳng vào đúng trọng tâm câu hỏi của người dùng (ví dụ hỏi "xử lý như thế nào" thì đi thẳng vào các bước xử lý, nguyên nhân ngắn gọn và liều lượng trong bài), KHÔNG lan man hay liệt kê các ao khi người dùng không hỏi về ao của họ. Nếu có dữ liệu ao thực tế và kho vật tư ở trên, chỉ đối chiếu gọn những thuốc/hóa chất có nhắc trong bài (✅ CÓ SẴN / ⚠️ CHƯA CÓ).\n` +
+      `5. Trình bày rõ ràng bằng tiếng Việt: dùng tiêu đề in đậm (**...**), gạch đầu dòng ngắn gọn, in đậm số liệu và liều lượng quan trọng.\n` +
       `6. TUYỆT ĐỐI KHÔNG tự viết dòng "Nguồn tham khảo" hay chèn URL ở cuối câu trả lời — hệ thống sẽ tự động gắn thẻ link nguồn trang gốc ngay bên dưới.`;
 
     const completion = await this.openai.chat.completions.create({

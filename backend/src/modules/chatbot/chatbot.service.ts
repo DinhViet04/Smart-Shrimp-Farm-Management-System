@@ -47,7 +47,8 @@ export class ChatbotService implements OnModuleInit {
     @Optional() private readonly feedingAgent?: FeedingRecordAgentService,
     @Optional() private readonly trustedSourceSearch?: TrustedSourceSearchService,
   ) {
-    this.apiKey = process.env.OPENAI_API_KEY || null;
+    const rawKey = (process.env.OPENAI_API_KEY || '').trim().replace(/^["']|["']$/g, '');
+    this.apiKey = rawKey || null;
     if (this.apiKey) {
       this.openai = new OpenAI({ apiKey: this.apiKey });
       this.logger.log(
@@ -377,39 +378,108 @@ export class ChatbotService implements OnModuleInit {
       .trim();
   }
 
+  /**
+   * Trích xuất TÊN AO THẬT được nêu trong câu hỏi (vd: "Ao A1", "ao 3", "ao Z999", "ao nuôi D3").
+   * Loại trừ hoàn toàn các cụm chỉ diện tích/thể tích/định lượng như:
+   * "mỗi ao 2000m2", "ao 1500 m²", "ao 3000m3", "ao 2ha", "ao 50 ngày", "ao 100 con/m2".
+   */
+  private extractMentionedPondLabel(question: string): string | null {
+    if (!question) return null;
+    const unitSuffixRe =
+      /(?:m2|m²|m3|m³|ha|hecta|cm|mm|km|m|kg|g|l|lit|lít|tan|tấn|con|ty|tỷ|trieu|triệu|ngay|ngày|tuan|tuần|thang|tháng|nam|năm|gio|giờ|phut|phút|%)$/i;
+    const followingUnitRe =
+      /^\s*(?:m2|m²|m3|m³|mét|met|ha|hecta|héc|cm|mm|kg|ký|ky|gam|tấn|tan|con|tỷ|ty|triệu|trieu|nghìn|nghin|ngàn|ngan|ngày|ngay|tuần|tuan|tháng|thang|năm|nam|giờ|gio|phút|phut|%|cữ|cu|vụ|vu|ao)\b/i;
+    const quantifierBeforeRe =
+      /(?:mỗi|moi|từng|tung|khoảng|khoang|cỡ|co|diện\s*tích|dien\s*tich|thể\s*tích|the\s*tich|\b\d+)\s*$/i;
+
+    const pattern = /\bao\s+(?:nuôi\s+|số\s+)?([a-zA-ZÀ-ỹ]{0,4}\d+[a-zA-Z0-9.,-]*)\b/gi;
+    let match: RegExpExecArray | null;
+    while ((match = pattern.exec(question)) !== null) {
+      const token = (match[1] || '').trim();
+      if (!token) continue;
+
+      // Bỏ qua số thập phân (vd "ao 1.5m", "ao 2,5 ha")
+      if (/[.,]/.test(token)) continue;
+
+      // Bỏ qua nếu bản thân token dính đơn vị đo (vd "2000m2", "3000m3", "2ha", "50cm")
+      if (unitSuffixRe.test(token)) continue;
+
+      // Bỏ qua nếu ngay sau token là đơn vị đo / từ định lượng (vd "ao 2000 m2", "ao 30 ngày")
+      const afterText = question.slice(match.index + match[0].length);
+      if (followingUnitRe.test(afterText)) continue;
+
+      // Bỏ qua số thuần túy >= 100 (thường là diện tích/số lượng như "ao 2000", "ao 1500"),
+      // vẫn giữ nguyên mã ao có chữ đi kèm như "ao Z999", "ao A100" hoặc số nhỏ "ao 1".."ao 99".
+      if (/^\d+$/.test(token) && Number(token) >= 100) continue;
+
+      // Bỏ qua nếu ngay trước chữ "ao" là từ định lượng quy mô giả định ("mỗi ao 2000", "6 ao 1500")
+      const beforeText = question.slice(Math.max(0, match.index - 24), match.index);
+      if (quantifierBeforeRe.test(beforeText) && /^\d+$/.test(token)) continue;
+
+      return `Ao ${token.toUpperCase()}`;
+    }
+    return null;
+  }
+
+  /**
+   * Nhận diện câu hỏi GIẢ ĐỊNH / LẬP KẾ HOẠCH / DỰ TOÁN CHI PHÍ / LỊCH TRÌNH NUÔI TÔM
+   * (vd: "Tôi có trang trại 5 ha, 6 ao nuôi mỗi ao 2000m2 và 3 tỷ. Cho tôi lịch trình và tính toán toàn bộ chi phí",
+   * "Chi phí nuôi tôm thẻ 1 ha hết khoảng bao nhiêu?", "Ao 2000m2 nên thả bao nhiêu giống?").
+   * Những câu này KHÔNG hỏi dữ liệu DB hệ thống mà cần đi qua RAG -> Nguồn tin cậy.
+   */
+  private isHypotheticalOrPlanningQuestion(question: string): boolean {
+    const norm = this.normalizeQuestionText(question);
+    if (!norm) return false;
+
+    // Nếu câu nêu tên ao THẬT trong hệ thống (vd "Ao A1", "Ao Z999") -> không phải câu giả định thuần túy
+    if (this.extractMentionedPondLabel(question)) return false;
+
+    // Nếu câu hỏi trực tiếp lịch sử / trạng thái hiện tại trong DB -> không phải giả định
+    if (
+      /\b(hom\s+nay|hom\s+qua|tuan\s+nay|tuan\s+truoc|thang\s+nay|vu\s+truoc|vu\s+vua\s+roi|vu\s+hien\s+tai|vua\s+do|vua\s+cho\s+an|da\s+cho\s+an|cho\s+an\s+chua|ton\s+kho|nhap\s+kho|xuat\s+kho|xuat\s+file|su\s+co|ban\s+ghi|lich\s+su|nhat\s+ky)\b/i.test(
+        norm,
+      )
+    ) {
+      return false;
+    }
+
+    const hasPlanningOrBudgetCue =
+      /\b(lich\s+trinh|ke\s+hoach|lap\s+ke\s+hoach|du\s+toan|tinh\s+toan(\s+toan\s+bo)?\s+chi\s+phi|uoc\s+tinh\s+chi\s+phi|chi\s+phi\s+(dau\s+tu|nuoi\s+tom|xay\s+dung|cai\s+tao|1\s*ha|mot\s+ha|1\s*ao|moi\s+ao)|von\s+dau\s+tu|can\s+bao\s+nhieu\s+(von|tien)|het\s+bao\s+nhieu\s+(tien|von|chi\s+phi)|ton\s+bao\s+nhieu\s+(tien|chi\s+phi)|quy\s+trinh\s+nuoi|mo\s+hinh\s+nuoi|thiet\s+ke\s+ao|xay\s+dung\s+ao|muon\s+nuoi\s+tom|bat\s+dau\s+nuoi\s+tom|nen\s+tha\s+bao\s+nhieu|mat\s+do\s+tha)\b/i.test(
+        norm,
+      );
+
+    const hasHypotheticalScaleCue =
+      /\b(\d+(?:[.,]\d+)?\s*(?:ha|hecta|m2|m3|ty|trieu)|moi\s+ao\s+\d+|\d+\s+ao\s+nuoi)\b/i.test(norm) &&
+      /\b(lich\s+trinh|ke\s+hoach|chi\s+phi|tinh\s+toan|du\s+toan|tu\s+van|huong\s+dan|quy\s+trinh|nen|bao\s+nhieu|nhu\s+the\s+nao|ra\s+sao|muon\s+nuoi)\b/i.test(
+        norm,
+      );
+
+    return hasPlanningOrBudgetCue || hasHypotheticalScaleCue;
+  }
+
   private hasNonInventoryFarmCue(question: string): boolean {
     const norm = this.normalizeQuestionText(question);
     if (!norm) return false;
-    return /\b(ao\s*(?:nuoi\s+|so\s+)?[a-z]{0,4}\d+[a-z0-9]*|ao\s+(cua\s+)?(toi|minh|em|anh|chi|nha|nay|do|kia|nao|hien\s+tai|dang\s+nuoi)|cac\s+ao|tat\s+ca\s+(cac\s+)?ao|toan\s+bo\s+ao|trang\s+trai|trai\s+(cua\s+)?(toi|minh|nay|do|nao)|vu\s+(nay|truoc|vua\s+roi|hien\s+tai|thu\s*\d+|cu|moi)|ton\s+kho|nhap\s+kho|xuat\s+kho|xuat\s+file|nha\s+cung\s+cap|nhan\s+vien|ky\s+thuat\s+vien|nong\s+dan|su\s+co|loi\s+nhuan|doanh\s+thu|chi\s+phi|thu\s+hoach|nhat\s+ky|lich\s+su|ban\s+ghi|hom\s+nay|hom\s+qua|tuan\s+nay|tuan\s+truoc|thang\s+nay|vua\s+do|vua\s+cho\s+an|da\s+cho\s+an|cho\s+an\s+chua|cua\s+toi|cua\s+minh|cua\s+trai|hien\s+tai\s+(ph|do|nh3|no2|kiem|man|nuoc)|bao\s+nhieu\s+(ao|con|kg|ky|cu|bao|tan)|tao\s+(trang\s+trai|ao|vu)|them\s+(\d+\s+)?ao|tha\s+giong|ghi\s+nhan|nhap\s+so\s+do)\b/i.test(
+    if (this.isHypotheticalOrPlanningQuestion(question)) return false;
+    if (this.extractMentionedPondLabel(question)) return true;
+
+    return /\b(ao\s+(cua\s+)?(toi|minh|em|anh|chi|nha|nay|do|kia|nao|hien\s+tai|dang\s+nuoi)|cac\s+ao|tat\s+ca\s+(cac\s+)?ao|toan\s+bo\s+ao|trai\s+(cua\s+)?(toi|minh|nay|do|nao)|trang\s+trai\s+(cua\s+)?(toi|minh|nay|do|nao)|vu\s+(nay|truoc|vua\s+roi|hien\s+tai|thu\s*\d+|cu|moi)|ton\s+kho|nhap\s+kho|xuat\s+kho|xuat\s+file|nha\s+cung\s+cap|nhan\s+vien|ky\s+thuat\s+vien|nong\s+dan|su\s+co|loi\s+nhuan\s+(vu|thang|nam|trai|cua)|doanh\s+thu\s+(vu|thang|nam|trai|cua)|chi\s+phi\s+(vu|thang|nam|trai|cua)|thu\s+hoach\s+(vu|ao|duoc)|nhat\s+ky|lich\s+su|ban\s+ghi|hom\s+nay|hom\s+qua|tuan\s+nay|tuan\s+truoc|thang\s+nay|vua\s+do|vua\s+cho\s+an|da\s+cho\s+an|cho\s+an\s+chua|cua\s+toi|cua\s+minh|cua\s+trai|hien\s+tai\s+(ph|do|nh3|no2|kiem|man|nuoc)|tao\s+(trang\s+trai|ao|vu)|them\s+(\d+\s+)?ao|ghi\s+nhan|nhap\s+so\s+do)\b/i.test(
       norm,
     );
-  }
-
-  private hasFarmDataOrOperationalCue(question: string): boolean {
-    const norm = this.normalizeQuestionText(question);
-    if (!norm) return false;
-    return this.hasNonInventoryFarmCue(question) || /\bkho\b/i.test(norm);
   }
 
   private asksTechnicalHowOrWhat(question: string): boolean {
     const norm = this.normalizeQuestionText(question);
     if (!norm) return false;
-    return /\b(xu\s*l[iy]\s*(nhu\s+)?(the\s+nao|ra\s+sao|sao)|(?:phai|nen|can)\s+lam\s+(nhu\s+)?(sao|gi|the\s+nao|ra\s+sao)|lam\s+(nhu\s+)?(the\s+nao|sao)\s+(de|khi)|cach\s+(xu\s*l[iy]|dieu\s+tri|tri|chua|phong|khac\s+phuc|ha|tang|giam|nuoi|cho\s+an|gay\s+mau|cai\s+tao)|(?:su\s+dung|dung|xai|danh|tat|tron)\s+(?:thuoc|hoa\s+chat|men|khoang|san\s+pham|loai\s+thuoc)\s+(?:gi|nao)|phac\s+do|dieu\s+tri\s+(nhu\s+)?(the\s+nao|ra\s+sao|bang\s+gi)|(?:tri|chua|khac\s+phuc)\s+(nhu\s+)?(the\s+nao|ra\s+sao|bang\s+gi)|phong\s+ngua\s+(nhu\s+)?(the\s+nao|ra\s+sao)|nguyen\s+nhan(\s+do\s+dau)?|trieu\s+chung|bieu\s+hien|dau\s+hieu|la\s+benh\s+gi|la\s+gi\b|la\s+hien\s+tuong\s+gi)\b/i.test(
+    return /\b(xu\s*l[iy]\s*(nhu\s+)?(the\s+nao|ra\s+sao|sao)|(?:phai|nen|can)\s+lam\s+(nhu\s+)?(sao|gi|the\s+nao|ra\s+sao)|lam\s+(nhu\s+)?(the\s+nao|sao)\s+(de|khi)|cach\s+(xu\s*l[iy]|dieu\s+tri|tri|chua|phong|khac\s+phuc|ha|tang|giam|nuoi|cho\s+an|gay\s+mau|cai\s+tao|tinh)|(?:su\s+dung|dung|xai|danh|tat|tron)\s+(?:thuoc|hoa\s+chat|men|khoang|san\s+pham|loai\s+thuoc)\s+(?:gi|nao)|phac\s+do|dieu\s+tri\s+(nhu\s+)?(the\s+nao|ra\s+sao|bang\s+gi)|(?:tri|chua|khac\s+phuc)\s+(nhu\s+)?(the\s+nao|ra\s+sao|bang\s+gi)|phong\s+ngua\s+(nhu\s+)?(the\s+nao|ra\s+sao)|nguyen\s+nhan(\s+do\s+dau)?|trieu\s+chung|bieu\s+hien|dau\s+hieu|la\s+benh\s+gi|la\s+gi\b|la\s+hien\s+tuong\s+gi|lich\s+trinh|ke\s+hoach|du\s+toan|quy\s+trinh\s+nuoi|tinh\s+toan\s+.*chi\s+phi)\b/i.test(
       norm,
     );
   }
 
-  private extractMentionedPondLabel(question: string): string | null {
-    const match = (question || '').match(/\bao\s+(?:nuôi\s+|số\s+)?([a-zA-ZÀ-ỹ]{0,4}\d+[a-zA-Z0-9-]*)\b/i);
-    if (!match?.[1]) return null;
-    return `Ao ${match[1].toUpperCase()}`;
-  }
-
   /**
-   * Nhận diện câu hỏi KIẾN THỨC / CÁCH XỬ LÝ KỸ THUẬT CHUNG (không nhắc tới ao/vụ/lịch sử
-   * cụ thể của người dùng và không mở màn hình ao cụ thể).
+   * Nhận diện câu hỏi KIẾN THỨC / CÁCH XỬ LÝ KỸ THUẬT / LẬP KẾ HOẠCH GIẢ ĐỊNH CHUNG
+   * (không nhắc tới ao/vụ/lịch sử cụ thể của người dùng và không mở màn hình ao cụ thể).
    * Bao gồm cả trường hợp hỏi cách xử lý bệnh/triệu chứng kết hợp đối chiếu thuốc có sẵn trong kho
-   * (vd: "nếu tôm bị lờ đờ thì tôi phải làm như thế nào và sử dụng thuốc gì có sẵn ở trong kho")
    * vì Tầng 2 (RAG) và Tầng 3 (Nguồn tin cậy) đều tự nạp & đối chiếu kho thuốc/hóa chất thật từ DB.
    */
   private isPureTechnicalKnowledgeQuestion(question: string, focusPondId?: string): boolean {
@@ -417,7 +487,10 @@ export class ChatbotService implements OnModuleInit {
     const norm = this.normalizeQuestionText(question);
     if (!norm) return false;
 
-    // 1. Nếu câu nhắc tới ao cụ thể, trang trại, vụ, ngày, tồn kho thuần túy hoặc lệnh thao tác -> Tầng 1 (Tool-Calling)
+    // 0. Câu hỏi giả định / lập kế hoạch nuôi / dự toán chi phí theo quy mô tự nêu -> đi thẳng RAG -> Nguồn tin cậy
+    if (this.isHypotheticalOrPlanningQuestion(question)) return true;
+
+    // 1. Nếu câu nhắc tới ao cụ thể, trang trại của người dùng, vụ, ngày, tồn kho thuần túy hoặc lệnh thao tác -> Tầng 1 (Tool-Calling)
     if (this.hasNonInventoryFarmCue(question)) return false;
 
     // 2. Thuật ngữ / tên bệnh viết tắt ngắn chuyên ngành nuôi tôm (vd: "DIV1", "EHP", "TPD", "EMS", "WSSV", "PCR")
@@ -430,66 +503,67 @@ export class ChatbotService implements OnModuleInit {
   }
 
   /**
-   * Phản hồi lịch sự, hợp tình hợp lý khi câu hỏi rõ ràng hỏi DỮ LIỆU VẬN HÀNH TRANG TRẠI
-   * (vd: "Hôm nay ao Z999 cho ăn bao nhiêu kg?") nhưng không tìm thấy ao/bản ghi phù hợp —
-   * TUYỆT ĐỐI không đẩy sang tìm bài báo trên Tép Bạc / Thủy Sản Việt Nam.
+   * CHỈ trả về thông báo không tìm thấy ao khi câu hỏi nêu RÕ một mã ao cụ thể (vd: "Ao Z999")
+   * nhưng mã ao đó KHÔNG TỒN TẠI trong bất kỳ trang trại nào thuộc phạm vi người dùng.
+   *
+   * TUYỆT ĐỐI KHÔNG trả về câu "chưa tìm thấy bản ghi dữ liệu phù hợp..." cho các câu hỏi chung —
+   * nếu không khớp tình huống "sai tên ao", luôn trả về null để câu hỏi đi tiếp qua RAG -> Nguồn tin cậy.
    */
-  private async buildFarmDataNotFoundFallback(
+  private async buildNonExistentPondFallback(
     question: string,
     scope: ChatScope,
-  ): Promise<string> {
+  ): Promise<string | null> {
+    const mentionedPond = this.extractMentionedPondLabel(question);
+    if (!mentionedPond) return null;
+
     const farmList = this.chatTools.getAvailableFarmsAndPonds
       ? await this.chatTools
         .getAvailableFarmsAndPonds(scope)
         .catch(() => [] as Array<{ farmName: string; ponds: string[] }>)
       : [];
-    const availablePonds = farmList.flatMap((f) =>
-      f.ponds.map((p) => (farmList.length > 1 ? `**${p}** (${f.farmName})` : `**${p}**`)),
+
+    const normalizedMentioned = mentionedPond
+      .toLowerCase()
+      .replace(/[^a-z0-9]/g, '')
+      .replace(/^ao/, '');
+
+    const hasMatchingPond = farmList.some((f) =>
+      f.ponds.some((p) => {
+        const n = p
+          .toLowerCase()
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .replace(/đ/g, 'd')
+          .replace(/\b(ao|nuoi|so)\b/g, ' ')
+          .replace(/[^a-z0-9]/g, '');
+        return Boolean(n) && (n === normalizedMentioned || n.includes(normalizedMentioned));
+      }),
     );
-    const mentionedPond = this.extractMentionedPondLabel(question);
 
-    if (mentionedPond) {
-      const normalizedMentioned = mentionedPond.toLowerCase().replace(/[^a-z0-9]/g, '').replace(/^ao/, '');
-      const hasMatchingPond = farmList.some((f) =>
-        f.ponds.some((p) => {
-          const n = p
-            .toLowerCase()
-            .normalize('NFD')
-            .replace(/[\u0300-\u036f]/g, '')
-            .replace(/đ/g, 'd')
-            .replace(/\b(ao|nuoi|so)\b/g, ' ')
-            .replace(/[^a-z0-9]/g, '');
-          return Boolean(n) && (n === normalizedMentioned || n.includes(normalizedMentioned));
-        }),
-      );
-      if (!hasMatchingPond) {
-        if (availablePonds.length > 0) {
-          return (
-            `Dạ, trong hệ thống trang trại của bạn hiện **không tìm thấy ${mentionedPond}** ` +
-            `(hoặc ao này không nằm trong phạm vi tài khoản của bạn).\n\n` +
-            `- **Các ao hiện có của bạn:** ${availablePonds.join(', ')}.\n` +
-            `- Bạn vui lòng kiểm tra lại tên ao hoặc cho tôi biết bạn muốn xem dữ liệu của ao nào trong danh sách trên nhé!`
-          );
-        }
-        return (
-          `Dạ, trong hệ thống hiện **không tìm thấy ${mentionedPond}** vì tài khoản của bạn chưa có ao nuôi nào thuộc phạm vi quản lý. ` +
-          `Bạn vui lòng kiểm tra lại hoặc liên hệ quản lý trang trại để được phân công ao nhé.`
-        );
-      }
-    }
+    // Ao có tồn tại trong hệ thống -> KHÔNG chặn ở đây
+    if (hasMatchingPond) return null;
 
-    if (availablePonds.length > 0) {
+    const farmsWithPonds = farmList.filter((f) => f.ponds.length > 0);
+    if (farmsWithPonds.length > 0) {
+      const groupedList =
+        farmsWithPonds.length === 1
+          ? `- **Các ao hiện có của bạn:** ${farmsWithPonds[0].ponds.map((p) => `**${p}**`).join(', ')}.`
+          : `**Các ao hiện có trong phạm vi của bạn:**\n` +
+            farmsWithPonds
+              .map((f) => `- **${f.farmName}:** ${f.ponds.join(', ')}`)
+              .join('\n');
+
       return (
-        `Dạ, tôi chưa tìm thấy bản ghi dữ liệu phù hợp trong hệ thống cho câu hỏi này ` +
-        `(có thể ao/vụ nuôi chưa được ghi nhận dữ liệu trong thời gian bạn hỏi).\n\n` +
-        `- **Các ao hiện có của bạn:** ${availablePonds.join(', ')}.\n` +
-        `- Bạn có thể nêu rõ tên ao và ngày cần xem để tôi tra cứu chính xác hơn nhé!`
+        `Dạ, trong hệ thống trang trại của bạn hiện **không tìm thấy ${mentionedPond}** ` +
+        `(hoặc ao này không nằm trong phạm vi tài khoản của bạn).\n\n` +
+        `${groupedList}\n\n` +
+        `Bạn vui lòng kiểm tra lại tên ao hoặc cho tôi biết bạn muốn xem dữ liệu của ao nào trong danh sách trên nhé!`
       );
     }
 
     return (
-      `Dạ, tài khoản của bạn hiện **chưa có dữ liệu trang trại hoặc ao nuôi nào** trong hệ thống để tra cứu yêu cầu này. ` +
-      `Bạn có thể tạo trang trại/ao nuôi mới hoặc liên hệ quản lý để được phân công vào trang trại nhé.`
+      `Dạ, trong hệ thống hiện **không tìm thấy ${mentionedPond}** vì tài khoản của bạn chưa có ao nuôi nào thuộc phạm vi quản lý. ` +
+      `Bạn vui lòng kiểm tra lại hoặc liên hệ quản lý trang trại để được phân công ao nhé.`
     );
   }
 
@@ -570,12 +644,7 @@ export class ChatbotService implements OnModuleInit {
     }
 
     const skipDataTools = this.isPureTechnicalKnowledgeQuestion(question, dto.pondId);
-    const isOperationalFarmQuery =
-      !dto.pondId &&
-      !skipDataTools &&
-      !this.isCasualGreeting(question) &&
-      !this.weatherService?.isWeatherInquiry?.(question) &&
-      this.hasFarmDataOrOperationalCue(question);
+    const mentionedRealPond = this.extractMentionedPondLabel(question);
 
     if (this.openai && !skipDataTools) {
       const dataAnswer = await this.answerWithDataTools(
@@ -607,19 +676,28 @@ export class ChatbotService implements OnModuleInit {
       }
     }
 
-    // Nếu câu hỏi là tra cứu dữ liệu vận hành trang trại (vd: "Hôm nay ao Z999 cho ăn bao nhiêu kg?")
-    // và không phải câu hỏi kỹ thuật chung -> KHÔNG đẩy xuống RAG/Tép Bạc mà trả lời theo ngữ cảnh trang trại.
-    if (isOperationalFarmQuery && !this.asksTechnicalHowOrWhat(question)) {
-      const farmFallback = await this.buildFarmDataNotFoundFallback(question, scope);
-      return {
-        answer: farmFallback,
-        sources: [],
-        pondName: targetPondName || undefined,
-        sourceType: 'NOT_FOUND',
-        hasLocalKnowledge: false,
-        weather: undefined,
-        poweredBy: 'SSFM Data Assistant',
-      };
+    // Chỉ chặn ở đây khi người dùng hỏi đích danh một MÃ AO KHÔNG TỒN TẠI (vd: "Hôm nay ao Z999 cho ăn bao nhiêu kg?")
+    // để không đẩy ao sai tên sang tìm bài trên Tép Bạc.
+    // Mọi câu hỏi khác (kiến thức, dự toán, giá tôm, kỹ thuật, lịch trình...) TUYỆT ĐỐI đi tiếp qua RAG -> Nguồn tin cậy.
+    if (
+      !dto.pondId &&
+      mentionedRealPond &&
+      !this.isCasualGreeting(question) &&
+      !this.weatherService?.isWeatherInquiry?.(question) &&
+      !this.isHypotheticalOrPlanningQuestion(question)
+    ) {
+      const nonExistentPondReply = await this.buildNonExistentPondFallback(question, scope);
+      if (nonExistentPondReply) {
+        return {
+          answer: nonExistentPondReply,
+          sources: [],
+          pondName: targetPondName || undefined,
+          sourceType: 'NOT_FOUND',
+          hasLocalKnowledge: false,
+          weather: undefined,
+          poweredBy: 'SSFM Data Assistant',
+        };
+      }
     }
 
     try {
@@ -745,9 +823,17 @@ export class ChatbotService implements OnModuleInit {
         }
       }
 
-      const mentionsInventory = /\bkho\b/i.test(this.normalizeQuestionText(question));
+      const normQuestion = this.normalizeQuestionText(question);
+      const mentionsInventory = /\bkho\b/i.test(normQuestion);
+      const needsInventoryCrossCheck =
+        Boolean(dto.pondId) ||
+        mentionsInventory ||
+        (!this.isHypotheticalOrPlanningQuestion(question) &&
+          /\b(thuoc|hoa\s+chat|men\s+vi\s+sinh|khoang|xu\s*l[iy]|dieu\s+tri|phac\s+do|tat\s+gi|danh\s+gi|tron\s+gi|benh|lo\s+do|dom\s+trang|phan\s+trang|duc\s+co|nh3|no2|ph\s+cao|ph\s+thap)\b/i.test(
+            normQuestion,
+          ));
       let farmInventory: any[] = [];
-      if (inventoryFarmIds.length > 0) {
+      if (needsInventoryCrossCheck && inventoryFarmIds.length > 0) {
         try {
           farmInventory = await this.prisma.inventory.findMany({
             where: {
@@ -1285,11 +1371,14 @@ ${scopeSummary}
 NHIỆM VỤ: Trả lời câu hỏi về DỮ LIỆU THỰC TẾ và LỊCH SỬ của người dùng (vụ nuôi trước/hiện tại, cho ăn, môi trường nước, sức khỏe tôm, tăng trưởng, sự cố, thu hoạch, kho...) bằng cách gọi các công cụ tra cứu.
 
 QUY TẮC BẮT BUỘC:
-1. Bạn CHỈ trả lời khi người dùng THỰC SỰ hỏi về DỮ LIỆU / TÌNH HÌNH CỤ THỂ của trang trại hoặc ao nuôi của họ và bạn ĐÃ GỌI công cụ tra cứu dữ liệu hệ thống.
-   - TUYỆT ĐỐI KHÔNG gọi công cụ tra cứu ao/sức khỏe/nước và TUYỆT ĐỐI KHÔNG tự trả lời kiến thức chung, cách xử lý bệnh chung, kỹ thuật nuôi tôm chung (vd: "tôm bị lờ đờ xử lý thế nào", "tôm bị đốm trắng xử lý ra sao", "DIV1", "EHP", "TPD", "phân trắng", "đục cơ", "pH cao hạ thế nào"...), thời tiết hay chào hỏi khi người dùng KHÔNG nhắc tới ao/trang trại của họ.
-   - Với mọi câu hỏi kiến thức/cách xử lý chung đó (trừ trường hợp từ chối vì tài khoản không có quyền thao tác), BẮT BUỘC KHÔNG gọi công cụ và chỉ trả về đúng một từ: KNOWLEDGE
+0. [PHÂN LOẠI CÂU HỎI TRƯỚC TIÊN — BẮT BUỘC]:
+   - Hãy đọc hiểu Ý ĐỊNH THỰC SỰ của câu hỏi trước khi quyết định gọi công cụ hay trả về KNOWLEDGE:
+   - Nếu người dùng hỏi KIẾN THỨC CHUNG, KỸ THUẬT NUÔI TÔM, CÁCH XỬ LÝ BỆNH, GIÁ TÔM THỊ TRƯỜNG, HOẶC ĐẶT BÀI TOÁN GIẢ ĐỊNH / LẬP KẾ HOẠCH / LỊCH TRÌNH NUÔI / DỰ TOÁN CHI PHÍ THEO QUY MÔ TỰ NÊU (vd: "Tôi có trang trại 5 ha, 6 ao nuôi mỗi ao 2000m2 và 3 tỷ, cho tôi lịch trình và tính toán toàn bộ chi phí", "Chi phí nuôi tôm thẻ 1 ha khoảng bao nhiêu?", "Giá tôm thẻ hôm nay bao nhiêu?", "Ao 2000m2 nên thả mật độ bao nhiêu?", "Tôm bị lờ đờ xử lý thế nào và dùng thuốc gì trong kho?", "DIV1 là gì?") -> TUYỆT ĐỐI KHÔNG gọi công cụ DB, KHÔNG gọi công cụ tạo trang trại/ao, KHÔNG nói "không có quyền truy cập", chỉ trả về đúng một từ: KNOWLEDGE
+   - LƯU Ý CỰC QUAN TRỌNG: Các thông số diện tích/quy mô như "mỗi ao 2000m2", "6 ao nuôi", "5 ha", "3 tỷ" là THÔNG SỐ QUY MÔ GIẢ ĐỊNH — TUYỆT ĐỐI KHÔNG hiểu nhầm thành tên ao ("Ao 2000m2") hay trang trại trong hệ thống!
+1. Bạn CHỈ trả lời khi người dùng THỰC SỰ hỏi về DỮ LIỆU / TÌNH HÌNH CỤ THỂ của trang trại hoặc ao nuôi đang có trong hệ thống của họ và bạn ĐÃ GỌI công cụ tra cứu dữ liệu hệ thống (hoặc hỏi dữ liệu thực tế về một mã ao cụ thể như "Hôm nay ao Z999 cho ăn bao nhiêu kg?").
+   - Với mọi câu hỏi kiến thức, kỹ thuật chung, lập kế hoạch/dự toán giả định, thời tiết hay chào hỏi (trừ trường hợp từ chối vì tài khoản không có quyền thao tác), BẮT BUỘC KHÔNG gọi công cụ và chỉ trả về đúng một từ: KNOWLEDGE
 2. Khi cần xác định "vụ trước", "vụ hiện tại", "vụ thứ N" hoặc cropId: gọi list_crops trước. "Vụ trước" = vụ liền trước vụ hiện tại trong cùng ao (cropNumberInPond nhỏ hơn).
-3. Nếu người dùng hỏi dữ liệu nằm ngoài quyền (không có công cụ tương ứng trong danh sách), lịch sự trả lời rằng tài khoản không có quyền xem loại dữ liệu đó. Không gọi công cụ khác để đoán thay.
+3. CHỈ trả lời rằng tài khoản không có quyền khi người dùng hỏi dữ liệu NỘI BỘ trang trại ngoài vai trò của họ (ví dụ: Nông dân xem lợi nhuận/chi phí vụ hoặc yêu cầu tạo trang trại/nhập kho). KHÔNG bao giờ nói "tôi không có quyền truy cập" cho thông tin thị trường/giá tôm hay kiến thức bên ngoài — với các câu đó chỉ trả về KNOWLEDGE.
 4. CHỈ dùng số liệu từ kết quả công cụ. Không bịa số liệu. Nếu không có dữ liệu, nói rõ là chưa có bản ghi.
 4b. KHI KHÔNG TÌM THẤY AO / TRANG TRẠI / DỮ LIỆU TRONG HỆ THỐNG:
    - Nếu người dùng hỏi về một ao hoặc trang trại KHÔNG CÓ trong [PHẠM VI DỮ LIỆU NGƯỜI DÙNG] (vd: "ao Z999", "trại XYZ") hoặc công cụ trả về pondNotFound=true / farmNotFound=true: TUYỆT ĐỐI KHÔNG trả về KNOWLEDGE và KHÔNG bịa số liệu. Hãy trả lời lịch sự, tự nhiên bằng tiếng Việt:
@@ -1378,9 +1467,12 @@ ${actionRule}`;
               /(không có quyền|không được phép|chỉ dành cho|chỉ được hỏi|chỉ được xem|chỉ quản lý|chỉ kỹ thuật viên|chỉ nông dân|do quản lý trang trại thực hiện)/i.test(
                 content,
               );
+            // Ở lượt 0 chưa gọi công cụ: chỉ giữ thông báo "không tìm thấy" khi câu hỏi nêu mã ao cụ thể
+            // hoặc OpenAI nói rõ không tìm thấy ao/trang trại trong phạm vi — KHÔNG giữ câu từ chối chung chung
+            // (vd "không có thông tin giá tôm") để tránh chặn luồng RAG -> Nguồn tin cậy.
             const isFarmScopeNotFound =
-              (Boolean(focusPondId) || this.hasFarmDataOrOperationalCue(question)) &&
-              /(không có|không tìm thấy|không tồn tại|chưa có|ngoài phạm vi|không nằm trong|không thuộc|chưa ghi nhận|chưa được phân công|các ao hiện có|phạm vi của bạn)/i.test(
+              (Boolean(focusPondId) || Boolean(this.extractMentionedPondLabel(question))) &&
+              /(không tìm thấy\s+(ao|trang\s+trại|trại)|không tồn tại\s+(ao|trang\s+trại|trại)|ngoài phạm vi|không nằm trong phạm vi|không thuộc phạm vi|chưa được phân công|các ao hiện có)/i.test(
                 content,
               );
             if (!isPermissionRefusal && !isFarmScopeNotFound) {

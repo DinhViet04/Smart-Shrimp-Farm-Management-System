@@ -482,6 +482,21 @@ export class ChatToolsService {
       // Tên ao do AI truyền có thể viết tắt / khác dấu ("Ao D3" cho "Ao nuôi D3") -> quy đổi ra id ao
       if (typeof args.pondName === 'string' && args.pondName.trim()) {
         const requestedPondName = args.pondName.trim();
+        // Chặn trường hợp AI lỡ truyền thông số diện tích/thể tích/quy mô ("2000m2", "1500 m²", "2ha", "3000m3") làm tên ao
+        const looksLikeMeasurement =
+          /^(?:ao\s+)?\d+(?:[.,]\d+)?\s*(?:m2|m²|m3|m³|ha|hecta|cm|mm|m|kg|tan|tấn|con|ty|tỷ|trieu|triệu|ngay|ngày)$/i.test(
+            requestedPondName,
+          );
+        if (looksLikeMeasurement) {
+          return {
+            invalidPondName: true,
+            isMeasurement: true,
+            requestedPondName,
+            message:
+              `"${requestedPondName}" là thông số diện tích/quy mô, KHÔNG phải tên ao trong hệ thống. ` +
+              `Nếu người dùng đang đặt bài toán giả định, lập lịch trình hoặc dự toán chi phí theo quy mô tự nêu thì KHÔNG tra cứu DB mà trả về KNOWLEDGE.`,
+          };
+        }
         const pondIds = await this.resolvePondIds(scope, requestedPondName);
         if (pondIds.length === 0 && ChatToolsService.POND_SCOPED_TOOLS.has(name)) {
           const farmList = await this.getAvailableFarmsAndPonds(scope).catch(

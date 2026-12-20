@@ -37,7 +37,7 @@ interface CacheEntry {
 
 const CACHE_TTL_MS = 30 * 60 * 1000; // 30 phút
 const MAX_CACHE_ENTRIES = 200;
-const MAX_ARTICLES_TO_EXTRACT = 3;
+const MAX_ARTICLES_TO_EXTRACT = 4;
 
 /**
  * Tầng 3 của AI Chatbox tổng:
@@ -53,7 +53,7 @@ export class TrustedSourceSearchService {
   private readonly cache = new Map<string, CacheEntry>();
 
   constructor(private readonly articleExtractor: ArticleExtractorService) {
-    const apiKey = process.env.OPENAI_API_KEY;
+    const apiKey = (process.env.OPENAI_API_KEY || '').trim().replace(/^["']|["']$/g, '');
     if (apiKey) {
       this.openai = new OpenAI({ apiKey });
     }
@@ -133,10 +133,10 @@ export class TrustedSourceSearchService {
         )
       ).filter((item): item is ExtractedArticle => Boolean(item));
 
-      let finalResult: TrustedSearchResult;
+      let finalResult: TrustedSearchResult | null = null;
 
       if (extractedList.length > 0) {
-        // ── BƯỚC 3.3a: Trích xuất dữ liệu trả lời bám sát 100% nội dung bài vừa tải ──
+        // ── BƯỚC 3.3a: Trích xuất dữ liệu trả lời bám sát nội dung bài vừa tải ──
         const extractedAnswer = await this.extractAnswerFromArticles(
           cleanQuestion,
           extractedList,
@@ -144,13 +144,7 @@ export class TrustedSourceSearchService {
           options?.history,
         );
 
-        if (!extractedAnswer) {
-          finalResult = {
-            found: false,
-            answer: this.buildNotFoundAnswer(trustedSources),
-            sources: [],
-          };
-        } else {
+        if (extractedAnswer) {
           finalResult = {
             found: true,
             answer: extractedAnswer,
@@ -164,8 +158,11 @@ export class TrustedSourceSearchService {
             })),
           };
         }
-      } else if (searchStep.groundedText && !/^NO_RELEVANT_ARTICLE\b/i.test(searchStep.groundedText)) {
-        // ── BƯỚC 3.3b: Trang nguồn chặn fetch trực tiếp (Cloudflare/403) -> dùng nội dung OpenAI đã đọc từ đúng URL tin cậy ──
+      }
+
+      if (!finalResult && searchStep.groundedText && !/^NO_RELEVANT_ARTICLE\b/i.test(searchStep.groundedText)) {
+        // ── BƯỚC 3.3b: Trang nguồn chặn fetch (Cloudflare/403) hoặc trang lấy về thiếu nội dung chính
+        // -> dùng nội dung OpenAI đã đọc từ đúng các URL tin cậy đã qua whitelist domain ──
         let fallbackAnswer = this.stripTrailingSources(searchStep.groundedText);
         if (options?.pondRealtimeContext?.trim() && this.openai) {
           const primaryCitation = targetCitations[0];
@@ -205,7 +202,9 @@ export class TrustedSourceSearchService {
             };
           }),
         };
-      } else {
+      }
+
+      if (!finalResult) {
         finalResult = {
           found: false,
           answer: this.buildNotFoundAnswer(trustedSources),
@@ -239,16 +238,18 @@ export class TrustedSourceSearchService {
   ): Promise<{ citations: RawUrlCitation[]; groundedText: string } | null> {
     if (!this.openai) return null;
     const allowedDomains = sources.map((s) => s.domain);
-    const siteQuery = allowedDomains.map((d) => `site:${d}`).join(' OR ');
     const model = process.env.OPENAI_WEB_SEARCH_MODEL || 'gpt-4o-mini';
 
     const instructions =
       `Bạn là bộ tìm kiếm tài liệu chuyên ngành NUÔI TÔM & THỦY SẢN của hệ thống Smart Shrimp Farm Management.\n` +
       `Mọi câu hỏi hoặc từ viết tắt ngắn (ví dụ: DIV1, EHP, EMS, AHPND, TPD, WSSV, PCR, FCR, DOC, DO...) ĐỀU phải hiểu trong ngữ cảnh NUÔI TÔM / THỦY SẢN (tôm thẻ chân trắng, tôm sú, ao nuôi tôm).\n` +
-      `Nếu người dùng có nhắc đến "thuốc có sẵn trong kho" hay "kho trang trại", hãy BỎ QUA yếu tố kho nội bộ khi tìm kiếm — chỉ tìm bài viết kỹ thuật về triệu chứng/bệnh, cách xử lý và nhóm thuốc/hóa chất khuyến nghị.\n` +
-      `BẮT BUỘC dùng công cụ web_search với bộ lọc (${siteQuery}) để CHỈ tìm bài viết trên các trang: ${allowedDomains.join(', ')}.\n` +
-      `Nếu tìm thấy bài viết liên quan trực tiếp đến câu hỏi trên các trang trên, hãy tóm tắt rõ ràng, dễ hiểu đúng thông tin có trong bài viết bằng tiếng Việt (không thêm kiến thức ngoài bài, không ghi mục "Nguồn tham khảo").\n` +
-      `Nếu KHÔNG tìm thấy bài viết nào thực sự liên quan trên các trang ${allowedDomains.join(', ')}, chỉ trả lời đúng một từ: NO_RELEVANT_ARTICLE`;
+      `QUY TẮC TÌM KIẾM BẮT BUỘC (RẤT QUAN TRỌNG):\n` +
+      `- Chỉ tìm trên các trang tin cậy: ${allowedDomains.join(', ')}.\n` +
+      `- Mỗi truy vấn web_search PHẢI NGẮN GỌN (5 - 8 từ khóa chuyên ngành cốt lõi + 1 bộ lọc site:<domain>, vd "chi phí đầu tư nuôi tôm thẻ chân trắng site:tepbac.com" hoặc "quy trình nuôi tôm thẻ chân trắng site:thuysanvietnam.com.vn").\n` +
+      `- TUYỆT ĐỐI KHÔNG nhét các con số riêng của người dùng (như "5 ha", "6 ao", "2000m2", "3 tỷ", tên ao, hay cụm "có sẵn trong kho") vào chuỗi tìm kiếm web_search vì sẽ không khớp bài báo.\n` +
+      `- Nếu câu hỏi có nhiều khía cạnh (vd vừa hỏi lịch trình/quy trình vừa hỏi chi phí đầu tư), hãy thực hiện 2 lượt web_search ngắn riêng cho từng khía cạnh trên ${allowedDomains.join(' và ')}.\n` +
+      `- Khi tìm thấy bài viết liên quan, hãy tổng hợp chi tiết, dễ hiểu bằng tiếng Việt bám sát thông tin/định mức trong bài viết và áp dụng quy đổi theo quy mô người dùng nêu (nếu có), kèm trích dẫn nguồn từ bài tìm được. Trình bày sạch bằng tiêu đề in đậm (**...**) và gạch đầu dòng (- ), không dùng ###, ---, không tự ghi mục "Nguồn tham khảo".\n` +
+      `- CHỈ trả lời đúng một từ NO_RELEVANT_ARTICLE khi hoàn toàn không tìm thấy bài viết nào liên quan đến chủ đề nuôi tôm/thủy sản của câu hỏi trên các trang ${allowedDomains.join(', ')}.`;
 
     const recentContext = (history || [])
       .slice(-4)
@@ -256,14 +257,15 @@ export class TrustedSourceSearchService {
       .join('\n');
 
     const searchInput = recentContext
-      ? `Ngữ cảnh hội thoại trước đó:\n${recentContext}\n\nHãy tìm trên (${siteQuery}) bài viết về nuôi tôm / thủy sản liên quan đến: ${question}`
-      : `(${siteQuery}) nuôi tôm thủy sản: ${question}`;
+      ? `Ngữ cảnh hội thoại trước đó:\n${recentContext}\n\nCâu hỏi người dùng (hãy rút gọn thành từ khóa chuyên ngành nuôi tôm ngắn gọn để tìm trên ${allowedDomains.join(', ')}): ${question}`
+      : `Câu hỏi người dùng (hãy rút gọn thành từ khóa chuyên ngành nuôi tôm ngắn gọn để tìm trên ${allowedDomains.join(', ')}): ${question}`;
 
     const response: any = await (this.openai as any).responses.create({
       model,
       instructions,
       input: searchInput,
       tools: [{ type: 'web_search' }],
+      include: ['web_search_call.action.sources'],
     });
 
     const groundedText = String(response?.output_text || '').trim();
@@ -277,6 +279,8 @@ export class TrustedSourceSearchService {
 
   /**
    * Lọc toàn bộ url_citation từ Responses API, loại trùng và chỉ giữ URL thuộc đúng whitelist.
+   * Nếu OpenAI không gắn inline annotation nhưng web_search_call đã trả về nguồn khớp whitelist,
+   * dùng danh sách nguồn từ web_search_call.action.sources để ArticleExtractorService tải và kiểm chứng trực tiếp.
    */
   extractTrustedCitations(
     response: any,
@@ -302,6 +306,28 @@ export class TrustedSourceSearchService {
             title: String(ann.title || '').trim(),
           });
         }
+      }
+    }
+
+    if (results.length === 0) {
+      for (const item of outputs) {
+        if (item?.type !== 'web_search_call') continue;
+        const callSources = Array.isArray(item?.action?.sources) ? item.action.sources : [];
+        for (const src of callSources) {
+          if (!src?.url) continue;
+          const cleanUrl = this.cleanCitationUrl(String(src.url));
+          if (!cleanUrl) continue;
+          const matched = matchTrustedSource(cleanUrl, sources);
+          if (!matched) continue;
+          if (seen.has(cleanUrl)) continue;
+          seen.add(cleanUrl);
+          results.push({
+            url: cleanUrl,
+            title: String(src.title || '').trim(),
+          });
+          if (results.length >= MAX_ARTICLES_TO_EXTRACT) break;
+        }
+        if (results.length >= MAX_ARTICLES_TO_EXTRACT) break;
       }
     }
 
@@ -332,7 +358,8 @@ export class TrustedSourceSearchService {
       `${pondRealtimeContext ? `${pondRealtimeContext}\n\n` : ''}` +
       `NỘI DUNG BÀI VIẾT ĐÃ TRÍCH XUẤT TỪ NGUỒN TIN CẬY:\n${articlesContext}\n\n` +
       `QUY TẮC BẮT BUỘC (KHÔNG ĐƯỢC VI PHẠM):\n` +
-      `1. CHỈ sử dụng thông tin có thật trong phần [NỘI DUNG BÀI VIẾT ĐÃ TRÍCH XUẤT] ở trên. TUYỆT ĐỐI KHÔNG tự thêm số liệu hoặc phác đồ ngoài bài viết.\n` +
+      `1. CHỈ sử dụng kiến thức, quy trình, định mức, đơn giá và thông số có thật trong phần [NỘI DUNG BÀI VIẾT ĐÃ TRÍCH XUẤT] ở trên. KHÔNG bịa đặt phác đồ hoặc số liệu không có cơ sở.\n` +
+      `1b. [ÁP DỤNG QUY ĐỔI THEO QUY MÔ NGƯỜI DÙNG NÊU]: Nếu người dùng đưa ra quy mô cụ thể (ví dụ: số ha, số ao, diện tích mỗi ao m², thể tích m³, ngân sách/vốn đầu tư...), hãy dùng đúng quy trình, mật độ, định mức và đơn giá tham khảo CÓ TRONG các bài viết trên để lập lịch trình và tính toán quy đổi chi tiết cho quy mô người dùng nêu (hiển thị rõ định mức gốc theo bài viết và phép tính quy đổi cho toàn trại). Với hạng mục mà bài viết KHÔNG nêu đơn giá cụ thể, TUYỆT ĐỐI KHÔNG tự bịa đơn giá — hãy tính rõ định mức/số lượng cần dùng (vd: số con giống, tấn vôi, kg hóa chất) và ghi chú nhân theo đơn giá thị trường tại địa phương.\n` +
       `2. Chấp nhận các thuật ngữ đồng nghĩa hoặc gần nghĩa trong ngành nuôi tôm (ví dụ: "hội chứng co cơ" / "cong thân đục cơ" / "CMS"), và nếu người dùng hỏi nhầm khái niệm (ví dụ: "PCR là bệnh gì" trong khi bài viết nói PCR là kỹ thuật xét nghiệm bệnh tôm) thì giải thích rõ lại dựa đúng theo nội dung bài viết.\n` +
       `3. CHỈ trả lời đúng một từ NOT_IN_ARTICLE khi các bài viết trên hoàn toàn KHÔNG liên quan đến chủ đề người dùng hỏi.\n` +
       `4. Trả lời thẳng vào đúng trọng tâm câu hỏi của người dùng (ví dụ hỏi "xử lý như thế nào" thì đi thẳng vào các bước xử lý, nguyên nhân ngắn gọn và liều lượng trong bài), KHÔNG lan man hay liệt kê các ao khi người dùng không hỏi về ao của họ. Nếu có [DANH MỤC THUỐC & HÓA CHẤT HIỆN CÓ TRONG KHO VẬT TƯ CỦA TRANG TRẠI] ở trên, hãy tạo một mục ngắn đối chiếu thuốc/hóa chất phù hợp với phác đồ trong bài: ghi rõ **Có sẵn trong kho** (kèm đúng tên sản phẩm, số lượng tồn, và tên trang trại nếu có) hoặc **Kho hiện chưa có** nếu kho chưa có loại phù hợp; nếu kho trống thì nêu rõ kho hiện chưa có thuốc/hóa chất nhập sẵn.\n` +

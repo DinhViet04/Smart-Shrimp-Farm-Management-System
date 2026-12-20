@@ -129,9 +129,13 @@ describe('TrustedSourceSearchService', () => {
       kind: 'WEB',
     });
 
-    // Đảm bảo dùng web_search tương thích gpt-4o-mini và giới hạn truy vấn trong 2 nguồn tin cậy
+    // Đảm bảo dùng web_search tương thích gpt-4o-mini, lấy kèm sources và giới hạn trong 2 nguồn tin cậy
     expect(responsesCreate.mock.calls[0][0].tools).toEqual([{ type: 'web_search' }]);
-    expect(responsesCreate.mock.calls[0][0].input).toContain('site:tepbac.com OR site:thuysanvietnam.com.vn');
+    expect(responsesCreate.mock.calls[0][0].include).toEqual(['web_search_call.action.sources']);
+    expect(responsesCreate.mock.calls[0][0].instructions).toContain('tepbac.com');
+    expect(responsesCreate.mock.calls[0][0].instructions).toContain('thuysanvietnam.com.vn');
+    expect(responsesCreate.mock.calls[0][0].input).toContain('tepbac.com');
+    expect(responsesCreate.mock.calls[0][0].input).toContain('thuysanvietnam.com.vn');
     expect(extractor.extractFromUrl).toHaveBeenCalledTimes(1);
     expect(extractor.extractFromUrl).toHaveBeenCalledWith(
       'https://tepbac.com/tin-tuc/full/ehp.html',
@@ -681,6 +685,212 @@ describe('ChatbotService – luồng RAG -> Nguồn tin cậy -> NOT_FOUND (bỏ
     expect(res.answer).toContain('**Có sẵn trong kho**');
     expect(res.answer).toContain('**Kho hiện chưa có**');
     expect(res.answer).toContain(' → ');
+  });
+
+  it('KHÔNG cắt nhầm "mỗi ao 2000m2" thành tên ao và cho câu hỏi lập lịch trình + dự toán chi phí đi thẳng qua RAG/Nguồn tin cậy', async () => {
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        answer: '',
+        sources: [],
+        hasLocalKnowledge: false,
+        sourceType: 'NONE',
+      }),
+    }) as any;
+
+    const { service, trustedSourceSearch } = makeService({
+      found: true,
+      answer:
+        '**Lịch trình nuôi và dự toán chi phí tham khảo (6 ao × 2.000 m² = 12.000 m²):**\n- Chuẩn bị ao (10 - 15 ngày), thả giống mật độ 80 - 100 con/m²...\n- Tổng chi phí ước tính tham khảo nằm trong mức vốn 3 tỷ đồng.',
+      sources: [
+        {
+          title: 'Dự toán chi phí nuôi tôm thẻ chân trắng công nghệ cao',
+          url: 'https://tepbac.com/tin-tuc/full/chi-phi-nuoi-tom-the.html',
+          domain: 'tepbac.com',
+          sourceName: 'Tép Bạc',
+          snippet: 'Chi phí đầu tư nuôi tôm...',
+          kind: 'WEB',
+        },
+      ],
+    });
+    const dataToolCreate = jest.fn();
+    (service as any).openai = { chat: { completions: { create: dataToolCreate } } };
+
+    const res: any = await service.ask(
+      {
+        question:
+          'Tôi có trang trại 5 ha, 6 ao nuôi mỗi ao 2000m2 và 3 tỷ. Vậy giờ tôi muốn nuôi tôm thì bạn hãy cho tôi lịch trình và tính toán toàn bộ chi phí cho tôi?',
+      },
+      { userId: 'u1', role: 'FARM_MANAGER' },
+    );
+
+    expect(dataToolCreate).not.toHaveBeenCalled();
+    expect(trustedSourceSearch.searchAndExtract).toHaveBeenCalledTimes(1);
+    expect(res.sourceType).toBe('TRUSTED_WEB');
+    expect(res.answer).not.toContain('không tìm thấy Ao 2000M2');
+    expect(res.answer).not.toContain('2000M2');
+    expect(res.sources[0]?.url).toBe('https://tepbac.com/tin-tuc/full/chi-phi-nuoi-tom-the.html');
+  });
+
+  it('câu hỏi dự toán/mật độ giả định ("Chi phí nuôi tôm 1 ha...", "Ao 2000m2 thả bao nhiêu con?") đi qua Nguồn tin cậy, không báo lỗi ao không tồn tại', async () => {
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        answer: '',
+        sources: [],
+        hasLocalKnowledge: false,
+        sourceType: 'NONE',
+      }),
+    }) as any;
+
+    for (const q of [
+      'Chi phí nuôi tôm thẻ chân trắng 1 ha hết khoảng bao nhiêu?',
+      'Ao 2000m2 nên thả mật độ bao nhiêu con giống?',
+    ]) {
+      const { service, trustedSourceSearch } = makeService({
+        found: true,
+        answer: '**Thông tin tham khảo:** định mức từ nguồn tin cậy.',
+        sources: [
+          {
+            title: 'Kỹ thuật nuôi tôm thẻ',
+            url: 'https://thuysanvietnam.com.vn/ky-thuat-nuoi-tom/',
+            domain: 'thuysanvietnam.com.vn',
+            sourceName: 'Thủy Sản Việt Nam',
+            snippet: '...',
+            kind: 'WEB',
+          },
+        ],
+      });
+      const dataToolCreate = jest.fn();
+      (service as any).openai = { chat: { completions: { create: dataToolCreate } } };
+
+      const res: any = await service.ask({ question: q }, { userId: 'u1', role: 'FARM_MANAGER' });
+      expect(trustedSourceSearch.searchAndExtract).toHaveBeenCalledTimes(1);
+      expect(res.sourceType).toBe('TRUSTED_WEB');
+      expect(res.answer).not.toContain('không tìm thấy Ao');
+    }
+  });
+
+  it('ChatToolsService chặn pondName là thông số diện tích ("2000m2") thay vì báo không tìm thấy ao', async () => {
+    const tools = new ChatToolsService({} as any, {} as any);
+    const result: any = await tools.execute(
+      'get_farm_overview',
+      { pondName: '2000m2' },
+      { userId: 'u1', role: 'FARM_MANAGER', farmIds: ['f1'] },
+    );
+    expect(result.isMeasurement).toBe(true);
+    expect(result.invalidPondName).toBe(true);
+    expect(result.pondNotFound).toBeUndefined();
+  });
+
+  it('TrustedSourceSearchService fallback sang groundedText (3.3b) khi HTML trích xuất từ bài viết trả về NOT_IN_ARTICLE', async () => {
+    const extractor = new ArticleExtractorService();
+    jest.spyOn(extractor, 'extractFromUrl').mockResolvedValue({
+      url: 'https://tepbac.com/tin-tuc/full/chi-phi-nuoi-tom.html',
+      title: 'Chi phí nuôi tôm',
+      domain: 'tepbac.com',
+      sourceName: 'Tép Bạc',
+      content: 'Nội dung ngắn không đầy đủ...',
+      snippet: 'Nội dung ngắn...',
+    });
+
+    const service = new TrustedSourceSearchService(extractor);
+    (service as any).openai = {
+      responses: {
+        create: jest.fn().mockResolvedValue({
+          output_text:
+            '**Dự toán chi phí nuôi tôm thẻ:** giống, thức ăn, điện, vi sinh theo bài viết Tép Bạc.',
+          output: [
+            {
+              type: 'message',
+              content: [
+                {
+                  type: 'output_text',
+                  annotations: [
+                    {
+                      type: 'url_citation',
+                      url: 'https://tepbac.com/tin-tuc/full/chi-phi-nuoi-tom.html',
+                      title: 'Chi phí nuôi tôm',
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        }),
+      },
+      chat: {
+        completions: {
+          create: jest.fn().mockResolvedValue({
+            choices: [{ message: { content: 'NOT_IN_ARTICLE' } }],
+          }),
+        },
+      },
+    };
+
+    const result = await service.searchAndExtract('Chi phí nuôi tôm 6 ao 2000m2');
+    expect(result.found).toBe(true);
+    expect(result.answer).toContain('Dự toán chi phí nuôi tôm thẻ');
+    expect(result.sources).toHaveLength(1);
+    expect(result.sources[0].url).toBe('https://tepbac.com/tin-tuc/full/chi-phi-nuoi-tom.html');
+  });
+
+  it('KHÔNG bao giờ trả về câu "chưa tìm thấy bản ghi dữ liệu phù hợp" cho câu hỏi chung (kể cả khi OpenAI trả KNOWLEDGE hay từ chối vòng 0)', async () => {
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        answer: '',
+        sources: [],
+        hasLocalKnowledge: false,
+        sourceType: 'NONE',
+      }),
+    }) as any;
+
+    for (const q of [
+      'Giá tôm thẻ hôm nay bao nhiêu?',
+      'Tôm của tôi bị bỏ ăn thì làm sao?',
+      'Ao nuôi tôm nên sâu bao nhiêu mét?',
+      'Trang trại nên thiết kế mấy ao lắng?',
+    ]) {
+      const { service, trustedSourceSearch } = makeService({
+        found: true,
+        answer: '**Thông tin từ nguồn tin cậy:** hướng dẫn chi tiết cho câu hỏi.',
+        sources: [
+          {
+            title: 'Kỹ thuật nuôi tôm',
+            url: 'https://tepbac.com/tin-tuc/full/ky-thuat-nuoi-tom.html',
+            domain: 'tepbac.com',
+            sourceName: 'Tép Bạc',
+            snippet: '...',
+            kind: 'WEB',
+          },
+        ],
+      });
+      (service as any).chatTools.getAvailableFarmsAndPonds = jest.fn().mockResolvedValue([
+        { farmName: 'GrowBest Farm', ponds: ['Ao 1', 'Ao 2'] },
+      ]);
+      (service as any).openai = {
+        chat: {
+          completions: {
+            create: jest.fn().mockResolvedValue({
+              choices: [
+                {
+                  message: {
+                    content: 'Hiện tại trong phạm vi của bạn không có thông tin về câu hỏi này.',
+                  },
+                },
+              ],
+            }),
+          },
+        },
+      };
+
+      const res: any = await service.ask({ question: q }, { userId: 'u1', role: 'FARM_MANAGER' });
+      expect(trustedSourceSearch.searchAndExtract).toHaveBeenCalledTimes(1);
+      expect(res.sourceType).toBe('TRUSTED_WEB');
+      expect(res.answer).not.toContain('chưa tìm thấy bản ghi dữ liệu phù hợp');
+      expect(res.answer).not.toContain('GrowBest Farm');
+    }
   });
 });
 

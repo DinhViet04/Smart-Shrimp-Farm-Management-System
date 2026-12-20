@@ -352,7 +352,9 @@ const ACTION_TOOLS: Record<string, OpenAI.Chat.Completions.ChatCompletionTool> =
     function: {
       name: 'draft_create_farm',
       description:
-        'Người dùng muốn tạo / mở / lập TRANG TRẠI nuôi tôm mới (bất kể cách diễn đạt). ' + ACTION_TOOL_NOTE,
+        'Người dùng RA LỆNH tạo / mở / lập TRANG TRẠI nuôi tôm mới trong hệ thống (bất kể cách diễn đạt). ' +
+        'KHÔNG gọi khi người dùng chỉ nêu quy mô giả định để xin tư vấn, lập lịch trình hoặc dự toán chi phí (vd "tôi có trang trại 5 ha, 6 ao mỗi ao 2000m2 và 3 tỷ, hãy tính chi phí"). ' +
+        ACTION_TOOL_NOTE,
       parameters: {
         type: 'object',
         properties: {
@@ -369,7 +371,8 @@ const ACTION_TOOLS: Record<string, OpenAI.Chat.Completions.ChatCompletionTool> =
     function: {
       name: 'draft_create_pond',
       description:
-        'Người dùng muốn tạo / thêm / đào / làm một hoặc NHIỀU AO NUÔI mới (vd "tạo 3 ao", "farm này cần thêm 2 ao 2000m2"). ' +
+        'Người dùng RA LỆNH tạo / thêm / đào / làm một hoặc NHIỀU AO NUÔI mới trong hệ thống (vd "tạo 3 ao", "farm này cần thêm 2 ao 2000m2"). ' +
+        'KHÔNG gọi khi người dùng chỉ nêu giả định số ao/diện tích để xin lịch trình hoặc dự toán chi phí. ' +
         ACTION_TOOL_NOTE,
       parameters: {
         type: 'object',
@@ -811,7 +814,7 @@ export class AgentActionService {
    * nhận diện nhầm thành lệnh nhập kho hay tạo dữ liệu.
    */
   static looksLikeQuestion(lower: string): boolean {
-    return /\?|(có nên|nên không|có cần|cần không|thế nào|như nào|ra sao|bao nhiêu|mấy |là gì|tại sao|vì sao|làm sao|làm thế nào|cách |hướng dẫn|được không|hay không|có phải|liều)/i.test(
+    return /\?|(có nên|nên không|có cần|cần không|thế nào|như nào|ra sao|bao nhiêu|mấy |là gì|tại sao|vì sao|làm sao|làm thế nào|cách |hướng dẫn|được không|hay không|có phải|liều|lịch trình|kế hoạch|dự toán|chi phí|tính toán|ước tính|quy trình|tư vấn|kinh nghiệm|kỹ thuật)/i.test(
       lower,
     );
   }

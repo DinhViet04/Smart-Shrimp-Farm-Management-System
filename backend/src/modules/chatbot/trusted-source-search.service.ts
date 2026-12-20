@@ -62,7 +62,7 @@ export class TrustedSourceSearchService {
   buildNotFoundAnswer(sources: TrustedSourceConfig[] = getTrustedSources()): string {
     const sourceLabels = sources.map((s) => `**${s.name}** (${s.domain})`).join(', ');
     return (
-        `Dạ, tôi đã kiểm tra trong cẩm nang nội bộ và các nguồn thủy sản tin cậy (${sourceLabels}) ` +
+      `Dạ, tôi đã kiểm tra trong cẩm nang nội bộ và các nguồn thủy sản tin cậy (${sourceLabels}) ` +
       `nhưng hiện **chưa tìm thấy thông tin phù hợp** cho câu hỏi này — nên tôi không tự đoán để tránh tư vấn sai cho bạn.\n\n` +
       `Bạn có thể thử diễn đạt rõ hơn (ví dụ: tên bệnh, biểu hiện của tôm, chỉ số nước hoặc kỹ thuật cần tra cứu), ` +
       `hoặc hỏi trực tiếp về dữ liệu các ao, vụ nuôi và kho vật tư trong trang trại của bạn nhé!`
@@ -166,9 +166,33 @@ export class TrustedSourceSearchService {
         }
       } else if (searchStep.groundedText && !/^NO_RELEVANT_ARTICLE\b/i.test(searchStep.groundedText)) {
         // ── BƯỚC 3.3b: Trang nguồn chặn fetch trực tiếp (Cloudflare/403) -> dùng nội dung OpenAI đã đọc từ đúng URL tin cậy ──
+        let fallbackAnswer = this.stripTrailingSources(searchStep.groundedText);
+        if (options?.pondRealtimeContext?.trim() && this.openai) {
+          const primaryCitation = targetCitations[0];
+          const matchedPrimary = primaryCitation
+            ? matchTrustedSource(primaryCitation.url, trustedSources)
+            : undefined;
+          const syntheticArticle: ExtractedArticle = {
+            url: primaryCitation?.url || '',
+            title: primaryCitation?.title || matchedPrimary?.name || 'Nguồn tin cậy',
+            domain: matchedPrimary?.domain || '',
+            sourceName: matchedPrimary?.name || matchedPrimary?.domain || 'Nguồn tin cậy',
+            content: searchStep.groundedText,
+            snippet: searchStep.groundedText.slice(0, 180),
+          };
+          const crossChecked = await this.extractAnswerFromArticles(
+            cleanQuestion,
+            [syntheticArticle],
+            options.pondRealtimeContext,
+            options.history,
+          ).catch(() => null);
+          if (crossChecked) {
+            fallbackAnswer = crossChecked;
+          }
+        }
         finalResult = {
           found: true,
-          answer: this.stripTrailingSources(searchStep.groundedText),
+          answer: fallbackAnswer,
           sources: targetCitations.map((c) => {
             const matched = matchTrustedSource(c.url, trustedSources);
             return {
@@ -221,6 +245,7 @@ export class TrustedSourceSearchService {
     const instructions =
       `Bạn là bộ tìm kiếm tài liệu chuyên ngành NUÔI TÔM & THỦY SẢN của hệ thống Smart Shrimp Farm Management.\n` +
       `Mọi câu hỏi hoặc từ viết tắt ngắn (ví dụ: DIV1, EHP, EMS, AHPND, TPD, WSSV, PCR, FCR, DOC, DO...) ĐỀU phải hiểu trong ngữ cảnh NUÔI TÔM / THỦY SẢN (tôm thẻ chân trắng, tôm sú, ao nuôi tôm).\n` +
+      `Nếu người dùng có nhắc đến "thuốc có sẵn trong kho" hay "kho trang trại", hãy BỎ QUA yếu tố kho nội bộ khi tìm kiếm — chỉ tìm bài viết kỹ thuật về triệu chứng/bệnh, cách xử lý và nhóm thuốc/hóa chất khuyến nghị.\n` +
       `BẮT BUỘC dùng công cụ web_search với bộ lọc (${siteQuery}) để CHỈ tìm bài viết trên các trang: ${allowedDomains.join(', ')}.\n` +
       `Nếu tìm thấy bài viết liên quan trực tiếp đến câu hỏi trên các trang trên, hãy tóm tắt rõ ràng, dễ hiểu đúng thông tin có trong bài viết bằng tiếng Việt (không thêm kiến thức ngoài bài, không ghi mục "Nguồn tham khảo").\n` +
       `Nếu KHÔNG tìm thấy bài viết nào thực sự liên quan trên các trang ${allowedDomains.join(', ')}, chỉ trả lời đúng một từ: NO_RELEVANT_ARTICLE`;
@@ -310,8 +335,8 @@ export class TrustedSourceSearchService {
       `1. CHỈ sử dụng thông tin có thật trong phần [NỘI DUNG BÀI VIẾT ĐÃ TRÍCH XUẤT] ở trên. TUYỆT ĐỐI KHÔNG tự thêm số liệu hoặc phác đồ ngoài bài viết.\n` +
       `2. Chấp nhận các thuật ngữ đồng nghĩa hoặc gần nghĩa trong ngành nuôi tôm (ví dụ: "hội chứng co cơ" / "cong thân đục cơ" / "CMS"), và nếu người dùng hỏi nhầm khái niệm (ví dụ: "PCR là bệnh gì" trong khi bài viết nói PCR là kỹ thuật xét nghiệm bệnh tôm) thì giải thích rõ lại dựa đúng theo nội dung bài viết.\n` +
       `3. CHỈ trả lời đúng một từ NOT_IN_ARTICLE khi các bài viết trên hoàn toàn KHÔNG liên quan đến chủ đề người dùng hỏi.\n` +
-      `4. Trả lời thẳng vào đúng trọng tâm câu hỏi của người dùng (ví dụ hỏi "xử lý như thế nào" thì đi thẳng vào các bước xử lý, nguyên nhân ngắn gọn và liều lượng trong bài), KHÔNG lan man hay liệt kê các ao khi người dùng không hỏi về ao của họ. Nếu có dữ liệu ao thực tế và kho vật tư ở trên, chỉ đối chiếu gọn những thuốc/hóa chất có nhắc trong bài (✅ CÓ SẴN / ⚠️ CHƯA CÓ).\n` +
-      `5. Trình bày rõ ràng bằng tiếng Việt: dùng tiêu đề in đậm (**...**), gạch đầu dòng ngắn gọn, in đậm số liệu và liều lượng quan trọng.\n` +
+      `4. Trả lời thẳng vào đúng trọng tâm câu hỏi của người dùng (ví dụ hỏi "xử lý như thế nào" thì đi thẳng vào các bước xử lý, nguyên nhân ngắn gọn và liều lượng trong bài), KHÔNG lan man hay liệt kê các ao khi người dùng không hỏi về ao của họ. Nếu có [DANH MỤC THUỐC & HÓA CHẤT HIỆN CÓ TRONG KHO VẬT TƯ CỦA TRANG TRẠI] ở trên, hãy tạo một mục ngắn đối chiếu thuốc/hóa chất phù hợp với phác đồ trong bài: ghi rõ **Có sẵn trong kho** (kèm đúng tên sản phẩm, số lượng tồn, và tên trang trại nếu có) hoặc **Kho hiện chưa có** nếu kho chưa có loại phù hợp; nếu kho trống thì nêu rõ kho hiện chưa có thuốc/hóa chất nhập sẵn.\n` +
+      `5. Trình bày sạch đẹp, tự nhiên bằng tiếng Việt: chỉ dùng tiêu đề in đậm (**...**) và gạch đầu dòng (- ), in đậm số liệu và liều lượng quan trọng. TUYỆT ĐỐI KHÔNG dùng dấu #, ##, ###, dấu gạch ngang phân cách (---), ngoặc vuông kỹ thuật ([...]), dấu backtick (\`), mũi tên ASCII (->, =>) hay chèn link URL trong nội dung.\n` +
       `6. TUYỆT ĐỐI KHÔNG tự viết dòng "Nguồn tham khảo" hay chèn URL ở cuối câu trả lời — hệ thống sẽ tự động gắn thẻ link nguồn trang gốc ngay bên dưới.`;
 
     const completion = await this.openai.chat.completions.create({
@@ -349,11 +374,28 @@ export class TrustedSourceSearchService {
   }
 
   private stripTrailingSources(text: string): string {
-    return text
+    return (text || '')
       .replace(
         /(?:\r?\n)+\s*(?:📖\s*|📚\s*|🔗\s*)?(?:Nguồn\s*(?:tham\s*khảo|trích\s*dẫn|bài\s*viết)?|Tài\s*liệu\s*tham\s*khảo|Cẩm\s*nang\s*tham\s*khảo)[\s\S]*$/i,
         '',
       )
+      // Xóa trích dẫn link markdown kiểu OpenAI web_search: ([tepbac.com](https://...))
+      .replace(/\s*\(\s*\[[^\]]+\]\(https?:\/\/[^)]+\)\s*\)/gi, '')
+      // Chuyển link markdown còn sót [nhãn](https://...) -> nhãn (nguồn đã gắn thẻ riêng phía dưới)
+      .replace(/\[([^\]]+)\]\(https?:\/\/[^)]+\)/gi, '$1')
+      // Bỏ ngoặc vuông kỹ thuật quanh nhãn kho
+      .replace(/(?:✅\s*)?\[CÓ SẴN TRONG KHO([^\]]*)\]/gi, '**Có sẵn trong kho$1**')
+      .replace(/(?:⚠️\s*)?\[KHO HIỆN CHƯA CÓ([^\]]*)\]/gi, '**Kho hiện chưa có$1**')
+      .replace(/(?:✅\s*)?\[CÓ SẴN\]/gi, '**Có sẵn trong kho**')
+      .replace(/(?:⚠️\s*)?\[CHƯA CÓ\]/gi, '**Kho hiện chưa có**')
+      // Chuyển tiêu đề markdown ### Tiêu đề -> **Tiêu đề**
+      .replace(/^\s*#{1,6}\s+(.+)$/gm, (_m, title: string) => `**${title.replace(/\*\*/g, '').trim()}**`)
+      // Bỏ dòng kẻ ngang --- / *** và dấu blockquote >
+      .replace(/^\s*[-*_]{3,}\s*$/gm, '')
+      .replace(/^\s*>\s?/gm, '')
+      // Chuẩn hóa mũi tên ASCII & bỏ khoảng trắng/dòng trống thừa
+      .replace(/\s+(?:->|=>)\s+/g, ' → ')
+      .replace(/\n{3,}/g, '\n\n')
       .trim();
   }
 

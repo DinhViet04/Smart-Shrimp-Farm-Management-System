@@ -172,39 +172,41 @@ class RAGService:
             dep = p.depth or 1.2
             water_vol = round(p.waterVolume, 2) if p.waterVolume else round(area * dep, 2)
 
-            pond_ctx_text = f"\n[DỮ LIỆU THỰC TẾ AO NUÔI: {p.pondName or 'AO ĐƯỢC CHỌN'} - DÙNG ĐỂ TÍNH LIỀU LƯỢNG THUỐC CHÍNH XÁC]:\n"
-            if p.farmName:
-                pond_ctx_text += f"- Trang trại: {p.farmName}\n"
-            if area:
-                pond_ctx_text += f"- Diện tích ao: {area} m²\n"
-                pond_ctx_text += f"- Độ sâu trung bình: {dep} m\n"
-                pond_ctx_text += f"- ⚠️ THỂ TÍCH NƯỚC AO (ĐÃ TÍNH): {water_vol} m³ (= {area} m² × {dep} m) — AI BẮT BUỘC dùng số này để tính tổng lượng thuốc/hóa chất cần dùng cho ao\n"
-            if p.doc is not None:
-                pond_ctx_text += f"- Ngày nuôi (DOC): {p.doc} ngày\n"
-            if p.initialShrimpCount:
-                pond_ctx_text += f"- Số lượng giống thả: {p.initialShrimpCount:,} con\n"
-            if p.shrimpDensity:
-                pond_ctx_text += f"- Mật độ nuôi: {p.shrimpDensity} con/m²\n"
-            if p.stage:
-                pond_ctx_text += f"- Giai đoạn phát triển: {p.stage}\n"
+            if p.pondName or area or p.doc is not None or p.latestWaterQuality:
+                pond_ctx_text = f"\n[DỮ LIỆU THỰC TẾ AO NUÔI: {p.pondName or 'AO ĐƯỢC CHỌN'} - DÙNG ĐỂ TÍNH LIỀU LƯỢNG THUỐC CHÍNH XÁC]:\n"
+                if p.farmName:
+                    pond_ctx_text += f"- Trang trại: {p.farmName}\n"
+                if area:
+                    pond_ctx_text += f"- Diện tích ao: {area} m²\n"
+                    pond_ctx_text += f"- Độ sâu trung bình: {dep} m\n"
+                    pond_ctx_text += f"- ⚠️ THỂ TÍCH NƯỚC AO (ĐÃ TÍNH): {water_vol} m³ (= {area} m² × {dep} m) — AI BẮT BUỘC dùng số này để tính tổng lượng thuốc/hóa chất cần dùng cho ao\n"
+                if p.doc is not None:
+                    pond_ctx_text += f"- Ngày nuôi (DOC): {p.doc} ngày\n"
+                if p.initialShrimpCount:
+                    pond_ctx_text += f"- Số lượng giống thả: {p.initialShrimpCount:,} con\n"
+                if p.shrimpDensity:
+                    pond_ctx_text += f"- Mật độ nuôi: {p.shrimpDensity} con/m²\n"
+                if p.stage:
+                    pond_ctx_text += f"- Giai đoạn phát triển: {p.stage}\n"
 
-            if p.latestWaterQuality and not is_greeting:
-                w = p.latestWaterQuality
-                pond_ctx_text += f"- Chỉ số đo nước gần nhất: pH: {w.ph or 'Chưa đo'}, DO (Oxy): {w.dissolvedOxygen or 'Chưa đo'} mg/L, Độ mặn: {w.salinity or 'Chưa đo'}‰, Nhiệt độ: {w.temperature or 'Chưa đo'}°C, NH3: {w.nh3 or 'Chưa đo'} mg/L, NO2: {w.no2 or 'Chưa đo'} mg/L{f', Kiềm: {w.alkalinity} mg/L' if w.alkalinity else ''}\n"
-                
-                # Rule-based auto recommendations
-                if w.ph and (w.ph < 7.5 or w.ph > 8.3):
-                    recommendations.append(f"Hiệu chỉnh độ pH ({w.ph}) về khoảng an toàn 7.5 - 8.3")
-                if w.dissolvedOxygen and w.dissolvedOxygen < 4.5:
-                    recommendations.append(f"Tăng cường sục khí & quạt nước ngay (DO hiện tại {w.dissolvedOxygen} mg/L)")
-                if w.nh3 and w.nh3 > 0.1:
-                    recommendations.append(f"Khí độc NH3 cao ({w.nh3} mg/L) - Cần giảm thức ăn và tạt vi sinh Yucca")
+                if p.latestWaterQuality and not is_greeting:
+                    w = p.latestWaterQuality
+                    pond_ctx_text += f"- Chỉ số đo nước gần nhất: pH: {w.ph or 'Chưa đo'}, DO (Oxy): {w.dissolvedOxygen or 'Chưa đo'} mg/L, Độ mặn: {w.salinity or 'Chưa đo'}‰, Nhiệt độ: {w.temperature or 'Chưa đo'}°C, NH3: {w.nh3 or 'Chưa đo'} mg/L, NO2: {w.no2 or 'Chưa đo'} mg/L{f', Kiềm: {w.alkalinity} mg/L' if w.alkalinity else ''}\n"
+                    
+                    # Rule-based auto recommendations
+                    if w.ph and (w.ph < 7.5 or w.ph > 8.3):
+                        recommendations.append(f"Hiệu chỉnh độ pH ({w.ph}) về khoảng an toàn 7.5 - 8.3")
+                    if w.dissolvedOxygen and w.dissolvedOxygen < 4.5:
+                        recommendations.append(f"Tăng cường sục khí & quạt nước ngay (DO hiện tại {w.dissolvedOxygen} mg/L)")
+                    if w.nh3 and w.nh3 > 0.1:
+                        recommendations.append(f"Khí độc NH3 cao ({w.nh3} mg/L) - Cần giảm thức ăn và tạt vi sinh Yucca")
 
             if p.inventory:
                 pond_ctx_text += f"\n[DANH MỤC THUỐC & HÓA CHẤT HIỆN CÓ TRONG KHO VẬT TƯ CỦA TRANG TRẠI (TỔNG CỘNG: {len(p.inventory)} MẶT HÀNG)]:\n"
                 for idx, item in enumerate(p.inventory):
                     cat_name = "Thuốc / Men vi sinh" if item.get("category") == "MEDICINE" else "Hóa chất / Khoáng" if item.get("category") == "CHEMICAL" else item.get("category", "")
-                    pond_ctx_text += f"- [{idx + 1}] Tên: \"{item.get('itemName') or item.get('name')}\" | Loại: {cat_name} | Tồn kho thực tế: {item.get('quantity')} {item.get('unit')}"
+                    farm_tag = f" | Trang trại: {item.get('farmName')}" if item.get("farmName") else ""
+                    pond_ctx_text += f"- [{idx + 1}] Tên: \"{item.get('itemName') or item.get('name')}\" | Loại: {cat_name}{farm_tag} | Tồn kho thực tế: {item.get('quantity')} {item.get('unit')}"
                     if item.get("description"):
                         pond_ctx_text += f" | Công dụng: {item.get('description')}"
                     pond_ctx_text += "\n"
@@ -276,11 +278,11 @@ NGUYÊN TẮC BẮT BUỘC TUÂN THỦ:
 
 3. [QUY TẮC TRÌNH BÀY & NGUỒN THAM KHẢO]:
    - TUYỆT ĐỐI KHÔNG thêm dòng ghi chú "Nguồn tham khảo", "Cẩm nang", "Tài liệu" ở cuối câu trả lời (hệ thống tự gắn nguồn riêng).
-   - Trả lời trực tiếp bằng tiếng Việt chuyên nghiệp, gạch đầu dòng rõ ràng, in đậm các từ khóa, liều lượng, số liệu quan trọng.
+   - Trả lời trực tiếp bằng tiếng Việt tự nhiên, sạch đẹp: chỉ dùng tiêu đề in đậm (**...**) và gạch đầu dòng (- ), in đậm các từ khóa, liều lượng, số liệu quan trọng. Không dùng ký hiệu #, ##, ###, ---, ngoặc vuông kỹ thuật ([...]), backtick (`) hay mũi tên ->.
 
 4. [TÍNH LIỀU LƯỢNG THUỐC/HÓA CHẤT & ĐỐI CHIẾU KHO]:
    - Khi cẩm nang có đề cập thuốc/hóa chất và có dữ liệu ao (THỂ TÍCH NƯỚC AO m³), hãy tính tổng lượng dùng theo thể tích ao (hiển thị rõ công thức).
-   - Nếu có [DANH MỤC THUỐC & HÓA CHẤT HIỆN CÓ TRONG KHO], chỉ đối chiếu gọn các mặt hàng liên quan trực tiếp đến biện pháp xử lý: ghi ✅ [CÓ SẴN TRONG KHO - Tồn: X <đơn vị>] hoặc ⚠️ [KHO HIỆN CHƯA CÓ - Cần mua bổ sung]."""
+   - Nếu có [DANH MỤC THUỐC & HÓA CHẤT HIỆN CÓ TRONG KHO], chỉ đối chiếu gọn các mặt hàng liên quan trực tiếp đến biện pháp xử lý: ghi rõ **Có sẵn trong kho** (kèm số lượng tồn và tên trang trại nếu có) hoặc **Kho hiện chưa có** (cần mua bổ sung)."""
 
                 messages = [{"role": "system", "content": system_prompt}]
                 
@@ -332,11 +334,20 @@ NGUYÊN TẮC BẮT BUỘC TUÂN THỦ:
         if not text:
             return ""
         cleaned = re.sub(
-            r'(?:\r?\n)+\s*(?:📖\s*|📚\s*)?(?:Nguồn\s*(?:tham\s*khảo|trích\s*dẫn)?|Tài\s*liệu\s*tham\s*khảo|Cẩm\s*nang\s*tham\s*khảo)[\s\S]*$',
+            r'(?:\r?\n)+\s*(?:📖\s*|📚\s*|🔗\s*)?(?:Nguồn\s*(?:tham\s*khảo|trích\s*dẫn|bài\s*viết)?|Tài\s*liệu\s*tham\s*khảo|Cẩm\s*nang\s*tham\s*khảo)[\s\S]*$',
             '',
             text,
             flags=re.IGNORECASE
         )
+        cleaned = re.sub(r'\s*\(\s*\[[^\]]+\]\(https?://[^)]+\)\s*\)', '', cleaned, flags=re.IGNORECASE)
+        cleaned = re.sub(r'\[([^\]]+)\]\(https?://[^)]+\)', r'\1', cleaned, flags=re.IGNORECASE)
+        cleaned = re.sub(r'(?:✅\s*)?\[CÓ SẴN TRONG KHO([^\]]*)\]', r'**Có sẵn trong kho\1**', cleaned, flags=re.IGNORECASE)
+        cleaned = re.sub(r'(?:⚠️\s*)?\[KHO HIỆN CHƯA CÓ([^\]]*)\]', r'**Kho hiện chưa có\1**', cleaned, flags=re.IGNORECASE)
+        cleaned = re.sub(r'^\s*#{1,6}\s+(.+)$', lambda m: f"**{m.group(1).replace('**', '').strip()}**", cleaned, flags=re.MULTILINE)
+        cleaned = re.sub(r'^\s*[-*_]{3,}\s*$', '', cleaned, flags=re.MULTILINE)
+        cleaned = re.sub(r'^\s*>\s?', '', cleaned, flags=re.MULTILINE)
+        cleaned = re.sub(r'\s+(?:->|=>)\s+', ' → ', cleaned)
+        cleaned = re.sub(r'\n{3,}', '\n\n', cleaned)
         return cleaned.strip()
 
     def _build_fallback_answer(self, question: str, matches: List[Dict[str, Any]], pond_ctx: str) -> str:

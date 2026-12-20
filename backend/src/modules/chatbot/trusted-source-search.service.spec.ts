@@ -526,5 +526,161 @@ describe('ChatbotService – luồng RAG -> Nguồn tin cậy -> NOT_FOUND (bỏ
     expect(result.availablePonds).toEqual(['Ao A1', 'Ao A2']);
     expect(result.message).toContain('Không tìm thấy ao "Ao Z999"');
   });
+
+  it('role TECHNICIAN hỏi cách xử lý tôm lờ đờ + đối chiếu thuốc sẵn trong kho -> nạp kho từ mọi trại được phân công và đi qua RAG/Nguồn tin cậy, KHÔNG liệt kê danh sách ao lỗi', async () => {
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        answer: '',
+        sources: [],
+        hasLocalKnowledge: false,
+        sourceType: 'NONE',
+      }),
+    }) as any;
+
+    const { service, trustedSourceSearch } = makeService({
+      found: true,
+      answer:
+        '**Cách xử lý tôm bị lờ đờ:**\n- Kiểm tra DO, pH, NH3, tăng quạt nước.\n- **Đối chiếu kho:** ✅ [CÓ SẴN TRONG KHO] **Vitamin C** (GrowBest Farm), **Men tiêu hóa BZT** (Hoàng Anh Long).',
+      sources: [
+        {
+          title: 'Xử lý tình trạng tôm lờ đờ bỏ ăn',
+          url: 'https://tepbac.com/tin-tuc/full/tom-lo-do-bo-an.html',
+          domain: 'tepbac.com',
+          sourceName: 'Tép Bạc',
+          snippet: 'Tôm lờ đờ...',
+          kind: 'WEB',
+        },
+      ],
+    });
+
+    (service as any).farmAccess.getAccessibleFarmIds = jest
+      .fn()
+      .mockResolvedValue(['farm-1', 'farm-2']);
+    (service as any).prisma.inventory.findMany = jest.fn().mockResolvedValue([
+      {
+        itemName: 'Vitamin C',
+        category: 'MEDICINE',
+        quantity: 20,
+        unit: 'kg',
+        description: 'Tăng sức đề kháng, giảm stress cho tôm',
+        minThreshold: 5,
+        farm: { name: 'GrowBest Farm' },
+      },
+      {
+        itemName: 'Men tiêu hóa BZT',
+        category: 'MEDICINE',
+        quantity: 15,
+        unit: 'gói',
+        description: 'Xử lý đáy và hỗ trợ tiêu hóa',
+        minThreshold: 3,
+        farm: { name: 'Hoàng Anh Long' },
+      },
+    ]);
+    const dataToolCreate = jest.fn();
+    (service as any).openai = { chat: { completions: { create: dataToolCreate } } };
+
+    const res: any = await service.ask(
+      {
+        question:
+          'nếu tôm bị lờ đờ thì tôi phải làm như thế nào và sử dụng thuốc gì có sẵn ở trong kho',
+      },
+      { userId: 'tech-1', role: 'TECHNICIAN' },
+    );
+
+    expect(dataToolCreate).not.toHaveBeenCalled();
+    expect(trustedSourceSearch.searchAndExtract).toHaveBeenCalledTimes(1);
+    const passedContext = trustedSourceSearch.searchAndExtract.mock.calls[0][1]?.pondRealtimeContext || '';
+    expect(passedContext).toContain('Vitamin C');
+    expect(passedContext).toContain('GrowBest Farm');
+    expect(passedContext).toContain('Men tiêu hóa BZT');
+    expect(passedContext).toContain('Hoàng Anh Long');
+    expect(res.sourceType).toBe('TRUSTED_WEB');
+    expect(res.answer).toContain('Vitamin C');
+    expect(res.answer).not.toContain('chưa tìm thấy bản ghi dữ liệu phù hợp');
+  });
+
+  it('câu hỏi tra cứu kho thuần túy ("trong kho còn những thuốc gì?") vẫn đi qua Tool-Calling', async () => {
+    const { service, trustedSourceSearch } = makeService({ found: false, answer: '', sources: [] });
+    const chatTools = (service as any).chatTools;
+    chatTools.execute = jest.fn().mockResolvedValue({
+      totalItems: 1,
+      items: [{ itemName: 'Yucca', quantity: 10, unit: 'lít' }],
+    });
+    const dataToolCreate = jest
+      .fn()
+      .mockResolvedValueOnce({
+        choices: [
+          {
+            message: {
+              tool_calls: [
+                {
+                  id: 'tc-inv',
+                  type: 'function',
+                  function: { name: 'query_inventory', arguments: '{}' },
+                },
+              ],
+            },
+          },
+        ],
+      })
+      .mockResolvedValueOnce({
+        choices: [{ message: { content: 'Trong kho hiện còn **Yucca**: 10 lít.' } }],
+      });
+    (service as any).openai = { chat: { completions: { create: dataToolCreate } } };
+
+    const res: any = await service.ask(
+      { question: 'trong kho hiện còn những thuốc gì?' },
+      { userId: 'tech-1', role: 'TECHNICIAN' },
+    );
+
+    expect(chatTools.execute).toHaveBeenCalledWith('query_inventory', {}, expect.anything());
+    expect(trustedSourceSearch.searchAndExtract).not.toHaveBeenCalled();
+    expect(res.answer).toContain('Yucca');
+  });
+
+  it('làm sạch ký hiệu thô (###, ---, link inline, [CÓ SẴN TRONG KHO], ->) trong câu trả lời chatbox', async () => {
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        answer: '',
+        sources: [],
+        hasLocalKnowledge: false,
+        sourceType: 'NONE',
+      }),
+    }) as any;
+
+    const { service } = makeService({
+      found: true,
+      answer:
+        '### Cách xử lý tôm lờ đờ\n---\n- Tăng quạt nước -> ổn định DO ([tepbac.com](https://tepbac.com/tin-tuc/123.html?utm_source=openai))\n- Vitamin C: ✅ [CÓ SẴN TRONG KHO] (25 kg)\n- Kháng sinh: ⚠️ [KHO HIỆN CHƯA CÓ]',
+      sources: [
+        {
+          title: 'Xử lý tôm lờ đờ',
+          url: 'https://tepbac.com/tin-tuc/123.html',
+          domain: 'tepbac.com',
+          sourceName: 'Tép Bạc',
+          snippet: '...',
+          kind: 'WEB',
+        },
+      ],
+    });
+
+    const res: any = await service.ask(
+      { question: 'Tôm bị lờ đờ thì xử lí như thế nào' },
+      { userId: 'tech-1', role: 'TECHNICIAN' },
+    );
+
+    expect(res.answer).not.toContain('###');
+    expect(res.answer).not.toContain('---');
+    expect(res.answer).not.toContain('utm_source=openai');
+    expect(res.answer).not.toContain('[CÓ SẴN TRONG KHO]');
+    expect(res.answer).not.toContain('[KHO HIỆN CHƯA CÓ]');
+    expect(res.answer).not.toContain(' -> ');
+    expect(res.answer).toContain('**Cách xử lý tôm lờ đờ**');
+    expect(res.answer).toContain('**Có sẵn trong kho**');
+    expect(res.answer).toContain('**Kho hiện chưa có**');
+    expect(res.answer).toContain(' → ');
+  });
 });
 

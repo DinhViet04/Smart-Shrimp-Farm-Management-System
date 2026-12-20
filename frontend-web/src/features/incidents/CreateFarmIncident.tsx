@@ -7,15 +7,21 @@ import {
   Check,
   Info,
   RefreshCw,
+  Search,
   Send,
   Sparkles,
   Waves,
+  X,
 } from 'lucide-react';
 import {
   incidentService,
   type Incident,
 } from '../../services/incident.service';
-import { pondService, type OverviewPond } from '../../services/pond.service';
+import {
+  pondService,
+  type OverviewFarm,
+  type OverviewPond,
+} from '../../services/pond.service';
 import {
   FARM_INCIDENT_CATEGORIES,
   FARM_INCIDENT_SEVERITIES,
@@ -89,9 +95,13 @@ export default function CreateFarmIncident({
   const [description, setDescription] = useState('');
   const [selfAssign, setSelfAssign] = useState(false);
 
-  // Metadata
+  // Metadata & Pond Filters
+  const [farms, setFarms] = useState<OverviewFarm[]>([]);
   const [ponds, setPonds] = useState<OverviewPond[]>([]);
-  const [farmId, setFarmId] = useState('');
+  const [activePondIds, setActivePondIds] = useState<Set<string>>(() => new Set());
+  const [selectedFarmId, setSelectedFarmId] = useState('');
+  const [pondSearch, setPondSearch] = useState('');
+  const [pondStatusFilter, setPondStatusFilter] = useState<'ALL' | 'ACTIVE' | 'EMPTY'>('ALL');
   const [loadingPonds, setLoadingPonds] = useState(true);
 
   const [saving, setSaving] = useState(false);
@@ -102,22 +112,41 @@ export default function CreateFarmIncident({
     description?: string;
   }>({});
 
-  // Load ponds for location selector
+  // Load farms & ponds for location selector
   useEffect(() => {
     let isMounted = true;
     pondService
       .getOverview()
       .then((overview) => {
         if (!isMounted) return;
+        const farmList = overview?.farms || [];
         const pondList = overview?.ponds || [];
+        const activeIds = new Set(
+          (overview?.crops || [])
+            .filter((c) => c.status === 'ACTIVE')
+            .map((c) => c.pondId),
+        );
+
+        setFarms(farmList);
         setPonds(pondList);
-        if (overview?.farms?.[0]?.id) {
-          setFarmId(overview.farms[0].id);
-        } else if (pondList[0]?.farmId) {
-          setFarmId(pondList[0].farmId);
-        }
-        if (pondList.length > 0 && !selectedPondId) {
-          setSelectedPondId(pondList[0].id);
+        setActivePondIds(activeIds);
+
+        const defaultFarmId =
+          farmList.find((f) => pondList.some((p) => p.farmId === f.id))?.id ||
+          farmList[0]?.id ||
+          pondList[0]?.farmId ||
+          '';
+        setSelectedFarmId((prev) => prev || defaultFarmId);
+
+        const initialPonds = defaultFarmId
+          ? pondList.filter((p) => p.farmId === defaultFarmId)
+          : pondList;
+        const defaultPond =
+          initialPonds.find((p) => activeIds.has(p.id)) ||
+          initialPonds[0] ||
+          pondList[0];
+        if (defaultPond) {
+          setSelectedPondId((prev) => prev || defaultPond.id);
         }
       })
       .catch((err) => {
@@ -130,7 +159,44 @@ export default function CreateFarmIncident({
     return () => {
       isMounted = false;
     };
-  }, [selectedPondId]);
+  }, []);
+
+  // Filtered ponds based on farm, status, and search query
+  const filteredPonds = useMemo(() => {
+    const q = pondSearch.trim().toLowerCase();
+    return ponds.filter((p) => {
+      if (selectedFarmId && selectedFarmId !== 'ALL' && p.farmId !== selectedFarmId) {
+        return false;
+      }
+      const isActive = activePondIds.has(p.id);
+      if (pondStatusFilter === 'ACTIVE' && !isActive) return false;
+      if (pondStatusFilter === 'EMPTY' && isActive) return false;
+      if (q) {
+        const inName = p.name.toLowerCase().includes(q);
+        const inFarm = (p.farm?.name || '').toLowerCase().includes(q);
+        if (!inName && !inFarm) return false;
+      }
+      return true;
+    });
+  }, [ponds, selectedFarmId, pondStatusFilter, pondSearch, activePondIds]);
+
+  // Handle changing farm filter -> auto-select first matching pond in that farm
+  const handleFarmFilterChange = (nextFarmId: string) => {
+    setSelectedFarmId(nextFarmId);
+    const matchingPonds =
+      nextFarmId && nextFarmId !== 'ALL'
+        ? ponds.filter((p) => p.farmId === nextFarmId)
+        : ponds;
+    if (
+      matchingPonds.length > 0 &&
+      !matchingPonds.some((p) => p.id === selectedPondId)
+    ) {
+      const preferred =
+        matchingPonds.find((p) => activePondIds.has(p.id)) || matchingPonds[0];
+      setSelectedPondId(preferred.id);
+    }
+    setFieldErrors((prev) => ({ ...prev, location: '' }));
+  };
 
   // Selected Category
   const selectedCategoryObj = useMemo(() => {
@@ -198,11 +264,18 @@ export default function CreateFarmIncident({
         selfAssign: isManager ? selfAssign : false,
       };
 
+      const resolvedFarmId =
+        locationType === 'pond' && selectedPond?.farmId
+          ? selectedPond.farmId
+          : selectedFarmId && selectedFarmId !== 'ALL'
+          ? selectedFarmId
+          : farms[0]?.id || ponds[0]?.farmId || '';
+
       if (locationType === 'pond' && selectedPondId) {
         payload.pondId = selectedPondId;
       }
-      if (farmId) {
-        payload.farmId = farmId;
+      if (resolvedFarmId) {
+        payload.farmId = resolvedFarmId;
       }
 
       const created = await incidentService.create(payload);
@@ -366,48 +439,197 @@ export default function CreateFarmIncident({
             </button>
           </div>
 
+          {/* Farm Selector (hiển thị khi có nhiều hơn 1 trang trại để tách biệt ao trùng tên & chọn đúng trại cho khu vực chung) */}
+          {farms.length > 1 && (
+            <div className="rounded-2xl border border-slate-200/80 bg-slate-50/70 p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <label className="flex items-center gap-1.5 text-xs font-bold text-slate-700">
+                  <Building2 className="h-3.5 w-3.5 text-blue-600" />
+                  <span>Trang trại</span>
+                </label>
+                <span className="text-[11px] font-medium text-slate-400">
+                  {farms.length} trang trại
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {locationType === 'pond' && (
+                  <button
+                    type="button"
+                    onClick={() => handleFarmFilterChange('ALL')}
+                    className={`px-3 py-1.5 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
+                      selectedFarmId === 'ALL'
+                        ? 'border-blue-600 bg-blue-600 text-white shadow-2xs'
+                        : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300'
+                    }`}
+                  >
+                    Tất cả ({ponds.length} ao)
+                  </button>
+                )}
+                {farms.map((f) => {
+                  const farmPondCount = ponds.filter((p) => p.farmId === f.id).length;
+                  const isActiveFarm =
+                    selectedFarmId === f.id ||
+                    (locationType === 'facility' &&
+                      selectedFarmId === 'ALL' &&
+                      farms[0]?.id === f.id);
+                  return (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => handleFarmFilterChange(f.id)}
+                      className={`px-3 py-1.5 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
+                        isActiveFarm
+                          ? 'border-blue-600 bg-blue-600 text-white shadow-2xs'
+                          : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
+                      }`}
+                    >
+                      {f.name}{' '}
+                      <span
+                        className={
+                          isActiveFarm ? 'text-blue-100 font-medium' : 'text-slate-400 font-medium'
+                        }
+                      >
+                        ({farmPondCount} ao)
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           {/* Conditional location inputs */}
           {locationType === 'pond' ? (
             <div className="space-y-3">
-              <label className="block text-xs font-bold text-slate-700">
-                Chọn Ao nuôi <span className="text-rose-500">*</span>
-              </label>
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <label className="block text-xs font-bold text-slate-700">
+                  Chọn Ao nuôi <span className="text-rose-500">*</span>
+                  {!loadingPonds && ponds.length > 0 && (
+                    <span className="ml-1.5 font-normal text-slate-400">
+                      ({filteredPonds.length} ao)
+                    </span>
+                  )}
+                </label>
+
+                {/* Thanh tìm kiếm & lọc trạng thái ao */}
+                {!loadingPonds && ponds.length > 4 && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-0.5 text-[11px] font-semibold">
+                      {(
+                        [
+                          { id: 'ALL', label: 'Tất cả' },
+                          { id: 'ACTIVE', label: 'Đang nuôi' },
+                          { id: 'EMPTY', label: 'Ao trống' },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setPondStatusFilter(opt.id)}
+                          className={`px-2.5 py-1 rounded-lg transition-all cursor-pointer ${
+                            pondStatusFilter === opt.id
+                              ? 'bg-white text-slate-900 shadow-2xs font-bold'
+                              : 'text-slate-500 hover:text-slate-700'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="relative flex-1 sm:flex-initial sm:w-52">
+                      <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
+                      <input
+                        type="text"
+                        value={pondSearch}
+                        onChange={(e) => setPondSearch(e.target.value)}
+                        placeholder="Tìm tên ao (VD: Ao A1)..."
+                        className="w-full rounded-xl border border-slate-200 bg-slate-50/70 pl-8 pr-7 py-1.5 text-xs text-slate-800 placeholder:text-slate-400 focus:bg-white focus:border-blue-500 focus:outline-none"
+                      />
+                      {pondSearch && (
+                        <button
+                          type="button"
+                          onClick={() => setPondSearch('')}
+                          className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                          title="Xóa tìm kiếm"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+
               {loadingPonds ? (
                 <div className="flex items-center gap-2 text-xs text-slate-500 py-2">
                   <RefreshCw className="h-4 w-4 animate-spin" />
                   Đang tải danh sách ao...
                 </div>
-              ) : ponds.length > 0 ? (
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                  {ponds.map((p) => {
+              ) : ponds.length === 0 ? (
+                <p className="text-xs text-amber-700 bg-amber-50 p-3 rounded-xl border border-amber-200">
+                  Không tìm thấy danh sách ao nuôi. Sự cố sẽ được ghi nhận cho toàn trang trại.
+                </p>
+              ) : filteredPonds.length === 0 ? (
+                <div className="flex items-center justify-between gap-3 text-xs text-slate-600 bg-slate-50 p-3.5 rounded-2xl border border-dashed border-slate-200">
+                  <span>Không tìm thấy ao nuôi phù hợp với bộ lọc hiện tại.</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPondSearch('');
+                      setPondStatusFilter('ALL');
+                    }}
+                    className="font-bold text-blue-600 hover:underline shrink-0 cursor-pointer"
+                  >
+                    Đặt lại lọc
+                  </button>
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 max-h-72 overflow-y-auto pr-1">
+                  {filteredPonds.map((p) => {
                     const isSelected = selectedPondId === p.id;
+                    const hasActiveCrop = activePondIds.has(p.id);
+                    const showFarmSub = farms.length > 1 && selectedFarmId === 'ALL' && p.farm?.name;
                     return (
                       <button
                         key={p.id}
                         type="button"
-                        onClick={() => setSelectedPondId(p.id)}
+                        onClick={() => {
+                          setSelectedPondId(p.id);
+                          setFieldErrors((prev) => ({ ...prev, location: '' }));
+                        }}
                         className={`p-3 rounded-2xl border text-left transition-all cursor-pointer ${
                           isSelected
                             ? 'border-blue-600 bg-blue-600 text-white shadow-xs font-bold'
                             : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-slate-300 hover:bg-white'
                         }`}
                       >
-                        <div className="text-sm font-bold truncate">{p.name}</div>
+                        <div className="flex items-center justify-between gap-1.5">
+                          <div className="text-sm font-bold truncate">{p.name}</div>
+                          <span
+                            className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
+                              isSelected
+                                ? 'bg-white/20 text-white'
+                                : hasActiveCrop
+                                ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                : 'bg-slate-200/70 text-slate-500'
+                            }`}
+                          >
+                            {hasActiveCrop ? 'Đang nuôi' : 'Trống'}
+                          </span>
+                        </div>
                         <div
                           className={`text-[11px] truncate mt-0.5 ${
                             isSelected ? 'text-blue-100' : 'text-slate-400'
                           }`}
                         >
-                          {p.areaSize ? `${p.areaSize} m²` : 'Ao nuôi'}
+                          {showFarmSub ? `${p.farm?.name} · ` : ''}
+                          {p.areaSize ? `${p.areaSize.toLocaleString('vi-VN')} m²` : 'Ao nuôi'}
                         </div>
                       </button>
                     );
                   })}
                 </div>
-              ) : (
-                <p className="text-xs text-amber-700 bg-amber-50 p-3 rounded-xl border border-amber-200">
-                  Không tìm thấy danh sách ao nuôi. Sự cố sẽ được ghi nhận cho toàn trang trại.
-                </p>
               )}
               {fieldErrors.location && (
                 <p className="text-xs text-rose-600 font-bold">{fieldErrors.location}</p>

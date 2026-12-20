@@ -69,7 +69,6 @@ export default function FarmChatGroupView() {
   const [chatFilter, setChatFilter] = useState<'ALL' | 'FARM_GROUP' | 'DIRECT'>('ALL');
   const [unreadCounts, setUnreadCounts] = useState<Record<string, number>>({});
   const [showMemberPanel, setShowMemberPanel] = useState(true);
-  const [showDirectPicker, setShowDirectPicker] = useState(false);
   const [startingDirectId, setStartingDirectId] = useState<string | null>(null);
 
   // Add member form state (for Farm Manager)
@@ -630,42 +629,6 @@ export default function FarmChatGroupView() {
     return group.farm?.name || group.name;
   };
 
-  // Danh sách đồng nghiệp cùng trang trại để mở chat riêng nhanh
-  const colleagues = React.useMemo(() => {
-    const map = new Map<
-      string,
-      {
-        userId: string;
-        fullName: string;
-        email: string;
-        role: string;
-        farmNames: string[];
-      }
-    >();
-    groups.forEach((g) => {
-      if (g.type === 'DIRECT') return;
-      const farmLabel = g.farm?.name || g.name;
-      (g.members || []).forEach((m) => {
-        if (!m.userId || m.userId === currentUserId) return;
-        const existing = map.get(m.userId);
-        if (existing) {
-          if (farmLabel && !existing.farmNames.includes(farmLabel)) {
-            existing.farmNames.push(farmLabel);
-          }
-        } else {
-          map.set(m.userId, {
-            userId: m.userId,
-            fullName: m.user?.fullName || m.user?.email || 'Thành viên',
-            email: m.user?.email || '',
-            role: m.user?.role || m.role,
-            farmNames: farmLabel ? [farmLabel] : [],
-          });
-        }
-      });
-    });
-    return Array.from(map.values());
-  }, [groups, currentUserId]);
-
   const handleStartDirectChat = async (targetUserId: string) => {
     if (!targetUserId || targetUserId === currentUserId) return;
     setStartingDirectId(targetUserId);
@@ -683,7 +646,6 @@ export default function FarmChatGroupView() {
         );
       });
       setSelectedGroupId(dmGroup.id);
-      setShowDirectPicker(false);
     } catch (err: any) {
       setMessageError(err.message || 'Không thể mở cuộc trò chuyện riêng.');
     } finally {
@@ -782,15 +744,7 @@ export default function FarmChatGroupView() {
 )}
               </div>
             </div>
-            <div className="flex items-center gap-1">
-              <button
-                onClick={() => setShowDirectPicker(true)}
-                title="Nhắn riêng cho thành viên"
-                className="px-2 py-1.5 text-xs font-bold text-indigo-600 bg-indigo-50 hover:bg-indigo-100 rounded-lg transition-colors flex items-center gap-1 cursor-pointer"
-              >
-                <MessageCircle className="w-3.5 h-3.5" />
-                {!isCompact && <span>Nhắn riêng</span>}
-              </button>
+            <div className="flex items-center gap-1 flex-shrink-0">
               <button
                 onClick={() => void fetchGroups(true)}
                 title="Làm mới danh sách"
@@ -1422,81 +1376,6 @@ export default function FarmChatGroupView() {
                 </div>
               );
             })}
-          </div>
-        </div>
-      )}
-
-      {/* Modal chọn đồng nghiệp để nhắn riêng */}
-      {showDirectPicker && (
-        <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl border border-slate-200 shadow-xl w-full max-w-md overflow-hidden">
-            <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <div className="w-8 h-8 rounded-xl bg-indigo-100 text-indigo-600 flex items-center justify-center">
-                  <MessageCircle className="w-4 h-4" />
-                </div>
-                <div>
-                  <h3 className="text-sm font-black text-slate-800">
-                    Nhắn tin riêng
-                  </h3>
-                  {!isCompact && (
-<p className="text-[11px] text-slate-500">
-                    Chọn thành viên cùng trang trại để trao đổi nghiệp vụ riêng
-                  </p>
-)}
-                </div>
-              </div>
-              <button
-                onClick={() => setShowDirectPicker(false)}
-                className="p-1.5 text-slate-400 hover:text-slate-600 hover:bg-slate-100 rounded-lg cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="max-h-80 overflow-y-auto p-3 space-y-2">
-              {colleagues.length === 0 ? (
-                <p className="text-center text-xs text-slate-500 py-8">
-                  Chưa có thành viên nào khác trong các trang trại của bạn.
-                </p>
-              ) : (
-                colleagues.map((person) => (
-                  <button
-                    key={person.userId}
-                    onClick={() => void handleStartDirectChat(person.userId)}
-                    disabled={startingDirectId === person.userId}
-                    className="w-full p-3 rounded-2xl border border-slate-100 hover:border-indigo-200 hover:bg-indigo-50/40 transition-all flex items-center justify-between gap-3 text-left cursor-pointer disabled:opacity-60"
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <div className="w-9 h-9 rounded-xl bg-indigo-100 text-indigo-700 flex items-center justify-center flex-shrink-0">
-                        <User className="w-4 h-4" />
-                      </div>
-                      <div className="min-w-0">
-                        <p className="text-xs font-bold text-slate-800 truncate">
-                          {person.fullName}
-                        </p>
-                        {!isCompact && (
-<p className="text-[11px] text-slate-400 truncate">
-                          {person.email}
-                        </p>
-)}
-                        <div className="flex items-center gap-1.5 mt-1 flex-wrap">
-                          {getRoleBadge(person.role)}
-                          {person.farmNames.length > 0 && (
-                            <span className="text-[10px] text-slate-500 truncate">
-                              • {person.farmNames.join(', ')}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-                    <span className="text-xs font-bold text-indigo-600 flex-shrink-0">
-                      {startingDirectId === person.userId ? 'Đang mở...' : 'Nhắn ngay'}
-                    </span>
-                  </button>
-                ))
-              )}
-            </div>
           </div>
         </div>
       )}

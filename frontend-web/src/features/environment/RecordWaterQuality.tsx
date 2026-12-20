@@ -67,17 +67,129 @@ type WQStatus = 'optimal' | 'warning' | 'danger' | null;
 
 // ─── Water quality status evaluation logic ───────────────────────────────────
 
-// Khoảng chấp nhận nhập liệu (min – max thực tế). Ngoài khoảng → báo lỗi dưới ô nhập.
-const ACCEPT_RANGE: Record<string, { min: number; max: number; msg: string }> = {
-  temperature: { min: 15, max: 38, msg: 'Nhiệt độ chỉ chấp nhận trong khoảng 15°C – 38°C' },
-  ph: { min: 5.5, max: 10, msg: 'pH chỉ chấp nhận trong khoảng 5,5 – 10,0' },
-  dissolvedOxygen: { min: 0, max: 20, msg: 'DO chỉ chấp nhận trong khoảng 0 – 20 mg/L' },
-  salinity: { min: 0, max: 45, msg: 'Độ mặn chỉ chấp nhận trong khoảng 0‰ – 45‰' },
-  transparency: { min: 5, max: 100, msg: 'Độ trong chỉ chấp nhận trong khoảng 5 cm – 100 cm' },
-  nh3: { min: 0, max: 5, msg: 'NH₃ chỉ chấp nhận trong khoảng 0 – 5,0 mg/L' },
-  h2s: { min: 0, max: 2, msg: 'H₂S chỉ chấp nhận trong khoảng 0 – 2,0 mg/L' },
-  alkalinity: { min: 20, max: 350, msg: 'Độ kiềm chỉ chấp nhận trong khoảng 20 – 350 mg/L' },
+// Khoảng chấp nhận nhập liệu (min – max thực tế & số chữ số thập phân khớp DB).
+const ACCEPT_RANGE: Record<
+  string,
+  { min: number; max: number; decimals: number; rangeLabel: string; required: boolean; msg: string }
+> = {
+  temperature: {
+    min: 15,
+    max: 38,
+    decimals: 2,
+    rangeLabel: '15 – 38°C',
+    required: true,
+    msg: 'Nhiệt độ chỉ chấp nhận trong khoảng 15°C – 38°C',
+  },
+  ph: {
+    min: 5.5,
+    max: 10,
+    decimals: 2,
+    rangeLabel: '5,5 – 10,0',
+    required: true,
+    msg: 'pH chỉ chấp nhận trong khoảng 5,5 – 10,0',
+  },
+  dissolvedOxygen: {
+    min: 0,
+    max: 20,
+    decimals: 2,
+    rangeLabel: '0 – 20 mg/L',
+    required: true,
+    msg: 'DO chỉ chấp nhận trong khoảng 0 – 20 mg/L',
+  },
+  salinity: {
+    min: 0,
+    max: 45,
+    decimals: 2,
+    rangeLabel: '0 – 45‰',
+    required: true,
+    msg: 'Độ mặn chỉ chấp nhận trong khoảng 0‰ – 45‰',
+  },
+  transparency: {
+    min: 5,
+    max: 100,
+    decimals: 2,
+    rangeLabel: '5 – 100 cm',
+    required: true,
+    msg: 'Độ trong chỉ chấp nhận trong khoảng 5 cm – 100 cm',
+  },
+  nh3: {
+    min: 0,
+    max: 5,
+    decimals: 3,
+    rangeLabel: '0 – 5,0 mg/L',
+    required: true,
+    msg: 'NH₃ chỉ chấp nhận trong khoảng 0 – 5,0 mg/L',
+  },
+  h2s: {
+    min: 0,
+    max: 2,
+    decimals: 3,
+    rangeLabel: '0 – 2,0 mg/L',
+    required: false,
+    msg: 'H₂S chỉ chấp nhận trong khoảng 0 – 2,0 mg/L',
+  },
+  alkalinity: {
+    min: 20,
+    max: 350,
+    decimals: 2,
+    rangeLabel: '20 – 350 mg/L',
+    required: true,
+    msg: 'Độ kiềm chỉ chấp nhận trong khoảng 20 – 350 mg/L',
+  },
 };
+
+/**
+ * Chuẩn hóa & khóa trần nhập liệu ngay khi gõ/dán:
+ * - Chặn dấu âm (-), dấu (+), ký tự khoa học (e/E), chữ cái, nhiều dấu chấm.
+ * - Tự đổi dấu phẩy (,) thành dấu chấm (.).
+ * - Khóa số chữ số thập phân tối đa theo từng chỉ số (2 hoặc 3 số lẻ).
+ * - Chặn cứng không cho gõ vượt trần max (VD: không thể gõ 100 hay 10000).
+ */
+function sanitizeWaterInput(
+  key: string,
+  raw: string,
+  prev: string,
+): { text: string; blockedError: string | null } {
+  const r = ACCEPT_RANGE[key];
+  if (!r) return { text: raw, blockedError: null };
+  if (raw === '') return { text: '', blockedError: null };
+
+  let clean = raw.replace(/,/g, '.').trim();
+  if (!/^\d*\.?\d*$/.test(clean)) {
+    return { text: prev, blockedError: null };
+  }
+  if (clean.startsWith('.')) {
+    clean = `0${clean}`;
+  }
+  if (/^0\d/.test(clean)) {
+    clean = clean.replace(/^0+(?=\d)/, '');
+  }
+
+  const dotIdx = clean.indexOf('.');
+  if (dotIdx !== -1 && clean.length - dotIdx - 1 > r.decimals) {
+    return {
+      text: prev,
+      blockedError: `Tối đa ${r.decimals} chữ số thập phân`,
+    };
+  }
+
+  // Luôn cho phép xóa bớt ký tự nếu ô trước đó đang vượt ngưỡng
+  const isDeleting = clean.length < prev.length;
+  const num = Number(clean);
+  if (!isDeleting && !Number.isNaN(num) && num > r.max) {
+    return {
+      text: prev,
+      blockedError: r.msg,
+    };
+  }
+
+  return { text: clean, blockedError: null };
+}
+
+function toLocalDateTimeValue(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
 
 function inAcceptRange(key: string, v: number | null): v is number {
   const r = ACCEPT_RANGE[key];
@@ -152,10 +264,17 @@ function getWaterColorStatus(v: string): WQStatus {
   return 'warning';
 }
 
-function validateField(name: string, v: number | null): string | null {
-  if (v === null || isNaN(v as number)) return 'Vui lòng nhập giá trị hợp lệ';
+function validateField(name: string, rawText: string, v: number | null): string | null {
   const r = ACCEPT_RANGE[name];
   if (!r) return null;
+  if (rawText.trim() === '') {
+    return r.required ? 'Vui lòng nhập giá trị hợp lệ' : null;
+  }
+  if (v === null || isNaN(v)) return 'Vui lòng nhập giá trị hợp lệ';
+  const dotIdx = rawText.replace(',', '.').indexOf('.');
+  if (dotIdx !== -1 && rawText.length - dotIdx - 1 > r.decimals) {
+    return `Tối đa ${r.decimals} chữ số thập phân`;
+  }
   return v < r.min || v > r.max ? r.msg : null;
 }
 
@@ -200,6 +319,7 @@ interface ParameterFieldProps {
   value: string;
   icon: React.ReactNode;
   onChange: (key: string, val: string) => void;
+  onBlur: (key: string) => void;
   error: string | null;
   status: WQStatus;
   placeholder?: string;
@@ -207,16 +327,24 @@ interface ParameterFieldProps {
 }
 
 function ParameterField({
-  label, unit, fieldKey, value, icon, onChange, error, status, placeholder, hint,
+  label, unit, fieldKey, value, icon, onChange, onBlur, error, status, placeholder, hint,
 }: ParameterFieldProps) {
   const statusRing = status ? STATUS_CONFIG[status].ring : 'focus:ring-indigo-500/20 focus:border-indigo-500';
+  const rule = ACCEPT_RANGE[fieldKey];
   return (
     <div>
       {/* Label row */}
       <div className="flex items-center justify-between mb-1.5">
         <label className="flex items-center gap-2 text-sm font-semibold text-slate-700">
           <span className="text-indigo-600">{icon}</span>
-          {label}
+          <span>
+            {label}
+            {rule?.required ? (
+              <span className="text-red-500 ml-0.5">*</span>
+            ) : (
+              <span className="text-slate-400 text-xs font-normal ml-1">(tùy chọn)</span>
+            )}
+          </span>
           {unit && <span className="text-slate-400 font-normal">({unit})</span>}
         </label>
         <StatusBadge status={status} />
@@ -224,11 +352,12 @@ function ParameterField({
 
       {/* Input */}
       <input
-        type="number"
+        type="text"
         inputMode="decimal"
-        step="any"
+        autoComplete="off"
         value={value}
         onChange={(e) => onChange(fieldKey, e.target.value)}
+        onBlur={() => onBlur(fieldKey)}
         placeholder={placeholder ?? `vd: 0.0`}
         className={`
           w-full px-4 py-2.5 rounded-xl border text-sm font-medium transition-all outline-none
@@ -240,16 +369,19 @@ function ParameterField({
       />
 
       {/* Hint & Error row */}
-      {/* Chỉ hiện ngưỡng tối ưu sau khi đã nhập giá trị hợp lệ */}
-      {hint && status && (
-        <p className="mt-1 text-[11px] text-emerald-700/80 font-semibold">
-          Tối ưu: {hint}
-        </p>
-      )}
-      {error && (
+      {error ? (
         <p className="mt-1 text-xs text-red-600 flex items-center gap-1 font-medium">
           <AlertCircle className="w-3 h-3 flex-shrink-0" />
           {error}
+        </p>
+      ) : (
+        <p className="mt-1 text-[11px] text-slate-400 font-medium flex flex-wrap items-center gap-x-2">
+          {rule && <span>Giới hạn: {rule.rangeLabel}</span>}
+          {hint && (
+            <span className={status ? 'text-emerald-700/80 font-semibold' : 'text-slate-400'}>
+              • Tối ưu: {hint}
+            </span>
+          )}
         </p>
       )}
     </div>
@@ -399,6 +531,7 @@ export default function RecordWaterQuality({
 
   const [form, setForm] = useState(INITIAL_FORM);
   const [errors, setErrors] = useState<Partial<Record<FormKey, string>>>({});
+  const [recordTimeError, setRecordTimeError] = useState<string | null>(null);
 
   // ── Weather & AI state ──────────────────────────────────────────────────────
   const [weather, setWeather] = useState<WeatherInfo | null>(null);
@@ -571,13 +704,68 @@ export default function RecordWaterQuality({
   }, [selectedFarmId, fetchWeather]);
 
   // ── Handlers ─────────────────────────────────────────────────────────────────
+  const selectedActiveCrop = useMemo(
+    () => activeCrops.find((c) => c.id === selectedCropId) || null,
+    [activeCrops, selectedCropId],
+  );
+
+  const validateRecordTime = useCallback(
+    (val: string): string | null => {
+      if (!val) return 'Vui lòng chọn thời gian đo';
+      const ts = new Date(val).getTime();
+      if (Number.isNaN(ts)) return 'Thời gian đo không hợp lệ';
+      if (ts > Date.now() + 5 * 60 * 1000) {
+        return 'Thời gian đo không được lớn hơn thời điểm hiện tại';
+      }
+      if (selectedActiveCrop?.startDate) {
+        const cropStart = new Date(selectedActiveCrop.startDate);
+        cropStart.setHours(0, 0, 0, 0);
+        if (ts < cropStart.getTime()) {
+          return `Thời gian đo không được trước ngày thả vụ (${cropStart.toLocaleDateString('vi-VN')})`;
+        }
+      }
+      return null;
+    },
+    [selectedActiveCrop],
+  );
+
+  const handleRecordTimeChange = useCallback(
+    (val: string) => {
+      setRecordTime(val);
+      setRecordTimeError(validateRecordTime(val));
+    },
+    [validateRecordTime],
+  );
+
   const handleChange = useCallback((key: string, val: string) => {
-    setForm((prev) => ({ ...prev, [key]: val }));
-    // Báo ngay dưới ô nhập nếu giá trị nằm ngoài khoảng chấp nhận
-    const num = val.trim() === '' ? null : Number(val);
-    const rangeError = num !== null && ACCEPT_RANGE[key] ? validateField(key, num) : null;
-    setErrors((prev) => ({ ...prev, [key]: rangeError ?? undefined }));
+    if (!ACCEPT_RANGE[key]) {
+      setForm((prev) => ({ ...prev, [key]: val }));
+      return;
+    }
+    setForm((prev) => {
+      const prevVal = prev[key as FormKey];
+      const { text, blockedError } = sanitizeWaterInput(key, val, prevVal);
+      if (blockedError) {
+        setErrors((ePrev) => ({ ...ePrev, [key]: blockedError }));
+        return prev;
+      }
+      // Khi đang gõ dở (VD gõ "2" để chuẩn bị gõ "28"), không báo lỗi < min ngay giữa chừng;
+      // chỉ xóa lỗi cũ nếu giá trị đã nằm trong khoảng hợp lệ hoặc đang gõ tiếp.
+      setErrors((ePrev) => ({ ...ePrev, [key]: undefined }));
+      return { ...prev, [key]: text };
+    });
   }, []);
+
+  const handleBlur = useCallback(
+    (key: string) => {
+      if (!ACCEPT_RANGE[key]) return;
+      const raw = form[key as FormKey];
+      const n = raw.trim() === '' ? null : parseFloat(raw);
+      const err = raw.trim() === '' && !ACCEPT_RANGE[key].required ? null : validateField(key, raw, n);
+      setErrors((prev) => ({ ...prev, [key]: err ?? undefined }));
+    },
+    [form],
+  );
 
   const handleRefreshAi = () => {
     setIsRefreshingAi(true);
@@ -753,7 +941,7 @@ export default function RecordWaterQuality({
         salinity: parseFloat(form.salinity),
         alkalinity: parseFloat(form.alkalinity),
         nh3: parseFloat(form.nh3),
-        h2s: parseFloat(form.h2s),
+        ...(form.h2s.trim() !== '' ? { h2s: parseFloat(form.h2s) } : {}),
         transparency: parseFloat(form.transparency),
         waterColor: form.waterColor || undefined,
         note: form.note || undefined,
@@ -813,11 +1001,13 @@ export default function RecordWaterQuality({
       'temperature', 'ph', 'dissolvedOxygen', 'salinity', 'alkalinity', 'nh3', 'h2s', 'transparency',
     ];
     numericKeys.forEach((k) => {
-      const err = validateField(k, numVal(k));
+      const err = validateField(k, form[k], numVal(k));
       if (err) newErrors[k] = err;
     });
+    const timeErr = validateRecordTime(recordTime);
+    setRecordTimeError(timeErr);
     setErrors(newErrors);
-    return Object.keys(newErrors).length === 0;
+    return Object.keys(newErrors).length === 0 && !timeErr;
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -1117,9 +1307,24 @@ export default function RecordWaterQuality({
                   <input
                     type="datetime-local"
                     value={recordTime}
-                    onChange={(e) => setRecordTime(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-slate-50/50 text-xs sm:text-sm font-medium text-slate-800 outline-none hover:bg-white hover:border-slate-300 focus:bg-white focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/10 transition-all"
+                    max={toLocalDateTimeValue(new Date())}
+                    min={
+                      selectedActiveCrop?.startDate
+                        ? toLocalDateTimeValue(new Date(selectedActiveCrop.startDate))
+                        : undefined
+                    }
+                    onChange={(e) => handleRecordTimeChange(e.target.value)}
+                    className={`w-full px-3 py-2 rounded-xl border text-xs sm:text-sm font-medium text-slate-800 outline-none transition-all ${
+                      recordTimeError
+                        ? 'border-red-300 bg-red-50/50 focus:border-red-400 focus:ring-4 focus:ring-red-500/10'
+                        : 'border-slate-200 bg-slate-50/50 hover:bg-white hover:border-slate-300 focus:bg-white focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/10'
+                    }`}
                   />
+                  {recordTimeError && (
+                    <p className="mt-1 text-[11px] text-red-600 font-semibold">
+                      {recordTimeError}
+                    </p>
+                  )}
                 </div>
               </div>
             </div>
@@ -1156,10 +1361,11 @@ export default function RecordWaterQuality({
                   value={form.ph}
                   icon={<FlaskConical className="w-4 h-4" />}
                   onChange={handleChange}
+                  onBlur={handleBlur}
                   error={errors.ph ?? null}
                   status={status.ph}
                   placeholder="vd: 8.3"
-                  hint="8.2 – 8.5 (chấp nhận 7.5 – 8.5)"
+                  hint="7.5 – 8.5"
                 />
                 <ParameterField
                   label="Nhiệt độ"
@@ -1168,10 +1374,11 @@ export default function RecordWaterQuality({
                   value={form.temperature}
                   icon={<Thermometer className="w-4 h-4" />}
                   onChange={handleChange}
+                  onBlur={handleBlur}
                   error={errors.temperature ?? null}
                   status={status.temperature}
                   placeholder="vd: 28.5"
-                  hint="25°C – 30°C"
+                  hint="25 – 30°C"
                 />
                 <ParameterField
                   label="Độ mặn"
@@ -1180,6 +1387,7 @@ export default function RecordWaterQuality({
                   value={form.salinity}
                   icon={<Waves className="w-4 h-4" />}
                   onChange={handleChange}
+                  onBlur={handleBlur}
                   error={errors.salinity ?? null}
                   status={status.salinity}
                   placeholder="vd: 18"
@@ -1192,6 +1400,7 @@ export default function RecordWaterQuality({
                   value={form.transparency}
                   icon={<Beaker className="w-4 h-4" />}
                   onChange={handleChange}
+                  onBlur={handleBlur}
                   error={errors.transparency ?? null}
                   status={status.transparency}
                   placeholder="vd: 30"
@@ -1204,10 +1413,11 @@ export default function RecordWaterQuality({
                   value={form.nh3}
                   icon={<FlaskConical className="w-4 h-4" />}
                   onChange={handleChange}
+                  onBlur={handleBlur}
                   error={errors.nh3 ?? null}
                   status={status.nh3}
                   placeholder="vd: 0.15"
-                  hint="≤ 0.3 mg/L (tốt nhất < 0.1)"
+                  hint="≤ 0.3 mg/L"
                 />
                 <ParameterField
                   label="H₂S"
@@ -1216,6 +1426,7 @@ export default function RecordWaterQuality({
                   value={form.h2s}
                   icon={<FlaskConical className="w-4 h-4" />}
                   onChange={handleChange}
+                  onBlur={handleBlur}
                   error={errors.h2s ?? null}
                   status={status.h2s}
                   placeholder="vd: 0.01"
@@ -1228,6 +1439,7 @@ export default function RecordWaterQuality({
                   value={form.alkalinity}
                   icon={<Beaker className="w-4 h-4" />}
                   onChange={handleChange}
+                  onBlur={handleBlur}
                   error={errors.alkalinity ?? null}
                   status={status.alkalinity}
                   placeholder="vd: 120"
@@ -1240,6 +1452,7 @@ export default function RecordWaterQuality({
                   value={form.dissolvedOxygen}
                   icon={<Wind className="w-4 h-4" />}
                   onChange={handleChange}
+                  onBlur={handleBlur}
                   error={errors.dissolvedOxygen ?? null}
                   status={status.dissolvedOxygen}
                   placeholder="vd: 5.2"

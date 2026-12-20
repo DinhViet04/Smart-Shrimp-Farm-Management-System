@@ -58,10 +58,18 @@ export class WaterQualityService {
 
     await this.farmAccess.assertCanAccessFarm(user, pond.farmId);
 
+    const parsedRecordTime = new Date(dto.recordTime);
+    if (Number.isNaN(parsedRecordTime.getTime())) {
+      throw new BadRequestException('Thời gian đo không hợp lệ');
+    }
+    if (parsedRecordTime.getTime() > Date.now() + 10 * 60 * 1000) {
+      throw new BadRequestException('Thời gian đo không được ở tương lai');
+    }
+
     const record = await this.prisma.waterQualityRecord.create({
       data: {
         pondId: dto.pondId,
-        recordTime: new Date(dto.recordTime),
+        recordTime: parsedRecordTime,
         temperature: dto.temperature,
         ph: dto.ph,
         dissolvedOxygen: dto.dissolvedOxygen,

@@ -21,7 +21,11 @@ import {
   type Incident,
   type IncidentTechnician,
 } from '../../services/incident.service';
-import { pondService, type OverviewPond } from '../../services/pond.service';
+import {
+  pondService,
+  type OverviewFarm,
+  type OverviewPond,
+} from '../../services/pond.service';
 import LoadingMotion from '../../components/LoadingMotion';
 import CreateFarmIncident from './CreateFarmIncident';
 import {
@@ -78,8 +82,10 @@ export default function FarmIncidentDashboard({
   const [notice, setNotice] = useState('');
 
   // Metadata filter states
+  const [farms, setFarms] = useState<OverviewFarm[]>([]);
   const [ponds, setPonds] = useState<OverviewPond[]>([]);
   const [farmId, setFarmId] = useState('');
+  const [selectedFarmFilter, setSelectedFarmFilter] = useState('');
   const [selectedPondId, setSelectedPondId] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('');
   const [selectedSeverity, setSelectedSeverity] = useState('');
@@ -120,6 +126,7 @@ export default function FarmIncidentDashboard({
       .getOverview()
       .then((overview) => {
         if (!isMounted) return;
+        setFarms(overview?.farms || []);
         setPonds(overview?.ponds || []);
         if (overview?.farms?.[0]?.id) {
           setFarmId(overview.farms[0].id);
@@ -141,6 +148,7 @@ export default function FarmIncidentDashboard({
     try {
       const filters: Parameters<typeof incidentService.getAll>[0] = {
         size: 400,
+        farmId: selectedFarmFilter || undefined,
         pondId: selectedPondId || undefined,
       };
 
@@ -161,7 +169,7 @@ export default function FarmIncidentDashboard({
     } finally {
       setLoading(false);
     }
-  }, [selectedPondId, isFarmer]);
+  }, [selectedFarmFilter, selectedPondId, isFarmer]);
 
   // Realtime: tự tải lại khi dữ liệu liên quan thay đổi trên server
   useRealtimeRefresh(['incidents'], () => {
@@ -302,6 +310,12 @@ export default function FarmIncidentDashboard({
         item.description
       );
 
+      // Farm filter
+      if (selectedFarmFilter) {
+        const incFarmId = item.crop?.pond?.farm?.id || item.crop?.pond?.farmId;
+        if (incFarmId !== selectedFarmFilter) return false;
+      }
+
       // Pond filter
       if (selectedPondId && item.crop?.pond?.id !== selectedPondId) return false;
 
@@ -336,7 +350,7 @@ export default function FarmIncidentDashboard({
 
       return true;
     });
-  }, [roleScopedIncidents, selectedPondId, selectedCategory, selectedSeverity, searchQuery]);
+  }, [roleScopedIncidents, selectedFarmFilter, selectedPondId, selectedCategory, selectedSeverity, searchQuery]);
 
   // Tab grouping
   const openIncidents = useMemo(() => {
@@ -384,11 +398,18 @@ export default function FarmIncidentDashboard({
     return { pendingCount, treatingCount, resolvedCount, criticalCount, total: list.length };
   }, [roleScopedIncidents]);
 
+  // Ponds filtered by selected farm in toolbar
+  const toolbarPonds = useMemo(() => {
+    if (!selectedFarmFilter) return ponds;
+    return ponds.filter((p) => p.farmId === selectedFarmFilter);
+  }, [ponds, selectedFarmFilter]);
+
   // Reset filters
   const hasActiveFilters = Boolean(
-    selectedPondId || selectedCategory || selectedSeverity || searchQuery.trim()
+    selectedFarmFilter || selectedPondId || selectedCategory || selectedSeverity || searchQuery.trim()
   );
   const handleResetFilters = () => {
+    setSelectedFarmFilter('');
     setSelectedPondId('');
     setSelectedCategory('');
     setSelectedSeverity('');
@@ -925,17 +946,44 @@ export default function FarmIncidentDashboard({
 
         {/* Dropdown Filters */}
         <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100 text-xs">
+          {/* Trang trại filter (khi có nhiều hơn 1 trang trại) */}
+          {farms.length > 1 && (
+            <select
+              value={selectedFarmFilter}
+              onChange={(e) => {
+                const nextFarm = e.target.value;
+                setSelectedFarmFilter(nextFarm);
+                if (nextFarm && selectedPondId) {
+                  const pond = ponds.find((p) => p.id === selectedPondId);
+                  if (pond && pond.farmId !== nextFarm) {
+                    setSelectedPondId('');
+                  }
+                }
+              }}
+              className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs text-slate-700 focus:outline-none focus:border-amber-500"
+            >
+              <option value="">Tất cả trang trại</option>
+              {farms.map((f) => (
+                <option key={f.id} value={f.id}>
+                  {f.name}
+                </option>
+              ))}
+            </select>
+          )}
+
           {/* Ao nuôi filter */}
-          {ponds.length > 0 && (
+          {toolbarPonds.length > 0 && (
             <select
               value={selectedPondId}
               onChange={(e) => setSelectedPondId(e.target.value)}
               className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs text-slate-700 focus:outline-none focus:border-amber-500"
             >
               <option value="">Tất cả ao nuôi</option>
-              {ponds.map((p) => (
+              {toolbarPonds.map((p) => (
                 <option key={p.id} value={p.id}>
-                  {p.name}
+                  {farms.length > 1 && !selectedFarmFilter && p.farm?.name
+                    ? `${p.name} — ${p.farm.name}`
+                    : p.name}
                 </option>
               ))}
             </select>

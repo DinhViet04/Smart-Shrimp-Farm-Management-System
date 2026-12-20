@@ -28,42 +28,56 @@ interface FieldDef {
 
 const between = (v: number, a: number, b: number) => v >= a && v <= b;
 
-/** Ngưỡng & giới hạn khớp backend (water-quality-status.ts, water-record-agent.service.ts) */
+/** Ngưỡng & giới hạn khớp 100% với backend (CreateWaterQualityDto, water-quality-status.ts, water-record-agent.service.ts) */
 const FIELDS: FieldDef[] = [
   {
-    key: 'temperature', label: 'Nhiệt độ', unit: '°C', required: true, min: 15, max: 40, decimals: 2, optimal: '25 - 30',
-    status: (v) => (between(v, 25, 30) ? 'Optimal' : between(v, 20, 33) ? 'Warning' : 'Danger'),
+    key: 'temperature', label: 'Nhiệt độ', unit: '°C', required: true, min: 15, max: 38, decimals: 2, optimal: '25 - 30',
+    status: (v) => (between(v, 25, 30) ? 'Optimal' : (v >= 22 && v < 25) || (v > 30 && v <= 33) ? 'Warning' : 'Danger'),
   },
   {
-    key: 'ph', label: 'pH', unit: '', required: true, min: 5, max: 10, decimals: 2, optimal: '8.2 - 8.5',
-    status: (v) => (between(v, 8.2, 8.5) ? 'Optimal' : between(v, 7.5, 9) ? 'Warning' : 'Danger'),
+    key: 'ph', label: 'pH', unit: '', required: true, min: 5.5, max: 10, decimals: 2, optimal: '7.5 - 8.5',
+    status: (v) => (between(v, 7.5, 8.5) ? 'Optimal' : (v >= 7.0 && v < 7.5) || (v > 8.5 && v < 9.0) ? 'Warning' : 'Danger'),
   },
   {
     key: 'dissolvedOxygen', label: 'Oxy DO', unit: 'mg/L', required: true, min: 0, max: 20, decimals: 2, optimal: '> 4',
     status: (v) => (v > 4 ? 'Optimal' : v >= 3 ? 'Warning' : 'Danger'),
   },
   {
-    key: 'salinity', label: 'Độ mặn', unit: '‰', required: true, min: 0, max: 50, decimals: 2, optimal: '10 - 25',
-    status: (v) => (between(v, 10, 25) ? 'Optimal' : between(v, 5, 30) ? 'Warning' : 'Danger'),
+    key: 'salinity', label: 'Độ mặn', unit: '‰', required: true, min: 0, max: 45, decimals: 2, optimal: '10 - 25',
+    status: (v) => (between(v, 10, 25) ? 'Optimal' : (v >= 5 && v < 10) || (v > 25 && v <= 35) ? 'Warning' : 'Danger'),
   },
   {
-    key: 'alkalinity', label: 'Độ kiềm', unit: 'mg/L', required: true, min: 0, max: 300, decimals: 2, optimal: '100 - 160',
-    status: (v) => (between(v, 100, 160) ? 'Optimal' : between(v, 80, 200) ? 'Warning' : 'Danger'),
+    key: 'alkalinity', label: 'Độ kiềm', unit: 'mg/L', required: true, min: 20, max: 350, decimals: 2, optimal: '100 - 160',
+    status: (v) => (between(v, 100, 160) ? 'Optimal' : (v >= 70 && v < 100) || (v > 160 && v <= 220) ? 'Warning' : 'Danger'),
   },
   {
-    key: 'nh3', label: 'NH3', unit: 'mg/L', required: true, min: 0, max: 100, decimals: 3, optimal: '≤ 0.3',
-    status: (v) => (v <= 0.3 ? 'Optimal' : v <= 0.5 ? 'Warning' : 'Danger'),
+    key: 'nh3', label: 'NH3', unit: 'mg/L', required: true, min: 0, max: 5, decimals: 3, optimal: '≤ 0.3',
+    status: (v) => (v <= 0.3 ? 'Optimal' : v <= 0.8 ? 'Warning' : 'Danger'),
   },
   {
-    key: 'transparency', label: 'Độ trong', unit: 'cm', required: true, min: 0, max: 500, decimals: 2, optimal: '25 - 40',
-    status: (v) => (between(v, 25, 40) ? 'Optimal' : between(v, 20, 50) ? 'Warning' : 'Danger'),
+    key: 'transparency', label: 'Độ trong', unit: 'cm', required: true, min: 5, max: 100, decimals: 2, optimal: '25 - 40',
+    status: (v) => (between(v, 25, 40) ? 'Optimal' : (v >= 15 && v < 25) || (v > 40 && v <= 60) ? 'Warning' : 'Danger'),
   },
   { key: 'no2', label: 'NO2', unit: 'mg/L', required: false, min: 0, max: 100, decimals: 3 },
   {
-    key: 'h2s', label: 'H2S', unit: 'mg/L', required: false, min: 0, max: 100, decimals: 3, optimal: '≤ 0.03',
-    status: (v) => (v <= 0.03 ? 'Optimal' : v <= 0.05 ? 'Warning' : 'Danger'),
+    key: 'h2s', label: 'H2S', unit: 'mg/L', required: false, min: 0, max: 2, decimals: 3, optimal: '≤ 0.03',
+    status: (v) => (v <= 0.03 ? 'Optimal' : v <= 0.1 ? 'Warning' : 'Danger'),
   },
 ];
+
+function sanitizeCardFieldInput(f: FieldDef, raw: string, prev: string): string {
+  if (raw === '') return '';
+  let clean = raw.replace(/,/g, '.').trim();
+  if (!/^\d*\.?\d*$/.test(clean)) return prev;
+  if (clean.startsWith('.')) clean = `0${clean}`;
+  if (/^0\d/.test(clean)) clean = clean.replace(/^0+(?=\d)/, '');
+  const dotIdx = clean.indexOf('.');
+  if (dotIdx !== -1 && clean.length - dotIdx - 1 > f.decimals) return prev;
+  const isDeleting = clean.length < prev.length;
+  const num = Number(clean);
+  if (!isDeleting && !Number.isNaN(num) && num > f.max) return prev;
+  return clean;
+}
 
 const WATER_COLORS = ['Xanh lục', 'Xanh vỏ đậu', 'Nâu nhạt', 'Vàng', 'Trong', 'Đục', 'Đỏ', 'Đen'];
 const MAX_NOTE = 500;
@@ -340,6 +354,7 @@ export default function WaterRecordCard({
           <input
             type="datetime-local"
             value={recordTime}
+            max={toLocalInput()}
             onChange={(e) => handleTimeChange(e.target.value)}
             disabled={locked}
             className={`${inputBase} bg-white ${timeCheck.error ? 'border-rose-300' : 'border-slate-200'}`}
@@ -393,9 +408,15 @@ export default function WaterRecordCard({
               <input
                 type="text"
                 inputMode="decimal"
+                autoComplete="off"
                 value={values[f.key]}
-                placeholder={f.required ? 'Nhập số đo' : 'Không bắt buộc'}
-                onChange={(e) => setValues((p) => ({ ...p, [f.key]: e.target.value }))}
+                placeholder={f.required ? `${f.min} – ${f.max}` : `0 – ${f.max}`}
+                onChange={(e) =>
+                  setValues((p) => ({
+                    ...p,
+                    [f.key]: sanitizeCardFieldInput(f, e.target.value, p[f.key] || ''),
+                  }))
+                }
                 disabled={locked}
                 aria-invalid={showError}
                 className={`${inputBase} ${

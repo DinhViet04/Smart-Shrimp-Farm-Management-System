@@ -33,7 +33,7 @@ export interface CreateWaterQualityPayload {
   salinity: number;
   alkalinity: number;
   nh3: number;
-  h2s: number;
+  h2s?: number;
   no2?: number;
   transparency: number;
   waterColor?: string;

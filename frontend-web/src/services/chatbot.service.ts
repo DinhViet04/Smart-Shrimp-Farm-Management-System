@@ -249,7 +249,7 @@ export const chatbotService = {
     question: string,
     pondId?: string,
     history?: Array<{ sender: 'user' | 'ai'; text: string }>,
-    pendingAction?: AgentActionDraft | null,
+    pendingAction?: Pick<AgentActionDraft, 'intent' | 'collectedData'> | AgentActionDraft | null,
     /** Ngữ cảnh chuyên môn của màn hình (vd: 'SHRIMP_TREATMENT' cho điều trị sức khỏe tôm) */
     mode?: 'SHRIMP_TREATMENT',
   ): Promise<ChatbotResponse> => {

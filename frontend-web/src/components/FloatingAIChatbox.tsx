@@ -148,27 +148,25 @@ const formatSessionDate = (iso: string) => {
   });
 };
 
-const stripReferenceSources = (text: string): string => {
-  const cleanDisplayText = (text: string): string => {
-    if (!text) return '';
-    return text
-      .replace(
-        /(?:\r?\n)+\s*(?:📖\s*|📚\s*)?(?:Nguồn\s*(?:tham\s*khảo|trích\s*dẫn)?|Tài\s*liệu\s*tham\s*khảo|Cẩm\s*nang\s*tham\s*khảo)[\s\S]*$/i,
-        /(?:\r?\n)+\s*(?:📖\s*|📚\s*|🔗\s*)?(?:Nguồn\s*(?:tham\s*khảo|trích\s*dẫn|bài\s*viết)?|Tài\s*liệu\s*tham\s*khảo|Cẩm\s*nang\s*tham\s*khảo)[\s\S]*$/i,
-        '',
-      )
-      .replace(/\s*\(\s*\[[^\]]+\]\(https?:\/\/[^)]+\)\s*\)/gi, '')
-      .replace(/\[([^\]]+)\]\(https?:\/\/[^)]+\)/gi, '$1')
-      .replace(/(?:✅\s*)?\[CÓ SẴN TRONG KHO([^\]]*)\]/gi, '**Có sẵn trong kho$1**')
-      .replace(/(?:⚠️\s*)?\[KHO HIỆN CHƯA CÓ([^\]]*)\]/gi, '**Kho hiện chưa có$1**')
-      .replace(/(?:✅\s*)?\[CÓ SẴN\]/gi, '**Có sẵn trong kho**')
-      .replace(/(?:⚠️\s*)?\[CHƯA CÓ\]/gi, '**Kho hiện chưa có**')
-      .replace(/\s+(?:->|=>)\s+/g, ' → ')
-      .replace(/\n{3,}/g, '\n\n')
-      .trim();
-  };
+const cleanDisplayText = (text: string): string => {
+  if (!text) return '';
+  return text
+    .replace(
+      /(?:\r?\n)+\s*(?:📖\s*|📚\s*|🔗\s*)?(?:Nguồn\s*(?:tham\s*khảo|trích\s*dẫn|bài\s*viết)?|Tài\s*liệu\s*tham\s*khảo|Cẩm\s*nang\s*tham\s*khảo)[\s\S]*$/i,
+      '',
+    )
+    .replace(/\s*\(\s*\[[^\]]+\]\(https?:\/\/[^)]+\)\s*\)/gi, '')
+    .replace(/\[([^\]]+)\]\(https?:\/\/[^)]+\)/gi, '$1')
+    .replace(/(?:✅\s*)?\[CÓ SẴN TRONG KHO([^\]]*)\]/gi, '**Có sẵn trong kho$1**')
+    .replace(/(?:⚠️\s*)?\[KHO HIỆN CHƯA CÓ([^\]]*)\]/gi, '**Kho hiện chưa có$1**')
+    .replace(/(?:✅\s*)?\[CÓ SẴN\]/gi, '**Có sẵn trong kho**')
+    .replace(/(?:⚠️\s*)?\[CHƯA CÓ\]/gi, '**Kho hiện chưa có**')
+    .replace(/\s+(?:->|=>)\s+/g, ' → ')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+};
 
-  const stripReferenceSources = cleanDisplayText;
+const stripReferenceSources = cleanDisplayText;
 
   /**
    * Khung chat được mount lại (key = user id) mỗi khi đổi tài khoản đăng nhập,
@@ -241,7 +239,10 @@ const stripReferenceSources = (text: string): string => {
     const [executedActions, setExecutedActions] = useState<
       Record<string, { success: boolean; message: string; redirectTab?: string }>
     >({});
-    const [activePendingAction, setActivePendingAction] = useState<any>(null);
+    const [activePendingAction, setActivePendingAction] = useState<Pick<
+    AgentActionDraft,
+    'intent' | 'collectedData'
+  > | null>(null);
     const [showClearConfirm, setShowClearConfirm] = useState(false);
 
     // Khởi tạo sessions từ localStorage
@@ -699,81 +700,51 @@ const stripReferenceSources = (text: string): string => {
 
     // Helper format markdown text sạch, không để lộ ký hiệu thô (###, *, **, `, ---, >)
     const renderFormattedText = (rawText: string) => {
-      const cleanedText = stripReferenceSources(rawText);
       const cleanedText = cleanDisplayText(rawText);
       const lines = cleanedText.split('\n');
-      return lines.map((line, idx) => {
-        return lines.map((rawLine, idx) => {
-          const line = rawLine.replace(/^\s*>\s?/, '');
-          if (!line.trim()) {
-            return <div key={idx} className="h-2" />;
-          }
+      return lines.map((rawLine, idx) => {
+        const line = rawLine.replace(/^\s*>\s?/, '');
+        if (!line.trim()) {
+          return <div key={idx} className="h-2" />;
+        }
 
-          const headingMatch = line.match(/^\s*#{1,4}\s+(.+)$/);
-          // Bỏ đường kẻ ngang markdown --- / ***
-          if (/^\s*[-*_]{3,}\s*$/.test(line)) {
-            return <hr key={idx} className="border-slate-100 my-1.5" />;
-          }
+        // Bỏ đường kẻ ngang markdown --- / ***
+        if (/^\s*[-*_]{3,}\s*$/.test(line)) {
+          return <hr key={idx} className="border-slate-100 my-1.5" />;
+        }
 
-          const headingMatch = line.match(/^\s*#{1,6}\s+(.+)$/);
-          if (headingMatch) {
-            return (
-              <p key={idx} className="text-[13.5px] font-bold text-slate-900 pt-1">
-                {headingMatch[1].replace(/\*\*/g, '')}
-                {headingMatch[1].replace(/\*\*/g, '').replace(/`/g, '').trim()}
-              </p>
-            );
-          }
+        const headingMatch = line.match(/^\s*#{1,6}\s+(.+)$/);
+        if (headingMatch) {
+          return (
+            <p key={idx} className="text-[13.5px] font-bold text-slate-900 pt-1">
+              {headingMatch[1].replace(/\*\*/g, '').replace(/`/g, '').trim()}
+            </p>
+          );
+        }
 
-          const parts = line.split(/(\*\*.*?\*\*)/g);
-          const formattedParts = parts.map((part, pIdx) => {
-            if (part.startsWith('**') && part.endsWith('**')) {
-              return (
-                <strong key={pIdx} className="font-semibold text-slate-900">
-                  {part.slice(2, -2)}
-                </strong>
-              );
-            }
-            if (part.startsWith('`') && part.endsWith('`')) {
-              return (
-                <code
-                  key={pIdx}
-                  className="bg-slate-100 text-slate-800 px-1.5 py-0.5 rounded text-xs font-mono"
-                >
-                  {part.slice(1, -1)}
-                </code>
-              );
-            }
-            return part;
-          });
-          const bulletMatch = line.match(/^(\s*)(?:[-*•])\s+(.+)$/);
-          if (bulletMatch) {
-            const isNested = bulletMatch[1].length >= 2;
-            return (
-              <p
-                key={idx}
-                className={`text-[13.5px] leading-relaxed text-slate-800 flex items-start gap-2 ${isNested ? 'pl-5' : 'pl-1.5'
-                  }`}
-              >
-                <span className="text-slate-400 select-none leading-relaxed">•</span>
-                <span className="flex-1">{renderInlineTokens(bulletMatch[2])}</span>
-              </p>
-            );
-          }
-
+        const bulletMatch = line.match(/^(\s*)(?:[-*•])\s+(.+)$/);
+        if (bulletMatch) {
+          const isNested = bulletMatch[1].length >= 2;
           return (
             <p
               key={idx}
-              className={`text-[13.5px] leading-relaxed text-slate-800 ${line.startsWith('•') || line.startsWith('-') ? 'pl-2' : ''
-                }`}
+              className={`text-[13.5px] leading-relaxed text-slate-800 flex items-start gap-2 ${
+                isNested ? 'pl-5' : 'pl-1.5'
+              }`}
             >
-              {formattedParts}
-              <p key={idx} className="text-[13.5px] leading-relaxed text-slate-800">
-                {renderInlineTokens(line)}
-              </p>
-              );
-    });
-  };
+              <span className="text-slate-400 select-none leading-relaxed">•</span>
+              <span className="flex-1">{renderInlineTokens(bulletMatch[2])}</span>
+            </p>
+          );
+        }
+
+        return (
+          <p key={idx} className="text-[13.5px] leading-relaxed text-slate-800">
+            {renderInlineTokens(line)}
+          </p>
+        );
+      });
+    };
 
   // ── Kéo thả nút Tôm AI ───────────────────────────────────────────────────
   // Theo dõi kích thước màn hình để giữ nút luôn nằm trong màn hình

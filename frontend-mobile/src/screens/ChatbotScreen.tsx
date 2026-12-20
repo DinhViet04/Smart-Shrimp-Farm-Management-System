@@ -64,26 +64,25 @@ export interface ChatbotScreenProps {
   onClose?: () => void;
 }
 
-  const cleanDisplayText = (text: string): string => {
-    if (!text) return '';
-    return text
-      .replace(/(?:\r?\n)+\s*(?:📖\s*|📚\s*)?(?:Nguồn\s*(?:tham\s*khảo|trích\s*dẫn)?|Tài\s*liệu\s*tham\s*khảo|Cẩm\s*nang\s*tham\s*khảo)[\s\S]*$/i, '')
-      .replace(
-        /(?:\r?\n)+\s*(?:📖\s*|📚\s*|🔗\s*)?(?:Nguồn\s*(?:tham\s*khảo|trích\s*dẫn|bài\s*viết)?|Tài\s*liệu\s*tham\s*khảo|Cẩm\s*nang\s*tham\s*khảo)[\s\S]*$/i,
-        '',
-      )
-      .replace(/\s*\(\s*\[[^\]]+\]\(https?:\/\/[^)]+\)\s*\)/gi, '')
-      .replace(/\[([^\]]+)\]\(https?:\/\/[^)]+\)/gi, '$1')
-      .replace(/(?:✅\s*)?\[CÓ SẴN TRONG KHO([^\]]*)\]/gi, '**Có sẵn trong kho$1**')
-      .replace(/(?:⚠️\s*)?\[KHO HIỆN CHƯA CÓ([^\]]*)\]/gi, '**Kho hiện chưa có$1**')
-      .replace(/(?:✅\s*)?\[CÓ SẴN\]/gi, '**Có sẵn trong kho**')
-      .replace(/(?:⚠️\s*)?\[CHƯA CÓ\]/gi, '**Kho hiện chưa có**')
-      .replace(/\s+(?:->|=>)\s+/g, ' → ')
-      .replace(/\n{3,}/g, '\n\n')
-      .trim();
-  };
+const cleanDisplayText = (text: string): string => {
+  if (!text) return '';
+  return text
+    .replace(
+      /(?:\r?\n)+\s*(?:📖\s*|📚\s*|🔗\s*)?(?:Nguồn\s*(?:tham\s*khảo|trích\s*dẫn|bài\s*viết)?|Tài\s*liệu\s*tham\s*khảo|Cẩm\s*nang\s*tham\s*khảo)[\s\S]*$/i,
+      '',
+    )
+    .replace(/\s*\(\s*\[[^\]]+\]\(https?:\/\/[^)]+\)\s*\)/gi, '')
+    .replace(/\[([^\]]+)\]\(https?:\/\/[^)]+\)/gi, '$1')
+    .replace(/(?:✅\s*)?\[CÓ SẴN TRONG KHO([^\]]*)\]/gi, '**Có sẵn trong kho$1**')
+    .replace(/(?:⚠️\s*)?\[KHO HIỆN CHƯA CÓ([^\]]*)\]/gi, '**Kho hiện chưa có$1**')
+    .replace(/(?:✅\s*)?\[CÓ SẴN\]/gi, '**Có sẵn trong kho**')
+    .replace(/(?:⚠️\s*)?\[CHƯA CÓ\]/gi, '**Kho hiện chưa có**')
+    .replace(/\s+(?:->|=>)\s+/g, ' → ')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+};
 
-  const stripReferenceSources = cleanDisplayText;
+const stripReferenceSources = cleanDisplayText;
 
   export default function ChatbotScreen({ onClose }: ChatbotScreenProps = {}) {
     const { userRole } = useAuth();
@@ -504,83 +503,56 @@ export interface ChatbotScreenProps {
 
     // Markdown-like text formatter (sạch, không để lộ ký hiệu thô ###, *, **, `, ---, >)
     const renderFormattedText = (rawText: string) => {
-      const cleanedText = stripReferenceSources(rawText);
       const cleanedText = cleanDisplayText(rawText);
       const lines = cleanedText.split('\n');
-      return lines.map((line, idx) => {
-        return lines.map((rawLine, idx) => {
-          const line = rawLine.replace(/^\s*>\s?/, '');
-          if (!line.trim()) {
-            return <View key={idx} style={{ height: 6 }} />;
-          }
+      return lines.map((rawLine, idx) => {
+        const line = rawLine.replace(/^\s*>\s?/, '');
+        if (!line.trim()) {
+          return <View key={idx} style={{ height: 6 }} />;
+        }
 
-          const headingMatch = line.match(/^\s*#{1,4}\s+(.+)$/);
-          if (/^\s*[-*_]{3,}\s*$/.test(line)) {
-            return <View key={idx} style={{ height: 1, backgroundColor: '#e2e8f0', marginVertical: 6 }} />;
-          }
+        if (/^\s*[-*_]{3,}\s*$/.test(line)) {
+          return <View key={idx} style={{ height: 1, backgroundColor: '#e2e8f0', marginVertical: 6 }} />;
+        }
 
-          const headingMatch = line.match(/^\s*#{1,6}\s+(.+)$/);
-          if (headingMatch) {
-            return (
-              <View key={idx} style={[styles.textLineWrapper, { marginTop: 4 }]}>
-                <Text style={styles.boldText}>{headingMatch[1].replace(/\*\*/g, '')}</Text>
-                <Text style={styles.boldText}>
-                  {headingMatch[1].replace(/\*\*/g, '').replace(/`/g, '').trim()}
-                </Text>
-              </View>
-            );
-          }
-
-          // Check bold tags **bold**
-          const parts = line.split(/(\*\*.*?\*\*)/g);
-          const isBullet = line.startsWith('•') || line.startsWith('-') || line.startsWith('*');
-          const bulletMatch = line.match(/^(\s*)(?:[-*•])\s+(.+)$/);
-          if (bulletMatch) {
-            const isNested = bulletMatch[1].length >= 2;
-            return (
-              <View
-                key={idx}
-                style={[
-                  styles.textLineWrapper,
-                  styles.bulletLine,
-                  isNested && { paddingLeft: 18 },
-                ]}
-              >
-                <Text style={styles.messageText}>
-                  {'• '}
-                  {renderInlineTokens(bulletMatch[2])}
-                </Text>
-              </View>
-            );
-          }
-
+        const headingMatch = line.match(/^\s*#{1,6}\s+(.+)$/);
+        if (headingMatch) {
           return (
-            <View key={idx} style={[styles.textLineWrapper, isBullet && styles.bulletLine]}>
-              <Text style={styles.messageText}>
-                {parts.map((part, pIdx) => {
-                  if (part.startsWith('**') && part.endsWith('**')) {
-                    return (
-                      <Text key={pIdx} style={styles.boldText}>
-                        {part.slice(2, -2)}
-                      </Text>
-                    );
-                  }
-                  if (part.startsWith('`') && part.endsWith('`')) {
-                    return (
-                      <Text key={pIdx} style={styles.codeText}>
-                        {part.slice(1, -1)}
-                      </Text>
-                    );
-                  }
-                  return part;
-                })}
+            <View key={idx} style={[styles.textLineWrapper, { marginTop: 4 }]}>
+              <Text style={styles.boldText}>
+                {headingMatch[1].replace(/\*\*/g, '').replace(/`/g, '').trim()}
               </Text>
-              <View key={idx} style={styles.textLineWrapper}>
-                <Text style={styles.messageText}>{renderInlineTokens(line)}</Text>
-              </View>
-              );
-    });
-  };
+            </View>
+          );
+        }
+
+        const bulletMatch = line.match(/^(\s*)(?:[-*•])\s+(.+)$/);
+        if (bulletMatch) {
+          const isNested = bulletMatch[1].length >= 2;
+          return (
+            <View
+              key={idx}
+              style={[
+                styles.textLineWrapper,
+                styles.bulletLine,
+                isNested && { paddingLeft: 18 },
+              ]}
+            >
+              <Text style={styles.messageText}>
+                {'• '}
+                {renderInlineTokens(bulletMatch[2])}
+              </Text>
+            </View>
+          );
+        }
+
+        return (
+          <View key={idx} style={styles.textLineWrapper}>
+            <Text style={styles.messageText}>{renderInlineTokens(line)}</Text>
+          </View>
+        );
+      });
+    };
 
               // Render AI or User Message Bubble
               const renderMessageItem = ({item}: {item: ChatMessage }) => {
